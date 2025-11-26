@@ -237,7 +237,12 @@ app.post('/approve-transfer', async (req, res) => {
             throw new Error("Proposal not found on RPC after waiting. Please try again.");
         }
 
+        // Wait for user's approval to be confirmed
+        console.log(`[APPROVE] Waiting for user's approval to be visible...`);
+        await new Promise(r => setTimeout(r, 3000)); // 3 second delay
+
         // Squads V4: Approve Proposal
+        console.log(`[APPROVE] Server approving proposal...`);
         const signature = await multisig.rpc.proposalApprove({
             connection,
             feePayer: SERVER_KEYPAIR, // Server pays for the approval transaction (User pays for execution)
@@ -258,7 +263,12 @@ app.post('/approve-transfer', async (req, res) => {
 
     } catch (error: any) {
         console.error("Error approving transfer:", error);
-        res.status(500).json({ error: error.message });
+        console.error("Error name:", error.name);
+        console.error("Error message:", error.message);
+        if (error.logs) {
+            console.error("Transaction logs:", error.logs);
+        }
+        res.status(500).json({ error: error.message || "Server approval failed" });
     }
 });
 
