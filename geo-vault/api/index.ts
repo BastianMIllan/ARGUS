@@ -1,0 +1,254 @@
+import express from 'express';
+import cors from 'cors';
+import dotenv from 'dotenv';
+import { Connection, Keypair, PublicKey } from '@solana/web3.js';
+import * as multisig from "@sqds/multisig";
+import bs58 from 'bs58';
+
+dotenv.config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+const PORT = process.env.PORT || 3000;
+
+// 1. Setup Connection (Mainnet)
+const connection = new Connection(
+    process.env.RPC_URL || "https://api.mainnet-beta.solana.com/",
+    "confirmed"
+);
+
+// 2. Load Server Key (The "Co-Signer")
+// In production, load this from a secure environment variable
+// For demo, we generate one if not exists, but it resets on restart. 
+// Let's use a hardcoded dummy secret for persistence in this demo environment or env var.
+let SERVER_KEYPAIR: Keypair;
+
+if (process.env.SERVER_SECRET_KEY) {
+    SERVER_KEYPAIR = Keypair.fromSecretKey(bs58.decode(process.env.SERVER_SECRET_KEY));
+} else {
+    console.log("WARNING: Generating new random server key. Funds will be lost on restart if not saved.");
+    SERVER_KEYPAIR = Keypair.generate();
+    console.log("SERVER PUBLIC KEY:", SERVER_KEYPAIR.publicKey.toBase58());
+    console.log("SERVER SECRET KEY:", bs58.encode(SERVER_KEYPAIR.secretKey));
+}
+
+// --- Database (Prisma + Postgres) ---
+import { PrismaClient } from '@prisma/client';
+import { withAccelerate } from '@prisma/extension-accelerate';
+
+const prisma = new PrismaClient().$extends(withAccelerate());
+
+// --- Endpoints ---
+
+// GET /config
+// Returns the Server's Public Key so the Extension can add it as a member.
+app.get('/config', (req, res) => {
+    res.json({
+        serverPublicKey: SERVER_KEYPAIR.publicKey.toBase58()
+    });
+});
+
+// GET /vault/:publicKey
+// Checks if a user already has a registered vault (For Recovery)
+app.get('/vault/:publicKey', async (req, res) => {
+    const { publicKey } = req.params;
+    
+    try {
+        const user = await prisma.user.findUnique({
+            where: { publicKey }
+        });
+
+        if (user && user.multisigPda) {
+            res.json({
+                exists: true,
+                multisigPda: user.multisigPda,
+                vaultPda: user.vaultPda
+            });
+        } else {
+            res.json({ exists: false });
+        }
+    } catch (e) {
+        console.error("DB Error:", e);
+        res.status(500).json({ error: "Database error" });
+    }
+});
+
+// POST /register-user
+// Registers a new user (wallet) in the database immediately upon creation.
+app.post('/register-user', async (req, res) => {
+    const { walletPublicKey } = req.body;
+
+    if (!walletPublicKey) {
+        return res.status(400).json({ error: "Missing walletPublicKey" });
+    }
+
+    try {
+        // Create user with default/null location initially
+        // We use upsert to handle cases where they might re-import or re-register
+        await prisma.user.upsert({
+            where: { publicKey: walletPublicKey },
+            update: {}, // Do nothing if exists
+            create: {
+                publicKey: walletPublicKey,
+                latitude: 0, // Default until activated
+                longitude: 0 // Default until activated
+            }
+        });
+
+        console.log(`[REGISTER] New User Registered: ${walletPublicKey}`);
+        res.json({ success: true });
+    } catch (e) {
+        console.error("DB Error:", e);
+        res.status(500).json({ error: "Database error" });
+    }
+});
+
+// POST /activate
+// Sets the "Home Base" for a user.
+app.post('/activate', async (req, res) => {
+    const { walletPublicKey, location } = req.body;
+    
+    if (!walletPublicKey || !location || !location.latitude || !location.longitude) {
+        return res.status(400).json({ error: "Missing parameters" });
+    }
+
+    try {
+        await prisma.user.upsert({
+            where: { publicKey: walletPublicKey },
+            update: {
+                latitude: location.latitude,
+                longitude: location.longitude
+            },
+            create: {
+                publicKey: walletPublicKey,
+                latitude: location.latitude,
+                longitude: location.longitude
+            }
+        });
+
+        console.log(`[ACTIVATE] User ${walletPublicKey} set home to ${location.latitude}, ${location.longitude}`);
+        res.json({ success: true, message: "Geo-Fence Activated" });
+    } catch (e) {
+        console.error("DB Error:", e);
+        res.status(500).json({ error: "Database error" });
+    }
+});
+
+// POST /register-vault
+// Links a newly created Vault to the User
+app.post('/register-vault', async (req, res) => {
+    const { walletPublicKey, multisigPda, vaultPda } = req.body;
+
+    if (!walletPublicKey || !multisigPda || !vaultPda) {
+        return res.status(400).json({ error: "Missing parameters" });
+    }
+
+    try {
+        await prisma.user.update({
+            where: { publicKey: walletPublicKey },
+            data: {
+                multisigPda,
+                vaultPda
+            }
+        });
+
+        console.log(`[REGISTER] Linked Vault ${vaultPda} to User ${walletPublicKey}`);
+        res.json({ success: true });
+    } catch (e) {
+        console.error("DB Error:", e);
+        res.status(500).json({ error: "Database error" });
+    }
+});
+
+// POST /approve-transfer
+// The core logic: Verifies location and signs the transaction.
+app.post('/approve-transfer', async (req, res) => {
+    try {
+        const { multisigPda, walletPublicKey, transactionIndex, location } = req.body;
+
+        if (!multisigPda || !walletPublicKey || transactionIndex === undefined || !location) {
+            return res.status(400).json({ error: "Missing parameters" });
+        }
+
+        console.log(`[APPROVE] Request for Multisig: ${multisigPda}, TxIndex: ${transactionIndex}`);
+        
+        // 1. Retrieve Home Location
+        const homeLocation = await prisma.user.findUnique({
+            where: { publicKey: walletPublicKey }
+        });
+
+        if (!homeLocation) {
+            return res.status(404).json({ error: "User not activated. Please set home location first." });
+        }
+
+        // 2. Calculate Distance (Haversine Formula)
+        const distance = getDistanceFromLatLonInKm(
+            homeLocation.latitude, homeLocation.longitude,
+            location.latitude, location.longitude
+        );
+
+        console.log(`[VERIFY] Distance from Home: ${distance.toFixed(3)} km`);
+
+        // 3. Enforce Geo-Fence (e.g., 0.5 km radius)
+        const MAX_DISTANCE_KM = 0.5;
+        
+        if (distance > MAX_DISTANCE_KM) {
+            console.log(`[DENY] User is ${distance.toFixed(3)}km away (Max: ${MAX_DISTANCE_KM}km)`);
+            return res.status(403).json({ 
+                error: `Access Denied. You are ${distance.toFixed(2)}km from home. Move closer to approve.` 
+            });
+        }
+
+        // 4. Approve the Transaction on-chain
+        const multisigKey = new PublicKey(multisigPda);
+        const txIndex = BigInt(transactionIndex);
+
+        // Squads V4: Approve Proposal
+        const signature = await multisig.rpc.proposalApprove({
+            connection,
+            feePayer: SERVER_KEYPAIR, // Server pays for the approval transaction (User pays for execution)
+            member: SERVER_KEYPAIR,
+            multisigPda: multisigKey,
+            transactionIndex: txIndex,
+            memo: "Geo-Verified by ARGUS"
+        });
+
+        console.log("[SUCCESS] Transaction Signed:", signature);
+
+        res.json({ 
+            success: true, 
+            signature, 
+            message: "Location verified. Transaction approved." 
+        });
+
+    } catch (error: any) {
+        console.error("Error approving transfer:", error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// --- Helpers ---
+
+function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon2: number) {
+  var R = 6371; // Radius of the earth in km
+  var dLat = deg2rad(lat2-lat1);  // deg2rad below
+  var dLon = deg2rad(lon2-lon1); 
+  var a = 
+    Math.sin(dLat/2) * Math.sin(dLat/2) +
+    Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) * 
+    Math.sin(dLon/2) * Math.sin(dLon/2)
+    ; 
+  var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); 
+  var d = R * c; // Distance in km
+  return d;
+}
+
+function deg2rad(deg: number) {
+  return deg * (Math.PI/180)
+}
+
+app.listen(PORT, () => {
+    console.log(`GeoVault API running on port ${PORT}`);
+});
