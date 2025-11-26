@@ -1,8 +1,8 @@
 import "./utils/polyfill"
 import { useState, useEffect, useRef } from "react"
 import { Keypair, PublicKey } from "@solana/web3.js"
-import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance } from "./utils/solana"
-import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda } from "./utils/squads"
+import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
+import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
 import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser } from "./utils/api"
 import { useStorage } from "@plasmohq/storage/hook"
@@ -370,6 +370,21 @@ function IndexPopup() {
                     setVaultPda(res.vaultPda)
                 }
             })
+        } else {
+            // Verify the Vault actually exists on-chain (Fix for "Ghost Vaults")
+            connection.getAccountInfo(new PublicKey(multisigPda)).then(info => {
+                // STRICT CHECK: If it's not owned by Squads, it is NOT a valid vault.
+                // This catches "Burnt" addresses that are owned by System Program (1111...)
+                const SQUADS_V4_PROGRAM_ID = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
+                
+                // FIX: If info is null, it might just be RPC lag. Do NOT reset.
+                // Only reset if info exists AND owner is wrong.
+                if (info && info.owner.toBase58() !== SQUADS_V4_PROGRAM_ID) {
+                    console.warn(`Detected Invalid Vault (Owner: ${info.owner.toBase58()}). Resetting state to force re-discovery.`);
+                    setMultisigPda("")
+                    setVaultPda("")
+                }
+            }).catch(e => console.error("Failed to verify vault:", e))
         }
       } catch (e) {
         console.error("Invalid stored key", e)
@@ -502,32 +517,49 @@ function IndexPopup() {
   }
 
   const handleTransfer = async () => {
-    if (!wallet || !multisigPda || !vaultPda) return
+    if (!wallet) return
     setIsLoading(true)
-    setStatus("Processing Secure Transfer...")
+    setStatus("Processing Transfer...")
     try {
-      const multisigKey = new PublicKey(multisigPda)
-      const vaultKey = new PublicKey(vaultPda)
-      const recipientKey = new PublicKey(recipient)
-      const lamports = parseFloat(amount) * 1e9
-      const txIndex = BigInt(Date.now()) 
+      if (activeWallet === "master") {
+          setStatus("Sending SOL...")
+          await sendSol(wallet, recipient, parseFloat(amount))
+          setStatus("Transfer Complete!")
+      } else {
+          if (!multisigPda || !vaultPda) throw new Error("Vault not initialized")
 
-      setStatus("1/4: Creating Proposal...")
-      await createTransferProposal(connection, wallet, multisigKey, vaultKey, recipientKey, lamports, txIndex)
+          const multisigKey = new PublicKey(multisigPda)
+          const vaultKey = new PublicKey(vaultPda)
+          const recipientKey = new PublicKey(recipient)
+          const lamports = parseFloat(amount) * 1e9
+          
+          // Get the actual next transaction index from the multisig
+          setStatus("Getting transaction index...")
+          const txIndex = await getNextTransactionIndex(connection, multisigKey)
+          console.log("[Squads] Using transaction index:", txIndex.toString())
 
-      setStatus("2/4: User Approving...")
-      await approveProposal(connection, wallet, multisigKey, txIndex)
+          setStatus("1/4: Creating Proposal...")
+          await createTransferProposal(connection, wallet, multisigKey, vaultKey, recipientKey, lamports, txIndex)
 
-      setStatus("3/4: Verifying Location...")
-      // Get Real Location
-      const location = await getBrowserLocation()
-      
-      await requestServerApproval(multisigPda, wallet.publicKey.toBase58(), txIndex.toString(), location)
-      
-      setStatus("4/4: Executing Transaction...")
-      await executeProposal(connection, wallet, multisigKey, txIndex)
-      
-      setStatus("Transfer Complete!")
+          setStatus("2/4: User Approving...")
+          await approveProposal(connection, wallet, multisigKey, txIndex)
+
+          // Wait for RPC to sync user approval
+          console.log("⏱️ Waiting 2 seconds for RPC to sync user approval...")
+          await new Promise(resolve => setTimeout(resolve, 2000))
+
+          setStatus("3/4: Verifying Location...")
+          // Get Real Location
+          const location = await getBrowserLocation()
+          
+          await requestServerApproval(multisigPda, wallet.publicKey.toBase58(), txIndex.toString(), location)
+          
+          setStatus("4/4: Executing Transaction...")
+          await executeProposal(connection, wallet, multisigKey, txIndex)
+          
+          setStatus("Transfer Complete!")
+      }
+
       setRecipient("")
       setAmount("")
     } catch (e: any) {
@@ -545,6 +577,7 @@ function IndexPopup() {
       <div style={styles.container}>
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
           <h2 style={{ fontSize: 24, marginBottom: 10 }}>GeoVault</h2>
+          <div style={{ background: '#AB9FF2', color: '#000', padding: '2px 8px', borderRadius: 4, fontSize: 10, fontWeight: 'bold', marginBottom: 10 }}>V1.2.1 - SQUADS V4 (FIXED)</div>
           <p style={{ color: '#aaa', textAlign: 'center', marginBottom: 30 }}>
             The secure, location-aware wallet for Solana.
           </p>
@@ -655,8 +688,58 @@ function IndexPopup() {
         </div>
         
         <div style={styles.card}>
+           <span style={styles.label}>Geo-Vault</span>
+           <div style={{...styles.value, fontSize: 12, marginBottom: 10}}>
+             {multisigPda ? `Active: ${multisigPda.slice(0, 8)}...` : "Not Created"}
+           </div>
+           <button 
+             style={{ ...styles.button, background: '#ff9800', padding: 8, fontSize: 12, marginBottom: 10 }}
+             onClick={async () => {
+                 if (!confirm("Reset vault? This will create a fresh multisig. Any funds in the old vault will be lost if you don't have both keys!")) return;
+                 setIsLoading(true);
+                 setStatus("Creating fresh vault...");
+                 try {
+                   const config = await getServerConfig();
+                   const serverKey = new PublicKey(config.serverPublicKey);
+                   const { multisigPda: mPda, vaultPda: vPda } = await createSquad(connection, wallet!, serverKey);
+                   
+                   // Update storage
+                   setMultisigPda(mPda.toBase58());
+                   setVaultPda(vPda.toBase58());
+                   
+                   // Register new vault
+                   await registerVault(wallet!.publicKey.toBase58(), mPda.toBase58(), vPda.toBase58());
+                   
+                   setStatus("Fresh vault created!");
+                   
+                   // Force reload to clear any cached state
+                   setTimeout(() => {
+                     window.location.reload();
+                   }, 1500);
+                 } catch (e: any) {
+                   setStatus("Failed: " + e.message);
+                   setIsLoading(false);
+                 }
+             }}
+           >
+             🔄 Reset Vault (Create Fresh)
+           </button>
+        </div>
+        
+        <div style={styles.card}>
            <span style={styles.label}>Version</span>
-           <div style={styles.value}>1.0.0 (MVP)</div>
+           <div style={styles.value}>V1.2.3 (Squads V4 Treasury Fix)</div>
+           <button 
+             style={{ ...styles.button, background: '#ff5252', marginTop: 10 }}
+             onClick={() => {
+                 setStoredSecret("")
+                 setMultisigPda("")
+                 setVaultPda("")
+                 window.location.reload()
+             }}
+           >
+             Reset Wallet (Clear Data)
+           </button>
         </div>
       </div>
     )
@@ -677,6 +760,15 @@ function IndexPopup() {
 
         <div style={{ padding: 20 }}>
             <div style={styles.card}>
+            <span style={styles.label}>From</span>
+            <div 
+                style={{ ...styles.input, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                onClick={() => setActiveWallet(activeWallet === "master" ? "vault" : "master")}
+            >
+                <span>{activeWallet === "master" ? "Master Key (Hot Wallet)" : "Geo-Vault (Secure)"}</span>
+                <span style={{ fontSize: 12, color: '#AB9FF2' }}>Switch ⇄</span>
+            </div>
+
             <span style={styles.label}>Recipient</span>
             <input 
                 style={styles.input}
@@ -698,7 +790,7 @@ function IndexPopup() {
                 onClick={handleTransfer}
                 disabled={isLoading}
             >
-                {isLoading ? "Verifying Location..." : "Next"}
+                {isLoading ? "Processing..." : (activeWallet === "master" ? "Send Now" : "Propose Secure Transfer")}
             </button>
             
             {status && (
@@ -1124,6 +1216,16 @@ function IndexPopup() {
             </div>
         </div>
       )}
+
+      <div style={{
+          position: "absolute",
+          bottom: 5,
+          right: 10,
+          fontSize: "10px",
+          color: "#666"
+        }}>
+          V1.2.3 (Squads V4 Treasury Fix)
+        </div>
     </div>
   )
 }

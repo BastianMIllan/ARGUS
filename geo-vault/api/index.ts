@@ -212,6 +212,7 @@ app.post('/approve-transfer', async (req, res) => {
             member: SERVER_KEYPAIR,
             multisigPda: multisigKey,
             transactionIndex: txIndex,
+            programId: new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"), // Squads V4 Program ID
             memo: "Geo-Verified by ARGUS"
         });
 
