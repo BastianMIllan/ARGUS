@@ -46,22 +46,25 @@ export const getNextTransactionIndex = async (
   
   console.log(`[Squads] Multisig current transactionIndex: ${currentIndex}`);
   
-  // The SDK's vaultTransactionCreate increments the transactionIndex BEFORE validation
-  // So if transactionIndex is currently N, we use N+1 for creation,
-  // but the multisig gets updated to N+1 DURING the transaction creation
-  // Then proposalCreate validates that proposalIndex < multisig.transactionIndex
-  // So we need proposalIndex = N+1, but multisig will be at N+1, so N+1 < N+1 fails!
-  //
-  // The fix: After vault transaction is created, re-fetch the index
-  // OR use the pattern: use currentIndex + 1 for vault, then use that same index for proposal
-  // but the proposal validation expects index < transactionIndex (strict less than)
-  //
-  // Wait - maybe the issue is we need to pass the CURRENT index, not next?
-  // Let's try using the current index AS-IS
+  // Find the first free transaction index (handles failed attempts)
+  for (let offset = 0; offset < 10; offset++) {
+    const testIndex = currentIndex + BigInt(offset);
+    const [vaultTransactionPda] = multisig.getTransactionPda({
+      multisigPda,
+      index: testIndex,
+      programId: SQUADS_PROGRAM_ID
+    });
+    
+    const txAccount = await connection.getAccountInfo(vaultTransactionPda);
+    if (!txAccount) {
+      console.log(`[Squads] Using transaction index: ${testIndex}`);
+      return testIndex;
+    }
+    
+    console.log(`[Squads] Index ${testIndex} already exists, trying next...`);
+  }
   
-  console.log(`[Squads] Using transaction index: ${currentIndex + BigInt(1)}`);
-  
-  return currentIndex + BigInt(1);
+  throw new Error("Could not find free transaction index after 10 attempts");
 };
 
 // SQUADS V4 (Official Mainnet ID)
@@ -72,7 +75,7 @@ export const createSquad = async (
   connection: Connection,
   creator: Keypair,
   member2: PublicKey,
-  threshold: number = 2
+  threshold: number = 1  // Changed to 1: Only GPS approval needed
 ) => {
   // Auto-Rolling Seed Strategy
   const MAX_ATTEMPTS = 10;

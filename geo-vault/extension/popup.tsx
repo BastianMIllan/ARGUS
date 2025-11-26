@@ -538,27 +538,21 @@ function IndexPopup() {
           const txIndex = await getNextTransactionIndex(connection, multisigKey)
           console.log("[Squads] Using transaction index:", txIndex.toString())
 
-          setStatus("1/4: Creating Proposal...")
+          setStatus("1/3: Creating Proposal...")
           await createTransferProposal(connection, wallet, multisigKey, vaultKey, recipientKey, lamports, txIndex)
 
           // Wait for RPC to sync proposal creation
           console.log("⏱️ Waiting 2 seconds for RPC to sync proposal...")
           await new Promise(resolve => setTimeout(resolve, 2000))
 
-          setStatus("2/4: User Approving...")
-          await approveProposal(connection, wallet, multisigKey, txIndex)
-
-          // Wait for RPC to sync user approval
-          console.log("⏱️ Waiting 2 seconds for RPC to sync user approval...")
-          await new Promise(resolve => setTimeout(resolve, 2000))
-
-          setStatus("3/4: Verifying Location...")
+          setStatus("2/3: Verifying Location & GPS Approval...")
           // Get Real Location
           const location = await getBrowserLocation()
           
+          // Server approves (only signature needed with threshold=1)
           await requestServerApproval(multisigPda, wallet.publicKey.toBase58(), txIndex.toString(), location)
           
-          setStatus("4/4: Executing Transaction...")
+          setStatus("3/3: Executing Transaction...")
           await executeProposal(connection, wallet, multisigKey, txIndex)
           
           setStatus("Transfer Complete!")

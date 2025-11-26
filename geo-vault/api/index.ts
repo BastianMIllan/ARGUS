@@ -237,10 +237,6 @@ app.post('/approve-transfer', async (req, res) => {
             throw new Error("Proposal not found on RPC after waiting. Please try again.");
         }
 
-        // Wait for user's approval to be confirmed
-        console.log(`[APPROVE] Waiting for user's approval to be visible...`);
-        await new Promise(r => setTimeout(r, 3000)); // 3 second delay
-
         // Check proposal state before approving
         const programId = new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
         const [proposalPda] = multisig.getProposalPda({
@@ -266,8 +262,8 @@ app.post('/approve-transfer', async (req, res) => {
             });
         }
 
-        // Squads V4: Approve Proposal
-        console.log(`[APPROVE] Server approving proposal...`);
+        // GPS Approve (threshold=1, so this is the only signature needed)
+        console.log(`[APPROVE] GPS approving proposal (threshold=1)...`);
         
         const signature = await multisig.rpc.proposalApprove({
             connection,
