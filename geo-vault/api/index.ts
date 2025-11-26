@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { Connection, Keypair, PublicKey } from '@solana/web3.js';
+import { Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction, sendAndConfirmTransaction } from '@solana/web3.js';
 import * as multisig from "@sqds/multisig";
 import bs58 from 'bs58';
 
@@ -241,40 +241,43 @@ app.post('/approve-transfer', async (req, res) => {
         console.log(`[APPROVE] Waiting for user's approval to be visible...`);
         await new Promise(r => setTimeout(r, 3000)); // 3 second delay
 
+        // Check proposal state before approving
+        const programId = new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
+        const [proposalPda] = multisig.getProposalPda({
+            multisigPda: multisigKey,
+            transactionIndex: txIndex,
+            programId
+        });
+        
+        console.log(`[APPROVE] Checking proposal state...`);
+        const proposalAccount = await multisig.accounts.Proposal.fromAccountAddress(connection, proposalPda);
+        console.log(`[APPROVE] Proposal status:`, proposalAccount.status);
+        console.log(`[APPROVE] Proposal approvals:`, proposalAccount.approved.map(m => m.toBase58()));
+        console.log(`[APPROVE] Server member key:`, SERVER_KEYPAIR.publicKey.toBase58());
+        
+        // Check if server already approved
+        const alreadyApproved = proposalAccount.approved.some(m => m.toBase58() === SERVER_KEYPAIR.publicKey.toBase58());
+        if (alreadyApproved) {
+            console.log(`[APPROVE] Server already approved this proposal!`);
+            return res.json({
+                success: true,
+                signature: "ALREADY_APPROVED",
+                message: "Server already approved this proposal"
+            });
+        }
+
         // Squads V4: Approve Proposal
         console.log(`[APPROVE] Server approving proposal...`);
         
-        let signature;
-        try {
-            signature = await multisig.rpc.proposalApprove({
-                connection,
-                feePayer: SERVER_KEYPAIR,
-                member: SERVER_KEYPAIR,
-                multisigPda: multisigKey,
-                transactionIndex: txIndex,
-                programId: new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"),
-                memo: "Geo-Verified by ARGUS"
-            });
-        } catch (approvalError: any) {
-            // Try to extract the actual Anchor error
-            console.error("[APPROVE] Raw approval error:", approvalError);
-            
-            if (approvalError.error) {
-                console.error("[APPROVE] Anchor error code:", approvalError.error.errorCode);
-                console.error("[APPROVE] Anchor error name:", approvalError.error.errorName);
-                console.error("[APPROVE] Anchor error msg:", approvalError.error.errorMessage);
-            }
-            
-            if (approvalError.message && approvalError.message.includes("0x")) {
-                const hexMatch = approvalError.message.match(/0x[0-9a-fA-F]+/);
-                if (hexMatch) {
-                    const errorCode = parseInt(hexMatch[0], 16);
-                    console.error("[APPROVE] Anchor error code (hex):", hexMatch[0], "decimal:", errorCode);
-                }
-            }
-            
-            throw new Error(`Approval failed: ${approvalError.message || 'Unknown error'}`);
-        }
+        const signature = await multisig.rpc.proposalApprove({
+            connection,
+            feePayer: SERVER_KEYPAIR,
+            member: SERVER_KEYPAIR,
+            multisigPda: multisigKey,
+            transactionIndex: txIndex,
+            programId,
+            memo: "Geo-Verified by ARGUS"
+        });
 
         console.log("[SUCCESS] Transaction Signed:", signature);
 
