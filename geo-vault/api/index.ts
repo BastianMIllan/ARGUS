@@ -243,15 +243,38 @@ app.post('/approve-transfer', async (req, res) => {
 
         // Squads V4: Approve Proposal
         console.log(`[APPROVE] Server approving proposal...`);
-        const signature = await multisig.rpc.proposalApprove({
-            connection,
-            feePayer: SERVER_KEYPAIR, // Server pays for the approval transaction (User pays for execution)
-            member: SERVER_KEYPAIR,
-            multisigPda: multisigKey,
-            transactionIndex: txIndex,
-            programId: new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"), // Squads V4 Program ID
-            memo: "Geo-Verified by ARGUS"
-        });
+        
+        let signature;
+        try {
+            signature = await multisig.rpc.proposalApprove({
+                connection,
+                feePayer: SERVER_KEYPAIR,
+                member: SERVER_KEYPAIR,
+                multisigPda: multisigKey,
+                transactionIndex: txIndex,
+                programId: new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"),
+                memo: "Geo-Verified by ARGUS"
+            });
+        } catch (approvalError: any) {
+            // Try to extract the actual Anchor error
+            console.error("[APPROVE] Raw approval error:", approvalError);
+            
+            if (approvalError.error) {
+                console.error("[APPROVE] Anchor error code:", approvalError.error.errorCode);
+                console.error("[APPROVE] Anchor error name:", approvalError.error.errorName);
+                console.error("[APPROVE] Anchor error msg:", approvalError.error.errorMessage);
+            }
+            
+            if (approvalError.message && approvalError.message.includes("0x")) {
+                const hexMatch = approvalError.message.match(/0x[0-9a-fA-F]+/);
+                if (hexMatch) {
+                    const errorCode = parseInt(hexMatch[0], 16);
+                    console.error("[APPROVE] Anchor error code (hex):", hexMatch[0], "decimal:", errorCode);
+                }
+            }
+            
+            throw new Error(`Approval failed: ${approvalError.message || 'Unknown error'}`);
+        }
 
         console.log("[SUCCESS] Transaction Signed:", signature);
 
