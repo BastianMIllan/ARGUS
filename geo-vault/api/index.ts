@@ -205,6 +205,38 @@ app.post('/approve-transfer', async (req, res) => {
         const multisigKey = new PublicKey(multisigPda);
         const txIndex = BigInt(transactionIndex);
 
+        // Wait for proposal to be visible on RPC (since client just created it)
+        console.log(`[APPROVE] Waiting for proposal to be visible on RPC...`);
+        let proposalVisible = false;
+        let retries = 10; // 20 seconds max
+        
+        while (retries > 0 && !proposalVisible) {
+            try {
+                const [proposalPda] = multisig.getProposalPda({
+                    multisigPda: multisigKey,
+                    transactionIndex: txIndex,
+                    programId: new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf")
+                });
+                
+                const proposalAccount = await connection.getAccountInfo(proposalPda);
+                if (proposalAccount) {
+                    console.log(`[APPROVE] Proposal found on RPC`);
+                    proposalVisible = true;
+                    break;
+                }
+            } catch (e) {
+                // Ignore errors during check
+            }
+            
+            console.log(`[APPROVE] Proposal not visible yet, retrying... (${retries} left)`);
+            await new Promise(r => setTimeout(r, 2000));
+            retries--;
+        }
+        
+        if (!proposalVisible) {
+            throw new Error("Proposal not found on RPC after waiting. Please try again.");
+        }
+
         // Squads V4: Approve Proposal
         const signature = await multisig.rpc.proposalApprove({
             connection,
