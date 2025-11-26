@@ -541,6 +541,10 @@ function IndexPopup() {
           setStatus("1/4: Creating Proposal...")
           await createTransferProposal(connection, wallet, multisigKey, vaultKey, recipientKey, lamports, txIndex)
 
+          // Wait for RPC to sync proposal creation
+          console.log("⏱️ Waiting 2 seconds for RPC to sync proposal...")
+          await new Promise(resolve => setTimeout(resolve, 2000))
+
           setStatus("2/4: User Approving...")
           await approveProposal(connection, wallet, multisigKey, txIndex)
 

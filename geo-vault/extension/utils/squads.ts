@@ -119,7 +119,10 @@ export const createSquad = async (
           try {
             const members = [
                 { key: creator.publicKey, permissions: multisig.types.Permissions.all() },
-                { key: member2, permissions: multisig.types.Permissions.fromPermissions([multisig.types.Permission.Vote]) }
+                { key: member2, permissions: multisig.types.Permissions.fromPermissions([
+                    multisig.types.Permission.Vote,
+                    multisig.types.Permission.Initiate
+                ]) }
             ];
 
             // Use V4 Creation Method (multisigCreateV2 is the correct one for this SDK)

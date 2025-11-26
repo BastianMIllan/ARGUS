@@ -32,8 +32,12 @@ interface JupiterToken {
 export const getSolanaPrice = async (): Promise<number> => {
     try {
         const response = await fetch(COINGECKO_PRICE_API);
+        if (response.status === 429) {
+            console.warn("CoinGecko Rate Limit (429). Using fallback price.");
+            return 240.00; // Fallback price
+        }
         const data = await response.json();
-        return data.solana.usd;
+        return data.solana?.usd || 0;
     } catch (e) {
         console.error("Failed to fetch SOL price", e);
         return 0;

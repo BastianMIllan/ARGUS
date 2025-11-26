@@ -1,4 +1,4 @@
-import { Connection, Keypair, clusterApiUrl, Transaction, VersionedTransaction, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js"
+import { Connection, Keypair, clusterApiUrl, Transaction, VersionedTransaction, PublicKey, LAMPORTS_PER_SOL, SystemProgram } from "@solana/web3.js"
 import bs58 from "bs58"
 import * as anchor from "@coral-xyz/anchor";
 import * as bip39 from "bip39";
@@ -77,4 +77,22 @@ export class SimpleWallet implements anchor.Wallet {
   get publicKey() {
     return this.payer.publicKey;
   }
+}
+
+export const sendSol = async (
+    fromWallet: Keypair,
+    toAddress: string,
+    amountSol: number
+) => {
+    const transaction = new Transaction().add(
+        SystemProgram.transfer({
+            fromPubkey: fromWallet.publicKey,
+            toPubkey: new PublicKey(toAddress),
+            lamports: Math.floor(amountSol * LAMPORTS_PER_SOL),
+        })
+    );
+
+    const signature = await connection.sendTransaction(transaction, [fromWallet]);
+    await connection.confirmTransaction(signature, "confirmed");
+    return signature;
 }

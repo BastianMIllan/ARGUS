@@ -1,6 +1,6 @@
 // API Client for GeoVault Backend
 
-const API_URL = "http://localhost:3000";
+const API_URL = "https://argus-api-gpcu.onrender.com";
 
 export const getServerConfig = async () => {
     const res = await fetch(`${API_URL}/config`);
