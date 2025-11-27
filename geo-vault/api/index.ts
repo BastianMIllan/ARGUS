@@ -313,26 +313,55 @@ app.post('/approve-transfer', async (req, res) => {
             }
             console.log(`[APPROVE] Multisig account confirmed, size: ${multisigAccountCheck.data.length} bytes`);
             
-            // Skip simulation and try direct approval - SDK's simulation has issues
-            console.log(`[APPROVE] Sending approval transaction directly (skipping simulation)...`);
+            // Manually build and send transaction to avoid SDK error masking
+            console.log(`[APPROVE] Building approval transaction manually...`);
             
-            const signature = await multisig.rpc.proposalApprove({
-                connection,
-                feePayer: SERVER_KEYPAIR,
-                member: SERVER_KEYPAIR,
+            const approvalIx = multisig.instructions.proposalApprove({
                 multisigPda: multisigKey,
                 transactionIndex: txIndex,
-                programId,
-                memo: "Geo-Verified by ARGUS"
+                member: SERVER_KEYPAIR.publicKey,
+                programId
             });
+            
+            const { blockhash: latestBlockhash } = await connection.getLatestBlockhash();
+            const messageV0 = new TransactionMessage({
+                payerKey: SERVER_KEYPAIR.publicKey,
+                recentBlockhash: latestBlockhash,
+                instructions: [approvalIx]
+            }).compileToV0Message();
+            
+            const transaction = new VersionedTransaction(messageV0);
+            transaction.sign([SERVER_KEYPAIR]);
+            
+            console.log(`[APPROVE] Sending transaction...`);
+            try {
+                const signature = await connection.sendTransaction(transaction, {
+                    skipPreflight: false,
+                    preflightCommitment: 'confirmed'
+                });
+                
+                console.log(`[APPROVE] Transaction sent: ${signature}`);
+                console.log(`[APPROVE] Confirming...`);
+                
+                const confirmation = await connection.confirmTransaction(signature, 'confirmed');
+                if (confirmation.value.err) {
+                    console.error(`[APPROVE] Transaction failed:`, confirmation.value.err);
+                    throw new Error(`Transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+                }
+                
+                console.log("[SUCCESS] Transaction confirmed:", signature);
 
-            console.log("[SUCCESS] Transaction Signed:", signature);
-
-            res.json({ 
-                success: true, 
-                signature, 
-                message: "Location verified. Transaction approved." 
-            });
+                res.json({ 
+                    success: true, 
+                    signature, 
+                    message: "Location verified. Transaction approved." 
+                });
+            } catch (sendError: any) {
+                console.error(`[APPROVE] Send/confirm error:`, sendError);
+                console.error(`[APPROVE] Error message:`, sendError.message);
+                console.error(`[APPROVE] Error logs:`, sendError.logs);
+                throw sendError;
+            }
         } catch (approveError: any) {
             // SDK has a bug with error.logs property, so catch and log carefully
             console.error("[APPROVE ERROR] Failed to approve:");
