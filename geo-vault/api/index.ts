@@ -290,6 +290,20 @@ app.post('/approve-transfer', async (req, res) => {
             }
             console.log(`[APPROVE] Proposal account confirmed, size: ${proposalAccountCheck.data.length} bytes`);
             
+            // Also check the vault transaction account
+            const [transactionPda] = multisig.getTransactionPda({
+                multisigPda: multisigKey,
+                index: txIndex,
+                programId
+            });
+            console.log(`[APPROVE] Verifying transaction account at: ${transactionPda.toBase58()}`);
+            const txAccountCheck = await connection.getAccountInfo(transactionPda);
+            if (!txAccountCheck) {
+                console.error(`[APPROVE] Transaction account NOT FOUND!`);
+                throw new Error(`Transaction account not found at ${transactionPda.toBase58()}`);
+            }
+            console.log(`[APPROVE] Transaction account confirmed, size: ${txAccountCheck.data.length} bytes`);
+            
             const approvalTx = multisig.transactions.proposalApprove({
                 blockhash,
                 feePayer: SERVER_KEYPAIR.publicKey,
