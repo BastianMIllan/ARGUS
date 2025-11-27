@@ -1,5 +1,5 @@
 import * as multisig from "@sqds/multisig";
-import { Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 
 const { multisigCreateV2, vaultTransactionCreate, proposalCreate, proposalApprove, vaultTransactionExecute } = multisig.rpc;
 export const { getTransactionPda } = multisig;
@@ -46,9 +46,12 @@ export const getNextTransactionIndex = async (
   
   console.log(`[Squads] Multisig current transactionIndex: ${currentIndex}`);
   
-  // Find the first free transaction index (handles failed attempts)
+  // Squads V4 uses the NEXT index (current + 1) for new transactions
+  const nextIndex = currentIndex + 1n;
+  
+  // Find the first free transaction index starting from nextIndex
   for (let offset = 0; offset < 10; offset++) {
-    const testIndex = currentIndex + BigInt(offset);
+    const testIndex = nextIndex + BigInt(offset);
     const [vaultTransactionPda] = multisig.getTransactionPda({
       multisigPda,
       index: testIndex,
@@ -243,9 +246,8 @@ export const createTransferProposal = async (
     transactionIndex: bigint
 ) => {
     // 0. SAFETY CHECK: Wait for RPC to index the Multisig
-    // If the user just created the vault, the RPC might return "AccountNotInitialized" because it hasn't caught up.
     console.log("[Squads] Ensuring Multisig is visible to RPC...");
-    let retries = 15; // 30 seconds max
+    let retries = 15;
     while (retries > 0) {
         const info = await connection.getAccountInfo(multisigPda, "confirmed");
         if (info) {
@@ -264,8 +266,8 @@ export const createTransferProposal = async (
         throw new Error(`Insufficient vault balance. Has ${vaultBalance / 1e9} SOL, need ${amountLamports / 1e9} SOL`);
     }
 
-    // 1. Create Transaction Message
-    const ix = SystemProgram.transfer({
+    // Create transfer instruction
+    const transferIx = SystemProgram.transfer({
         fromPubkey: vaultPda,
         toPubkey: recipient,
         lamports: amountLamports
@@ -274,57 +276,82 @@ export const createTransferProposal = async (
     const transactionMessage = new TransactionMessage({
         payerKey: vaultPda,
         recentBlockhash: (await connection.getLatestBlockhash()).blockhash,
-        instructions: [ix]
+        instructions: [transferIx]
     });
 
-    console.log(`[Squads] Creating vault transaction with index: ${transactionIndex}`);
+    console.log(`[Squads] Creating vault transaction and proposal with index: ${transactionIndex}`);
+    console.log(`[Squads] Parameters:`);
+    console.log(`  - multisigPda: ${multisigPda.toBase58()}`);
+    console.log(`  - vaultPda: ${vaultPda.toBase58()}`);
+    console.log(`  - creator: ${creator.publicKey.toBase58()}`);
+    console.log(`  - transactionIndex: ${transactionIndex}`);
+    console.log(`  - programId: ${SQUADS_PROGRAM_ID.toBase58()}`);
+    console.log(`  - transactionIndex type: ${typeof transactionIndex}, value: ${transactionIndex}`);
     
-    // 2. Create Vault Transaction (this increments transactionIndex)
+    // Manually derive the expected transaction PDA
+    const [expectedTxPda] = multisig.getTransactionPda({
+        multisigPda,
+        index: transactionIndex,
+        programId: SQUADS_PROGRAM_ID
+    });
+    console.log(`  - Expected Transaction PDA: ${expectedTxPda.toBase58()}`);
+    
     try {
-        await vaultTransactionCreate({
-            connection,
-            feePayer: creator,
+        // Use transactions module to build unsigned transactions, then sign and send
+        const blockhash = (await connection.getLatestBlockhash()).blockhash;
+        
+        console.log(`[Squads] Step 1: Building vault transaction instruction...`);
+        const vaultTx = multisig.transactions.vaultTransactionCreate({
+            blockhash,
+            feePayer: creator.publicKey,
             multisigPda,
             transactionIndex,
             creator: creator.publicKey,
             vaultIndex: 0,
             ephemeralSigners: 0,
             transactionMessage,
-            signers: [creator],
             programId: SQUADS_PROGRAM_ID
         });
-        console.log(`[Squads] Vault transaction created successfully`);
-    } catch (e: any) {
-        console.error(`[Squads] vaultTransactionCreate failed:`, e);
-        throw e;
-    }
-
-    // IMPORTANT: After vaultTransactionCreate, the multisig's transactionIndex has been incremented
-    // We need to wait a moment for the RPC to reflect this change
-    console.log(`[Squads] Waiting for multisig state to update...`);
-    await new Promise(r => setTimeout(r, 2000));
-
-    // 3. Create Proposal for the transaction we just created
-    // The proposal must reference a transaction index that exists (< current transactionIndex)
-    console.log(`[Squads] Creating proposal for transaction index: ${transactionIndex}`);
-    
-    try {
-        await proposalCreate({
-            connection,
-            feePayer: creator,
-            creator,
+        
+        // DEBUG: Log the actual instruction accounts
+        const msg = vaultTx.message;
+        const ix = msg.compiledInstructions[0];
+        console.log(`[Squads] Instruction account indices:`, ix.accountKeyIndexes);
+        console.log(`[Squads] Actual accounts:`, ix.accountKeyIndexes.map(idx => msg.staticAccountKeys[idx].toBase58()));
+        
+        vaultTx.sign([creator]);
+        const vaultTxSig = await connection.sendRawTransaction(vaultTx.serialize(), {
+            skipPreflight: false,
+            preflightCommitment: 'confirmed'
+        });
+        console.log(`[Squads] Vault transaction sent: ${vaultTxSig}`);
+        await connection.confirmTransaction(vaultTxSig, 'confirmed');
+        
+        console.log(`[Squads] Step 2: Building proposal instruction...`);
+        const proposalTx = multisig.transactions.proposalCreate({
+            blockhash: (await connection.getLatestBlockhash()).blockhash,
+            feePayer: creator.publicKey,
             multisigPda,
-            transactionIndex,  // Same index as the transaction we created
-            isDraft: false,
+            transactionIndex,
+            creator: creator.publicKey,
             programId: SQUADS_PROGRAM_ID
         });
-        console.log(`[Squads] Proposal created successfully`);
+        
+        proposalTx.sign([creator]);
+        const proposalTxSig = await connection.sendRawTransaction(proposalTx.serialize(), {
+            skipPreflight: false,
+            preflightCommitment: 'confirmed'
+        });
+        console.log(`[Squads] Proposal sent: ${proposalTxSig}`);
+        await connection.confirmTransaction(proposalTxSig, 'confirmed');
+        
+        console.log(`[Squads] Transaction and proposal created successfully`);
+        return proposalTxSig;
     } catch (e: any) {
-        console.error(`[Squads] proposalCreate failed:`, e);
+        console.error(`[Squads] Creation failed:`, e);
+        console.error(`[Squads] Error logs:`, e.logs);
         throw e;
     }
-
-    return transactionIndex;
 };
 
 export const approveProposal = async (

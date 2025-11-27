@@ -5,6 +5,7 @@ import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBal
 import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
 import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser } from "./utils/api"
+import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
 import { QRCodeSVG } from "qrcode.react"
@@ -335,6 +336,8 @@ function IndexPopup() {
   const [copiedState, setCopiedState] = useState<"master" | "vault" | null>(null)
   const [activeTab, setActiveTab] = useState<"tokens" | "activity">("tokens")
   const [activeWallet, setActiveWallet] = useState<"master" | "vault">("master")
+  const [transactions, setTransactions] = useState<Transaction[]>([])
+  const [loadingTxs, setLoadingTxs] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   // Close dropdown when clicking outside
@@ -426,6 +429,40 @@ function IndexPopup() {
       return () => clearInterval(interval)
     }
   }, [wallet, vaultPda, view, activeWallet])
+
+  // Fetch Transaction History
+  useEffect(() => {
+    const fetchTxHistory = async () => {
+      if (!wallet) return
+      
+      setLoadingTxs(true)
+      try {
+        let address: PublicKey
+        
+        if (activeWallet === "master") {
+          address = wallet.publicKey
+        } else if (activeWallet === "vault" && vaultPda) {
+          address = new PublicKey(vaultPda)
+        } else {
+          setTransactions([])
+          setLoadingTxs(false)
+          return
+        }
+        
+        const txs = await fetchTransactionHistory(connection, address, 20)
+        setTransactions(txs)
+      } catch (error) {
+        console.error("Failed to fetch transactions:", error)
+        setTransactions([])
+      } finally {
+        setLoadingTxs(false)
+      }
+    }
+    
+    if (view === "main" && activeTab === "activity") {
+      fetchTxHistory()
+    }
+  }, [wallet, vaultPda, activeWallet, activeTab, view])
 
   const handleCreateWallet = () => {
     const { mnemonic, keypair, secretKey } = createNewWallet()
@@ -1185,9 +1222,59 @@ function IndexPopup() {
             ))}
         </div>
       ) : (
-        <div style={{ padding: 20, textAlign: 'center', color: '#777', marginTop: 40 }}>
-            <div style={{ fontSize: 40, marginBottom: 16 }}>📝</div>
-            <div>No recent transactions</div>
+        <div style={{ padding: 20 }}>
+          {loadingTxs ? (
+            <div style={{ textAlign: 'center', color: '#777', marginTop: 40 }}>
+              <div style={{ fontSize: 14, marginBottom: 16 }}>Loading transactions...</div>
+            </div>
+          ) : transactions.length > 0 ? (
+            <div>
+              {transactions.map((tx, i) => (
+                <div
+                  key={tx.signature}
+                  style={{
+                    padding: '12px 16px',
+                    marginBottom: '8px',
+                    background: '#2A2A2A',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s',
+                  }}
+                  onClick={() => window.open(`https://solscan.io/tx/${tx.signature}`, '_blank')}
+                  onMouseEnter={(e) => e.currentTarget.style.background = '#333'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = '#2A2A2A'}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <div style={{ fontSize: '14px', fontWeight: '500', marginBottom: '4px' }}>
+                        {tx.type === 'receive' ? 'Received' : tx.type === 'send' ? 'Sent' : 'Transaction'}
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#888' }}>
+                        {new Date(tx.timestamp).toLocaleDateString()} {new Date(tx.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{
+                        fontSize: '14px',
+                        fontWeight: '600',
+                        color: tx.type === 'receive' ? '#4ade80' : tx.type === 'send' ? '#f87171' : '#fff',
+                        marginBottom: '4px'
+                      }}>
+                        {tx.type === 'receive' ? '+' : tx.type === 'send' ? '-' : ''}{tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })} SOL
+                      </div>
+                      <div style={{ fontSize: '11px', color: tx.status === 'success' ? '#4ade80' : '#f87171' }}>
+                        {tx.status === 'success' ? 'Success' : 'Failed'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ textAlign: 'center', color: '#777', marginTop: 40 }}>
+              <div style={{ fontSize: 14 }}>No recent transactions</div>
+            </div>
+          )}
         </div>
       )}
 

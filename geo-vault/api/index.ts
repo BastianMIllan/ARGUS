@@ -265,23 +265,42 @@ app.post('/approve-transfer', async (req, res) => {
         // GPS Approve (threshold=1, so this is the only signature needed)
         console.log(`[APPROVE] GPS approving proposal (threshold=1)...`);
         
-        const signature = await multisig.rpc.proposalApprove({
-            connection,
-            feePayer: SERVER_KEYPAIR,
-            member: SERVER_KEYPAIR,
-            multisigPda: multisigKey,
-            transactionIndex: txIndex,
-            programId,
-            memo: "Geo-Verified by ARGUS"
-        });
+        try {
+            const signature = await multisig.rpc.proposalApprove({
+                connection,
+                feePayer: SERVER_KEYPAIR,
+                member: SERVER_KEYPAIR,
+                multisigPda: multisigKey,
+                transactionIndex: txIndex,
+                programId,
+                memo: "Geo-Verified by ARGUS"
+            });
 
-        console.log("[SUCCESS] Transaction Signed:", signature);
+            console.log("[SUCCESS] Transaction Signed:", signature);
 
-        res.json({ 
-            success: true, 
-            signature, 
-            message: "Location verified. Transaction approved." 
-        });
+            res.json({ 
+                success: true, 
+                signature, 
+                message: "Location verified. Transaction approved." 
+            });
+        } catch (approveError: any) {
+            // SDK has a bug with error.logs property, so catch and log carefully
+            console.error("[APPROVE ERROR] Failed to approve:");
+            console.error("[APPROVE ERROR] Name:", approveError?.name);
+            console.error("[APPROVE ERROR] Message:", approveError?.message);
+            console.error("[APPROVE ERROR] Stack:", approveError?.stack);
+            
+            // Try to get logs if they exist
+            try {
+                if (approveError?.logs && Array.isArray(approveError.logs)) {
+                    console.error("[APPROVE ERROR] Logs:", approveError.logs);
+                }
+            } catch (e) {
+                console.error("[APPROVE ERROR] Could not access logs");
+            }
+            
+            throw approveError;
+        }
 
     } catch (error: any) {
         console.error("Error approving transfer:", error);
