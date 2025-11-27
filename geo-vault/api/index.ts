@@ -273,6 +273,23 @@ app.post('/approve-transfer', async (req, res) => {
             // First, try to simulate to get better error details
             console.log(`[APPROVE] Simulating approval transaction first...`);
             const blockhash = (await connection.getLatestBlockhash()).blockhash;
+            
+            // Derive the proposal PDA that we're trying to approve
+            const [proposalPda] = multisig.getProposalPda({
+                multisigPda: multisigKey,
+                transactionIndex: txIndex,
+                programId
+            });
+            
+            // Double-check the proposal account exists before simulation
+            console.log(`[APPROVE] Verifying proposal account exists at: ${proposalPda.toBase58()}`);
+            const proposalAccountCheck = await connection.getAccountInfo(proposalPda);
+            if (!proposalAccountCheck) {
+                console.error(`[APPROVE] Proposal account NOT FOUND even after waiting!`);
+                throw new Error(`Proposal account not found at ${proposalPda.toBase58()}. RPC lag issue.`);
+            }
+            console.log(`[APPROVE] Proposal account confirmed, size: ${proposalAccountCheck.data.length} bytes`);
+            
             const approvalTx = multisig.transactions.proposalApprove({
                 blockhash,
                 feePayer: SERVER_KEYPAIR.publicKey,
