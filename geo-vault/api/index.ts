@@ -304,20 +304,14 @@ app.post('/approve-transfer', async (req, res) => {
             }
             console.log(`[APPROVE] Transaction account confirmed, size: ${txAccountCheck.data.length} bytes`);
             
-            // Check if member account exists
-            const [memberPda] = multisig.getMemberPda({
-                multisigPda: multisigKey,
-                memberKey: SERVER_KEYPAIR.publicKey,
-                programId
-            });
-            console.log(`[APPROVE] Verifying member account at: ${memberPda.toBase58()}`);
-            const memberAccountCheck = await connection.getAccountInfo(memberPda);
-            if (!memberAccountCheck) {
-                console.error(`[APPROVE] Member account NOT FOUND!`);
-                console.error(`[APPROVE] This means the server public key (${SERVER_KEYPAIR.publicKey.toBase58()}) is not properly added as a member to multisig ${multisigKey.toBase58()}`);
-                throw new Error(`Member account not found at ${memberPda.toBase58()}`);
+            // Check if multisig account is accessible
+            console.log(`[APPROVE] Verifying multisig account at: ${multisigKey.toBase58()}`);
+            const multisigAccountCheck = await connection.getAccountInfo(multisigKey);
+            if (!multisigAccountCheck) {
+                console.error(`[APPROVE] Multisig account NOT FOUND!`);
+                throw new Error(`Multisig account not found at ${multisigKey.toBase58()}`);
             }
-            console.log(`[APPROVE] Member account confirmed, size: ${memberAccountCheck.data.length} bytes`);
+            console.log(`[APPROVE] Multisig account confirmed, size: ${multisigAccountCheck.data.length} bytes`);
             
             const approvalTx = multisig.transactions.proposalApprove({
                 blockhash,
