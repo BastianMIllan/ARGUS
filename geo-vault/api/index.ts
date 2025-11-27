@@ -237,6 +237,10 @@ app.post('/approve-transfer', async (req, res) => {
             throw new Error("Proposal not found on RPC after waiting. Please try again.");
         }
 
+        // Additional wait to ensure the account is fully propagated
+        console.log(`[APPROVE] Waiting additional 3 seconds for account propagation...`);
+        await new Promise(r => setTimeout(r, 3000));
+
         // Check proposal state before approving
         const programId = new PublicKey("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
         const [proposalPda] = multisig.getProposalPda({
