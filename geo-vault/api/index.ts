@@ -266,6 +266,33 @@ app.post('/approve-transfer', async (req, res) => {
         console.log(`[APPROVE] GPS approving proposal (threshold=1)...`);
         
         try {
+            // First, try to simulate to get better error details
+            console.log(`[APPROVE] Simulating approval transaction first...`);
+            const blockhash = (await connection.getLatestBlockhash()).blockhash;
+            const approvalTx = multisig.transactions.proposalApprove({
+                blockhash,
+                feePayer: SERVER_KEYPAIR.publicKey,
+                multisigPda: multisigKey,
+                transactionIndex: txIndex,
+                member: SERVER_KEYPAIR.publicKey,
+                programId
+            });
+            
+            approvalTx.sign([SERVER_KEYPAIR]);
+            
+            // Simulate to catch errors early
+            const simulation = await connection.simulateTransaction(approvalTx, {
+                commitment: 'confirmed'
+            });
+            
+            if (simulation.value.err) {
+                console.error(`[APPROVE] Simulation failed:`, simulation.value.err);
+                console.error(`[APPROVE] Simulation logs:`, simulation.value.logs);
+                throw new Error(`Simulation failed: ${JSON.stringify(simulation.value.err)}`);
+            }
+            
+            console.log(`[APPROVE] Simulation successful, sending transaction...`);
+            
             const signature = await multisig.rpc.proposalApprove({
                 connection,
                 feePayer: SERVER_KEYPAIR,
