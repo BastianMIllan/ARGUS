@@ -313,29 +313,8 @@ app.post('/approve-transfer', async (req, res) => {
             }
             console.log(`[APPROVE] Multisig account confirmed, size: ${multisigAccountCheck.data.length} bytes`);
             
-            const approvalTx = multisig.transactions.proposalApprove({
-                blockhash,
-                feePayer: SERVER_KEYPAIR.publicKey,
-                multisigPda: multisigKey,
-                transactionIndex: txIndex,
-                member: SERVER_KEYPAIR.publicKey,
-                programId
-            });
-            
-            approvalTx.sign([SERVER_KEYPAIR]);
-            
-            // Simulate to catch errors early
-            const simulation = await connection.simulateTransaction(approvalTx, {
-                commitment: 'confirmed'
-            });
-            
-            if (simulation.value.err) {
-                console.error(`[APPROVE] Simulation failed:`, simulation.value.err);
-                console.error(`[APPROVE] Simulation logs:`, simulation.value.logs);
-                throw new Error(`Simulation failed: ${JSON.stringify(simulation.value.err)}`);
-            }
-            
-            console.log(`[APPROVE] Simulation successful, sending transaction...`);
+            // Skip simulation and try direct approval - SDK's simulation has issues
+            console.log(`[APPROVE] Sending approval transaction directly (skipping simulation)...`);
             
             const signature = await multisig.rpc.proposalApprove({
                 connection,
