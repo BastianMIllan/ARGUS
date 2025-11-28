@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ARGUS - Welcome</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <!-- Step 1: Welcome -->
+            <div id="step-welcome" class="step active">
+                <div class="logo">🛡️</div>
+                <h1>Welcome to ARGUS</h1>
+                <p>Secure your crypto with GPS-locked vaults</p>
+                <div class="features">
+                    <div class="feature">🌍 Location-based security</div>
+                    <div class="feature">🔐 Multi-signature protection</div>
+                    <div class="feature">⚡ Built on Solana</div>
+                </div>
+                <button class="btn-primary" onclick="goToStep('username')">Get Started</button>
+                <button class="btn-secondary" onclick="importWallet()">I already have a wallet</button>
+            </div>
+
+            <!-- Step 2: Username -->
+            <div id="step-username" class="step">
+                <button class="btn-back" onclick="goToStep('welcome')">←</button>
+                <div class="icon">👤</div>
+                <h2>Create your username</h2>
+                <p>This is your personalized address where people can send you crypto</p>
+                <div class="input-group">
+                    <input type="text" id="username" placeholder="username" maxlength="20">
+                    <span class="suffix">.argus</span>
+                </div>
+                <button class="btn-primary" onclick="goToStep('password')" id="btn-continue-username" disabled>Continue</button>
+            </div>
+
+            <!-- Step 3: Password -->
+            <div id="step-password" class="step">
+                <button class="btn-back" onclick="goToStep('username')">←</button>
+                <div class="icon">🔒</div>
+                <h2>Create a password</h2>
+                <p>You'll need this to unlock your wallet and access your recovery phrase</p>
+                <div class="input-group">
+                    <input type="password" id="password" placeholder="New password" minlength="8">
+                </div>
+                <div class="input-group">
+                    <input type="password" id="password-confirm" placeholder="Confirm password">
+                </div>
+                <div class="password-strength">
+                    <div class="strength-bar">
+                        <div id="strength-indicator"></div>
+                    </div>
+                    <span id="strength-text">Password strength</span>
+                </div>
+                <button class="btn-primary" onclick="goToStep('recovery')" id="btn-continue-password" disabled>Continue</button>
+            </div>
+
+            <!-- Step 4: Recovery Phrase -->
+            <div id="step-recovery" class="step">
+                <button class="btn-back" onclick="goToStep('password')">←</button>
+                <div class="icon">📝</div>
+                <h2>Save your recovery phrase</h2>
+                <p class="warning">⚠️ Write this down and store it safely. You'll need it to recover your wallet.</p>
+                <div id="recovery-phrase" class="recovery-phrase"></div>
+                <div class="checkbox-group">
+                    <input type="checkbox" id="saved-recovery">
+                    <label for="saved-recovery">I have saved my recovery phrase securely</label>
+                </div>
+                <button class="btn-primary" onclick="completeOnboarding()" id="btn-complete" disabled>Complete Setup</button>
+            </div>
+
+            <!-- Step 5: Success -->
+            <div id="step-success" class="step">
+                <div class="logo success">✓</div>
+                <h1>You're all set!</h1>
+                <p>Your ARGUS wallet has been created successfully</p>
+                <div class="wallet-info">
+                    <div class="info-item">
+                        <span class="label">Username</span>
+                        <span class="value" id="final-username"></span>
+                    </div>
+                    <div class="info-item">
+                        <span class="label">Wallet Address</span>
+                        <span class="value address" id="final-address"></span>
+                    </div>
+                </div>
+                <button class="btn-primary" onclick="closeOnboarding()">Open ARGUS</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="onboarding.js"></script>
+</body>
+</html>

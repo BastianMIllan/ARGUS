@@ -1,12 +1,13 @@
 {
-  "name": "extension",
-  "displayName": "Extension",
+  "name": "argus-1",
+  "displayName": "ARGUS-1",
   "version": "1.0.1",
-  "description": "ARGUS",
+  "description": "ARGUS-1 - Secure Geo-Protected Solana Wallet",
   "author": "ARGUS CO",
   "scripts": {
-    "dev": "plasmo dev",
-    "build": "plasmo build",
+    "dev": "node copy-tabs.js && concurrently \"plasmo dev\" \"node watch-tabs.js\"",
+    "build": "plasmo build && node copy-tabs.js",
+    "copy": "node copy-tabs.js",
     "package": "plasmo package"
   },
   "dependencies": {
@@ -19,10 +20,14 @@
     "bip39": "^3.1.0",
     "bs58": "^6.0.0",
     "buffer": "^6.0.3",
+    "cobe": "^0.6.5",
+    "ed25519-hd-key": "^1.3.0",
+    "motion": "^12.23.24",
     "plasmo": "0.90.5",
     "qrcode.react": "^4.2.0",
     "react": "18.2.0",
-    "react-dom": "18.2.0"
+    "react-dom": "18.2.0",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@ianvs/prettier-plugin-sort-imports": "4.1.1",
@@ -30,17 +35,41 @@
     "@types/node": "20.11.5",
     "@types/react": "18.2.48",
     "@types/react-dom": "18.2.18",
+    "chokidar": "^5.0.0",
+    "concurrently": "^9.2.1",
+    "nodemon": "^3.1.11",
     "prettier": "3.2.4",
     "typescript": "5.3.3"
   },
   "manifest": {
     "permissions": [
       "geolocation",
-      "storage"
+      "storage",
+      "scripting",
+      "activeTab"
     ],
     "host_permissions": [
       "https://*/*",
       "http://*/*"
+    ],
+    "externally_connectable": {
+      "matches": [
+        "https://*/*",
+        "http://*/*"
+      ]
+    },
+    "web_accessible_resources": [
+      {
+        "resources": [
+          "tabs/approval/*",
+          "tabs/usb-setup/*",
+          "tabs/onboarding/*",
+          "assets/*"
+        ],
+        "matches": [
+          "<all_urls>"
+        ]
+      }
     ]
   }
 }

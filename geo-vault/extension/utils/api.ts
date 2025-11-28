@@ -24,14 +24,18 @@ export const registerUser = async (walletPublicKey: string) => {
 
 export const activateGeoGuard = async (
     walletPublicKey: string,
-    location: { latitude: number; longitude: number }
+    location: { latitude: number; longitude: number },
+    geoRange: number = 0.5,
+    usbDevice?: { vendorId: number; productId: number; serialNumber: string; productName: string } | null
 ) => {
     const res = await fetch(`${API_URL}/activate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             walletPublicKey,
-            location
+            location,
+            geoRange,
+            usbDevice
         })
     });
 
@@ -85,5 +89,36 @@ export const requestServerApproval = async (
 
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Server approval failed");
+    return data;
+};
+
+export const getSecuritySettings = async (walletPublicKey: string) => {
+    const res = await fetch(`${API_URL}/security/${walletPublicKey}`);
+    if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to fetch security settings");
+    }
+    return await res.json();
+};
+
+export const updateSecurityLayer = async (
+    walletPublicKey: string,
+    layer: 'wifi' | 'bluetooth' | 'usb',
+    enabled: boolean,
+    deviceData?: any
+) => {
+    const res = await fetch(`${API_URL}/security/update`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            walletPublicKey,
+            layer,
+            enabled,
+            deviceData
+        })
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to update security settings");
     return data;
 };

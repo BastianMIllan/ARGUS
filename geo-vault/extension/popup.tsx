@@ -4,32 +4,73 @@ import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
 import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
-import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser } from "./utils/api"
+import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
 import { QRCodeSVG } from "qrcode.react"
-import { fetchUserTokens, getSolanaPrice, type TokenData } from "./utils/tokens"
+import { fetchUserTokens, getSolanaPrice, fetchTokenDetailData, type TokenData, type TokenDetailData, cacheSuccessfulLogo, cacheFailedLogo } from "./utils/tokens"
+import UnlockScreen from "./components/UnlockScreen"
+import PlanetAvatar from "./components/PlanetAvatar"
+import SecretParticles from "./components/SecretParticles"
+import Globe from "./components/Globe"
+import { subscribeToAccountChanges, unsubscribeFromAccountChanges, subscribeToLogs } from "./utils/subscriptions"
 
-// --- Styles (Phantom-like) ---
+// WebUSB type declarations
+interface USBDevice {
+  vendorId: number
+  productId: number
+  serialNumber?: string
+  productName?: string
+  manufacturerName?: string
+  open(): Promise<void>
+  close(): Promise<void>
+}
+
+interface USB {
+  requestDevice(options: { filters: any[] }): Promise<USBDevice>
+  getDevices(): Promise<USBDevice[]>
+}
+
+declare global {
+  interface Navigator {
+    usb?: USB
+  }
+}
+
+// Wallet account interface for HD wallets
+interface WalletAccount {
+  index: number
+  name: string
+  publicKey: string
+  secretKey: string // bs58 encoded
+  isWatchOnly?: boolean // For tracked wallets (no private key)
+}
+
+// --- Styles (GeoArgus Elegant Dark Theme) ---
 const styles = {
   container: {
     width: 360,
     height: 600,
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-    backgroundColor: '#1C1C1C', // Phantom-like dark gray
+    backgroundColor: '#121216',
     color: '#fff',
     display: 'flex',
     flexDirection: 'column' as const,
     overflowY: 'auto' as const,
-    overflowX: 'hidden' as const
+    overflowX: 'hidden' as const,
+    position: 'relative' as const
   },
   header: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: '16px 20px',
-    background: '#1C1C1C'
+    padding: '24px 20px 16px 20px',
+    background: 'rgba(18, 18, 22, 0.9)',
+    backdropFilter: 'blur(20px)',
+    borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+    position: 'relative' as const,
+    zIndex: 1
   },
   headerTitle: {
     fontSize: 16,
@@ -43,32 +84,40 @@ const styles = {
     display: 'flex',
     flexDirection: 'column' as const,
     alignItems: 'center',
-    padding: '30px 20px 20px 20px'
+    padding: '40px 20px 30px 20px',
+    background: 'transparent',
+    position: 'relative' as const,
+    zIndex: 1
   },
   balanceLabel: {
-    fontSize: 14,
-    color: '#777',
-    marginBottom: 8
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.5)',
+    marginBottom: 8,
+    textTransform: 'uppercase' as const,
+    letterSpacing: '0.5px'
   },
   balanceValue: {
-    fontSize: 42,
+    fontSize: 44,
     fontWeight: 700,
     color: '#fff',
     letterSpacing: '-0.02em'
   },
   balanceChange: {
-    fontSize: 14,
-    color: '#00E096', // Green for positive change
-    marginTop: 4,
+    fontSize: 13,
+    color: '#10b981',
+    marginTop: 8,
     fontWeight: 500,
-    background: 'rgba(0, 224, 150, 0.1)',
-    padding: '4px 8px',
-    borderRadius: 12
+    background: 'rgba(16, 185, 129, 0.1)',
+    padding: '6px 12px',
+    borderRadius: 20,
+    border: '1px solid rgba(16, 185, 129, 0.2)'
   },
   actionButtons: {
     display: 'flex',
     justifyContent: 'space-around',
-    padding: '0 20px 30px 20px'
+    padding: '0 20px 30px 20px',
+    position: 'relative' as const,
+    zIndex: 1
   },
   actionButton: {
     display: 'flex',
@@ -77,199 +126,226 @@ const styles = {
     background: 'none',
     border: 'none',
     cursor: 'pointer',
-    gap: 8
+    gap: 8,
+    transition: 'transform 0.2s ease'
   },
   actionIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#333',
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    border: '1px solid rgba(255, 255, 255, 0.1)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
     fontSize: 20,
-    color: '#AB9FF2', // Phantom purple accent
-    transition: 'background 0.2s'
+    color: '#fff',
+    transition: 'all 0.2s ease'
   },
   actionLabel: {
     fontSize: 12,
-    color: '#fff',
+    color: 'rgba(255, 255, 255, 0.7)',
     fontWeight: 500
   },
   tabs: {
     display: 'flex',
     padding: '0 20px',
-    gap: 20,
-    marginBottom: 10
+    gap: 24,
+    marginBottom: 12,
+    borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+    position: 'relative' as const,
+    zIndex: 1,
+    background: 'rgba(10, 10, 15, 0.6)'
   },
   tab: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: 600,
     color: '#fff',
-    paddingBottom: 8,
-    borderBottom: '2px solid #AB9FF2',
-    cursor: 'pointer'
+    paddingBottom: 12,
+    borderBottom: '2px solid #fff',
+    cursor: 'pointer',
+    marginBottom: -1
   },
   inactiveTab: {
-    fontSize: 16,
-    fontWeight: 600,
-    color: '#777',
-    paddingBottom: 8,
-    cursor: 'pointer'
+    fontSize: 14,
+    fontWeight: 500,
+    color: 'rgba(255, 255, 255, 0.4)',
+    paddingBottom: 12,
+    cursor: 'pointer',
+    marginBottom: -1,
+    transition: 'color 0.2s ease'
   },
   tokenList: {
-    padding: '0 20px'
+    padding: '0 20px',
+    position: 'relative' as const,
+    zIndex: 1
   },
   tokenItem: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: '16px 0',
-    borderBottom: '1px solid #2C2C2C',
-    cursor: 'pointer'
+    padding: '14px 16px',
+    marginBottom: 8,
+    background: 'rgba(255, 255, 255, 0.02)',
+    borderRadius: 12,
+    border: '1px solid rgba(255, 255, 255, 0.06)',
+    cursor: 'pointer',
+    transition: 'all 0.2s ease'
   },
   tokenIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#333',
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    border: '1px solid rgba(255, 255, 255, 0.1)',
     marginRight: 12,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    fontSize: 20
+    fontSize: 18
   },
   tokenInfo: {
     flex: 1
   },
   tokenName: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: 600,
     color: '#fff',
     marginBottom: 4
   },
   tokenAmount: {
-    fontSize: 14,
-    color: '#777'
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.5)'
   },
   tokenValue: {
     textAlign: 'right' as const
   },
   tokenValueText: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: 600,
     color: '#fff',
     marginBottom: 4
   },
   tokenChange: {
-    fontSize: 14,
-    color: '#00E096',
+    fontSize: 13,
+    color: '#10b981',
     textAlign: 'right' as const
   },
   card: {
-    background: '#2C2C2C',
-    padding: 16,
+    background: '#1a1a1f',
+    padding: 20,
     borderRadius: 16,
-    marginBottom: 16
+    marginBottom: 16,
+    border: '1px solid rgba(255, 255, 255, 0.1)',
+    boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)'
   },
   button: {
     width: '100%',
     padding: 16,
-    background: '#AB9FF2',
-    color: '#1C1C1C',
+    background: 'linear-gradient(90deg, #ffffff 0%, #e0e0e0 100%)',
+    color: '#000000',
     border: 'none',
-    borderRadius: 12,
+    borderRadius: 16,
     cursor: 'pointer',
     fontWeight: 600,
     fontSize: 16,
-    marginTop: 10,
-    transition: 'opacity 0.2s'
+    marginTop: 12,
+    transition: 'all 0.3s ease',
+    boxShadow: '0 4px 20px rgba(255, 255, 255, 0.15)'
   },
   secondaryButton: {
-    background: 'transparent',
-    border: '1px solid #555',
-    color: '#aaa'
+    background: 'rgba(255, 255, 255, 0.05)',
+    border: '1px solid rgba(255, 255, 255, 0.15)',
+    color: '#fff',
+    boxShadow: 'none'
   },
   input: {
     width: '100%',
     padding: 14,
     marginBottom: 12,
     borderRadius: 12,
-    border: '1px solid #333',
-    background: '#2C2C2C',
+    border: '1px solid rgba(255, 255, 255, 0.1)',
+    background: 'rgba(255, 255, 255, 0.05)',
     color: '#fff',
     fontSize: 16,
-    boxSizing: 'border-box' as const
+    boxSizing: 'border-box' as const,
+    transition: 'all 0.3s ease'
   },
   label: {
     fontSize: 12,
-    color: '#aaa',
-    marginBottom: 6,
-    display: 'block'
+    color: 'rgba(255, 255, 255, 0.6)',
+    marginBottom: 8,
+    display: 'block',
+    fontWeight: 500
   },
   value: {
     fontSize: 14,
     wordBreak: 'break-all' as const,
     fontFamily: 'monospace',
-    color: '#ddd'
+    color: 'rgba(255, 255, 255, 0.8)'
   },
   seedBox: {
-    background: '#2C2C2C',
-    padding: 12,
-    borderRadius: 12,
-    border: '1px solid #333',
+    background: 'rgba(0, 0, 0, 0.5)',
+    padding: 16,
+    borderRadius: 16,
+    border: '1px solid rgba(255, 255, 255, 0.05)',
     marginBottom: 16,
     display: 'grid',
     gridTemplateColumns: '1fr 1fr 1fr',
-    gap: 8
+    gap: 10
   },
   seedWord: {
-    background: '#1C1C1C',
-    padding: 8,
-    borderRadius: 6,
+    background: 'rgba(255, 255, 255, 0.05)',
+    padding: 10,
+    borderRadius: 8,
     fontSize: 12,
     textAlign: 'center' as const,
-    color: '#ccc'
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontFamily: 'monospace',
+    border: '1px solid rgba(255, 255, 255, 0.05)'
   },
   addressPill: {
-    background: '#2C2C2C',
-    padding: '4px 12px',
-    borderRadius: 16,
+    background: 'rgba(255, 255, 255, 0.05)',
+    padding: '6px 14px',
+    borderRadius: 20,
     fontSize: 12,
-    color: '#ccc',
+    color: 'rgba(255, 255, 255, 0.8)',
     cursor: 'pointer',
     display: 'flex',
     alignItems: 'center',
-    gap: 6,
-    border: '1px solid #333',
-    marginLeft: 0
+    gap: 8,
+    border: '1px solid rgba(255, 255, 255, 0.1)',
+    marginLeft: 0,
+    transition: 'all 0.2s ease'
   },
   tooltip: {
     position: 'absolute' as const,
-    top: '100%',
-    left: 0,
-    marginTop: 8,
-    background: '#252525',
-    border: '1px solid #333',
-    borderRadius: 12,
+    top: 'calc(100% + 24px)',
+    left: -52,
+    background: '#131318',
+    border: '1px solid rgba(255, 255, 255, 0.15)',
+    borderRadius: 16,
     padding: 8,
-    width: 240,
-    zIndex: 100,
-    boxShadow: '0 4px 12px rgba(0,0,0,0.5)'
+    width: 260,
+    zIndex: 9999,
+    boxShadow: '0 12px 40px rgba(0, 0, 0, 1)'
   },
   tooltipRow: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: '8px',
-    borderRadius: 8,
+    padding: '10px 12px',
+    borderRadius: 12,
     cursor: 'pointer',
-    transition: 'background 0.2s'
+    transition: 'background 0.2s ease',
+    background: '#131318'
   },
   tooltipLabel: {
     fontSize: 11,
-    color: '#777',
-    marginBottom: 2
+    color: 'rgba(255, 255, 255, 0.5)',
+    marginBottom: 3,
+    textTransform: 'uppercase' as const,
+    letterSpacing: '0.3px'
   },
   tooltipValue: {
     fontSize: 13,
@@ -302,7 +378,7 @@ function IndexPopup() {
       body, html {
         margin: 0;
         padding: 0;
-        background-color: #1C1C1C;
+        background-color: #121216;
       }
       body {
         -webkit-font-smoothing: antialiased;
@@ -310,6 +386,34 @@ function IndexPopup() {
         width: 360px;
         height: 600px;
         overflow: hidden;
+        position: relative;
+      }
+      body::before {
+        content: '';
+        position: fixed;
+        inset: 0;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.15) 1px, transparent 1px);
+        background-size: 24px 24px;
+        mask-image: radial-gradient(ellipse 80% 50% at 50% 0%, black 20%, transparent 70%);
+        -webkit-mask-image: radial-gradient(ellipse 80% 50% at 50% 0%, black 20%, transparent 70%);
+        pointer-events: none;
+        z-index: 0;
+        animation: dotGlow 4s ease-in-out infinite;
+      }
+      @keyframes dotGlow {
+        0%, 100% { opacity: 0.3; }
+        50% { opacity: 0.6; }
+      }
+      input:focus, textarea:focus {
+        outline: none;
+        border-color: rgba(255, 255, 255, 0.3) !important;
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+      }
+      button:hover:not(:disabled) {
+        transform: translateY(-1px);
+      }
+      button:active:not(:disabled) {
+        transform: translateY(0);
       }
     `;
     document.head.appendChild(style);
@@ -319,8 +423,12 @@ function IndexPopup() {
   }, []);
 
   // Local State
-  const [view, setView] = useState<"onboarding" | "seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "activity" | "activation_disclosure">("onboarding")
+  const [walletStatus, setWalletStatus] = useState<{ isOnboarded: boolean; isLocked: boolean } | null>(null)
+  const [view, setView] = useState<"onboarding" | "seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail">("onboarding")
   const [wallet, setWallet] = useState<Keypair | null>(null)
+  const [selectedToken, setSelectedToken] = useState<TokenData | null>(null)
+  const [tokenDetailLoading, setTokenDetailLoading] = useState(false)
+  const [tokenDetailData, setTokenDetailData] = useState<TokenDetailData | null>(null)
   const [mnemonic, setMnemonic] = useState<string>("")
   const [importSeed, setImportSeed] = useState("")
   const [status, setStatus] = useState("")
@@ -338,13 +446,98 @@ function IndexPopup() {
   const [activeWallet, setActiveWallet] = useState<"master" | "vault">("master")
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [loadingTxs, setLoadingTxs] = useState(false)
+  const [showGeoTooltip, setShowGeoTooltip] = useState(false)
+  const [showSidebar, setShowSidebar] = useState(false)
+  const [failedLogos, setFailedLogos] = useState<Set<string>>(new Set())
+  const [walletAccounts, setWalletAccounts] = useState<WalletAccount[]>([])
+  const [activeAccountIndex, setActiveAccountIndex] = useState(0)
+  const [isAddingWallet, setIsAddingWallet] = useState(false)
+  const [showAddWalletModal, setShowAddWalletModal] = useState(false)
+  const [addWalletView, setAddWalletView] = useState<"menu" | "import-seed" | "import-pk" | "create" | "track">("menu")
+  const [importInput, setImportInput] = useState("")
+  const [trackAddressInput, setTrackAddressInput] = useState("")
+  const [newWalletName, setNewWalletName] = useState("")
+  const [showSeedPhrase, setShowSeedPhrase] = useState(false)
+  const [seedPhrase, setSeedPhrase] = useState("")
+  const [editingWallet, setEditingWallet] = useState<WalletAccount | null>(null)
+  const [editWalletName, setEditWalletName] = useState("")
+  const [isEditingName, setIsEditingName] = useState(false)
+  const [showEditPrivateKey, setShowEditPrivateKey] = useState(false)
+  const [copiedSeed, setCopiedSeed] = useState(false)
+  const [copiedKey, setCopiedKey] = useState(false)
+  const [showLinkSeedModal, setShowLinkSeedModal] = useState(false)
+  const [linkSeedInput, setLinkSeedInput] = useState("")
+  const [linkSeedPassword, setLinkSeedPassword] = useState("")
+  const [isLinkingSeed, setIsLinkingSeed] = useState(false)
+  const [noSeedStored, setNoSeedStored] = useState(false)
+  // Editing wallet's vault data (for showing vault address & security in edit-wallet view)
+  const [editingWalletVault, setEditingWalletVault] = useState<{ multisigPda: string; vaultPda: string } | null>(null)
+  const [loadingEditingWalletVault, setLoadingEditingWalletVault] = useState(false)
+  // Security Settings for edit-wallet view
+  const [securitySettings, setSecuritySettings] = useState<{
+    geoEnabled: boolean
+    geoRange: number
+    wifiEnabled: boolean
+    bluetoothEnabled: boolean
+    usbEnabled: boolean
+    usbDevice: { vendorId: number; productId: number; serialNumber: string; productName: string } | null
+  } | null>(null)
+  const [loadingSecuritySettings, setLoadingSecuritySettings] = useState(false)
+  const [updatingSecurityLayer, setUpdatingSecurityLayer] = useState<string | null>(null)
+  // Vault Rules Configuration
+  const [vaultRules, setVaultRules] = useState({
+    geoEnabled: true,
+    geoRange: 0.5, // km
+    wifiEnabled: false, // Coming soon
+    bluetoothEnabled: false, // Coming soon
+    usbEnabled: false,
+    usbDevice: null as { vendorId: number; productId: number; serialNumber: string; productName: string } | null
+  })
+  const [showUsbPicker, setShowUsbPicker] = useState(false)
+  const [availableUsbDevices, setAvailableUsbDevices] = useState<USBDevice[]>([])
+  const [confirmModal, setConfirmModal] = useState<{ show: boolean; title: string; message: string; onConfirm: (password?: string) => void; confirmText?: string; danger?: boolean; requirePassword?: boolean; iconType?: 'shield' | 'usb' | 'warning'; highlightText?: string }>({ show: false, title: '', message: '', onConfirm: () => {} })
+  const [confirmPassword, setConfirmPassword] = useState("")
+  const [confirmPasswordError, setConfirmPasswordError] = useState("")
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const walletDropdownMenuRef = useRef<HTMLDivElement>(null)
+  const geoToggleRef = useRef<HTMLDivElement>(null)
+  const sidebarRef = useRef<HTMLDivElement>(null)
+
+  // Load wallet accounts from storage
+  const [storedAccounts, setStoredAccounts] = useStorage<WalletAccount[]>("wallet_accounts")
+  const [storedActiveIndex, setStoredActiveIndex] = useStorage<number>("active_account_index")
+  const [storedUsername] = useStorage<string>("username")
+
+  // Check wallet status on mount
+  useEffect(() => {
+    chrome.runtime.sendMessage({ type: 'CHECK_WALLET_STATUS' }).then((response) => {
+      if (response.success) {
+        setWalletStatus(response)
+        
+        // If not onboarded, redirect to onboarding page
+        if (!response.isOnboarded) {
+          chrome.tabs.create({ url: chrome.runtime.getURL('tabs/onboarding/index.html') })
+          window.close()
+        }
+      }
+    })
+  }, [])
 
   // Close dropdown when clicking outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+      const target = event.target as Node
+      // Check if click is outside both the trigger and the dropdown menu
+      if (dropdownRef.current && !dropdownRef.current.contains(target) &&
+          walletDropdownMenuRef.current && !walletDropdownMenuRef.current.contains(target)) {
         setShowAddressTooltip(false)
+      }
+      // Also close if click is outside and menu ref doesn't exist yet
+      if (dropdownRef.current && !dropdownRef.current.contains(target) && !walletDropdownMenuRef.current) {
+        setShowAddressTooltip(false)
+      }
+      if (sidebarRef.current && !sidebarRef.current.contains(target)) {
+        setShowSidebar(false)
       }
     }
     document.addEventListener("mousedown", handleClickOutside)
@@ -352,6 +545,349 @@ function IndexPopup() {
       document.removeEventListener("mousedown", handleClickOutside)
     }
   }, [])
+
+  // Load wallet accounts from storage
+  useEffect(() => {
+    if (storedAccounts && storedAccounts.length > 0) {
+      // Check if we need to update the first account name with username
+      if (storedUsername && storedAccounts[0]?.name === "Account 1") {
+        const updatedAccounts = [...storedAccounts]
+        updatedAccounts[0] = { ...updatedAccounts[0], name: storedUsername }
+        setWalletAccounts(updatedAccounts)
+        setStoredAccounts(updatedAccounts)
+      } else {
+        setWalletAccounts(storedAccounts)
+      }
+      if (storedActiveIndex !== undefined) {
+        setActiveAccountIndex(storedActiveIndex)
+      }
+    } else if (storedSecret && wallet) {
+      // Initialize with the current wallet as the first account
+      // Use stored username if available, otherwise default to "Account 1"
+      const initialAccount: WalletAccount = {
+        index: 0,
+        name: storedUsername || "Account 1",
+        publicKey: wallet.publicKey.toBase58(),
+        secretKey: storedSecret
+      }
+      setWalletAccounts([initialAccount])
+      setStoredAccounts([initialAccount])
+    }
+  }, [storedAccounts, storedSecret, wallet, storedUsername])
+
+  // Check for pending USB device on popup open (e.g., after USB picker closed popup)
+  useEffect(() => {
+    // Only run when we have wallet accounts loaded and we're on main view
+    if (walletAccounts.length > 0 && view === 'main') {
+      chrome.runtime.sendMessage({ type: 'GET_PENDING_USB_DEVICE' }).then(response => {
+        if (response?.success && response?.data) {
+          const pendingUsb = response.data
+          console.log('[USB] Found pending USB device on popup open:', pendingUsb)
+          
+          // Find the wallet that matches this public key
+          const walletToEdit = walletAccounts.find(w => w.publicKey === pendingUsb.publicKey)
+          
+          if (walletToEdit) {
+            console.log('[USB] Navigating to edit-wallet for:', walletToEdit.name)
+            
+            // Set up the editing wallet and navigate to edit-wallet view
+            setEditingWallet(walletToEdit)
+            setEditWalletName(walletToEdit.name)
+            setShowEditPrivateKey(false)
+            setView('edit-wallet')
+            
+            // The edit-wallet useEffect will then detect the pending USB and show the modal
+          } else {
+            console.log('[USB] Could not find wallet with publicKey:', pendingUsb.publicKey)
+            // Clear it since we can't find the wallet
+            chrome.runtime.sendMessage({ type: 'CLEAR_PENDING_USB_DEVICE' })
+          }
+        }
+      }).catch(err => {
+        console.log('[USB] Error checking for pending USB:', err)
+      })
+    }
+  }, [walletAccounts, view])
+
+  // Load vault data and security settings when entering edit-wallet view
+  useEffect(() => {
+    if (view === 'edit-wallet' && editingWallet) {
+      // Reset state
+      setEditingWalletVault(null)
+      setSecuritySettings(null)
+      setLoadingEditingWalletVault(true)
+      
+      // Check if this specific wallet has a vault
+      checkVaultExists(editingWallet.publicKey)
+        .then(vaultRes => {
+          if (vaultRes && vaultRes.exists) {
+            setEditingWalletVault({
+              multisigPda: vaultRes.multisigPda,
+              vaultPda: vaultRes.vaultPda
+            })
+            // Load security settings for this wallet
+            setLoadingSecuritySettings(true)
+            return getSecuritySettings(editingWallet.publicKey)
+          }
+          return null
+        })
+        .then(settings => {
+          if (settings) {
+            setSecuritySettings(settings)
+          }
+        })
+        .catch(err => {
+          console.error('Failed to load vault/security settings:', err)
+        })
+        .finally(() => {
+          setLoadingEditingWalletVault(false)
+          setLoadingSecuritySettings(false)
+        })
+      
+      // Check for pending USB device selection (from when popup closed during USB picker)
+      chrome.runtime.sendMessage({ type: 'GET_PENDING_USB_DEVICE' }).then(response => {
+        if (response?.success && response?.data) {
+          const pendingUsb = response.data
+          // Only process if it's for the same wallet
+          if (pendingUsb.publicKey === editingWallet.publicKey) {
+            console.log('[USB] Found pending USB device:', pendingUsb.device)
+            
+            // Clear it so it doesn't show again
+            chrome.runtime.sendMessage({ type: 'CLEAR_PENDING_USB_DEVICE' })
+            
+            // Show password confirmation modal
+            setConfirmPassword("")
+            setConfirmPasswordError("")
+            setConfirmModal({
+              show: true,
+              title: 'Enable USB Key',
+              message: 'Enter your password to enable this USB device as a security layer.',
+              highlightText: pendingUsb.device.productName,
+              iconType: 'usb',
+              confirmText: 'Enable',
+              danger: false,
+              requirePassword: true,
+              onConfirm: async (password?: string) => {
+                if (!password) {
+                  setConfirmPasswordError("Password is required")
+                  return
+                }
+                try {
+                  const verifyResponse = await chrome.runtime.sendMessage({
+                    type: "VERIFY_PASSWORD",
+                    password: password
+                  })
+                  if (verifyResponse.success) {
+                    setUpdatingSecurityLayer('usb')
+                    await updateSecurityLayer(pendingUsb.publicKey, 'usb', true, pendingUsb.device)
+                    setSecuritySettings(prev => prev ? { ...prev, usbEnabled: true, usbDevice: pendingUsb.device } : null)
+                    setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                    setStatus("USB key enabled!")
+                    setTimeout(() => setStatus(""), 2000)
+                  } else {
+                    setConfirmPasswordError("Incorrect password")
+                  }
+                } catch (error: any) {
+                  setConfirmPasswordError(error.message || "Failed to update")
+                } finally {
+                  setUpdatingSecurityLayer(null)
+                }
+              }
+            })
+          }
+        }
+      }).catch(err => {
+        console.log('No pending USB device:', err)
+      })
+    }
+  }, [view, editingWallet])
+
+  // Function to derive a new wallet from seed phrase
+  const createNewWalletFromSeed = async () => {
+    setIsAddingWallet(true)
+    try {
+      const nextIndex = walletAccounts.length
+      
+      // Request background to derive a new wallet
+      const response = await chrome.runtime.sendMessage({ 
+        type: 'DERIVE_NEW_WALLET',
+        index: nextIndex
+      })
+      
+      if (!response.success) {
+        throw new Error(response.error || "Failed to derive wallet")
+      }
+
+      const newAccount: WalletAccount = {
+        index: nextIndex,
+        name: newWalletName || `Account ${nextIndex + 1}`,
+        publicKey: response.publicKey,
+        secretKey: response.secretKey
+      }
+      
+      const updatedAccounts = [...walletAccounts, newAccount]
+      setWalletAccounts(updatedAccounts)
+      setStoredAccounts(updatedAccounts)
+      
+      // Switch to the new account
+      switchToAccount(nextIndex, newAccount)
+      closeAddWalletModal()
+      
+    } catch (error) {
+      console.error("Failed to add new wallet:", error)
+      setStatus("Failed to create wallet: " + (error as Error).message)
+    } finally {
+      setIsAddingWallet(false)
+    }
+  }
+
+  // Function to import wallet from private key
+  const importWalletFromPrivateKey = async () => {
+    setIsAddingWallet(true)
+    try {
+      if (!importInput.trim()) {
+        throw new Error("Please enter a private key")
+      }
+
+      let keypair: Keypair
+      try {
+        // Try base58 first
+        const decoded = bs58.decode(importInput.trim())
+        keypair = Keypair.fromSecretKey(decoded)
+      } catch {
+        // Try base64
+        try {
+          const decoded = Buffer.from(importInput.trim(), "base64")
+          keypair = Keypair.fromSecretKey(new Uint8Array(decoded))
+        } catch {
+          throw new Error("Invalid private key format")
+        }
+      }
+
+      const nextIndex = walletAccounts.length
+      const newAccount: WalletAccount = {
+        index: nextIndex,
+        name: newWalletName || `Imported ${nextIndex + 1}`,
+        publicKey: keypair.publicKey.toBase58(),
+        secretKey: bs58.encode(keypair.secretKey)
+      }
+      
+      const updatedAccounts = [...walletAccounts, newAccount]
+      setWalletAccounts(updatedAccounts)
+      setStoredAccounts(updatedAccounts)
+      
+      switchToAccount(nextIndex, newAccount)
+      closeAddWalletModal()
+      
+    } catch (error) {
+      console.error("Failed to import wallet:", error)
+      setStatus((error as Error).message)
+    } finally {
+      setIsAddingWallet(false)
+    }
+  }
+
+  // Function to import wallet from seed phrase
+  const importWalletFromSeedPhrase = async () => {
+    setIsAddingWallet(true)
+    try {
+      if (!importInput.trim()) {
+        throw new Error("Please enter a seed phrase")
+      }
+
+      const bip39 = await import('bip39')
+      if (!bip39.validateMnemonic(importInput.trim())) {
+        throw new Error("Invalid seed phrase")
+      }
+
+      const seed = await bip39.mnemonicToSeed(importInput.trim())
+      const keypair = Keypair.fromSeed(new Uint8Array(seed.slice(0, 32)))
+
+      const nextIndex = walletAccounts.length
+      const newAccount: WalletAccount = {
+        index: nextIndex,
+        name: newWalletName || `Imported ${nextIndex + 1}`,
+        publicKey: keypair.publicKey.toBase58(),
+        secretKey: bs58.encode(keypair.secretKey)
+      }
+      
+      const updatedAccounts = [...walletAccounts, newAccount]
+      setWalletAccounts(updatedAccounts)
+      setStoredAccounts(updatedAccounts)
+      
+      switchToAccount(nextIndex, newAccount)
+      closeAddWalletModal()
+      
+    } catch (error) {
+      console.error("Failed to import wallet:", error)
+      setStatus((error as Error).message)
+    } finally {
+      setIsAddingWallet(false)
+    }
+  }
+
+  // Close add wallet modal and reset state
+  const closeAddWalletModal = () => {
+    setShowAddWalletModal(false)
+    setAddWalletView("menu")
+    setImportInput("")
+    setNewWalletName("")
+    setStatus("")
+  }
+
+  // Function to switch active account
+  const switchToAccount = async (index: number, account?: WalletAccount) => {
+    const acc = account || walletAccounts[index]
+    if (!acc) return
+    
+    setActiveAccountIndex(index)
+    setStoredActiveIndex(index)
+    
+    // Reset state
+    setMultisigPda(null)
+    setVaultPda(null)
+    setBalance(0)
+    setVaultBalance(0)
+    setTokens([])
+    
+    // Handle watch-only wallets differently
+    if (acc.isWatchOnly) {
+      setStoredSecret('') // Clear secret for watch-only
+      // Create a "fake" wallet object for display purposes only
+      // We use a dummy keypair but will fetch balance using the tracked address
+      setWallet(null as any) // Clear wallet - we'll use publicKey directly from account
+      setShowSidebar(false)
+      
+      // Fetch balance for the tracked wallet
+      try {
+        const trackedPubKey = new PublicKey(acc.publicKey)
+        const bal = await getBalance(trackedPubKey)
+        setBalance(bal)
+        
+        // Fetch tokens
+        const trackedTokens = await fetchUserTokens(connection, trackedPubKey)
+        setTokens(trackedTokens)
+      } catch (e) {
+        console.error("Error fetching tracked wallet data:", e)
+      }
+      return
+    }
+    
+    // Normal wallet with secret key
+    setStoredSecret(acc.secretKey)
+    
+    const kp = getKeypairFromSecret(acc.secretKey)
+    setWallet(kp)
+    
+    // Check for vault
+    const vaultRes = await checkVaultExists(kp.publicKey.toBase58())
+    if (vaultRes && vaultRes.exists) {
+      setMultisigPda(vaultRes.multisigPda)
+      setVaultPda(vaultRes.vaultPda)
+    }
+    
+    setShowSidebar(false)
+  }
 
   // Hydrate Wallet from Storage
   useEffect(() => {
@@ -371,6 +907,12 @@ function IndexPopup() {
                     console.log("Recovered Vault:", res)
                     setMultisigPda(res.multisigPda)
                     setVaultPda(res.vaultPda)
+                    // Fetch security settings for this wallet
+                    getSecuritySettings(kp.publicKey.toBase58()).then(settings => {
+                        if (settings) {
+                            setSecuritySettings(settings)
+                        }
+                    }).catch(e => console.error("Failed to fetch security settings:", e))
                 }
             })
         } else {
@@ -388,6 +930,13 @@ function IndexPopup() {
                     setVaultPda("")
                 }
             }).catch(e => console.error("Failed to verify vault:", e))
+            
+            // Fetch security settings for existing vault
+            getSecuritySettings(kp.publicKey.toBase58()).then(settings => {
+                if (settings) {
+                    setSecuritySettings(settings)
+                }
+            }).catch(e => console.error("Failed to fetch security settings:", e))
         }
       } catch (e) {
         console.error("Invalid stored key", e)
@@ -395,9 +944,33 @@ function IndexPopup() {
     }
   }, [storedSecret])
 
-  // Fetch Balances
+  // Fetch Balances with WebSocket subscriptions for real-time updates
   useEffect(() => {
+    const currentAccount = walletAccounts[activeAccountIndex]
+    const isWatchOnly = currentAccount?.isWatchOnly
+    
     const fetchBalances = async () => {
+      // Handle watch-only wallets
+      if (isWatchOnly && currentAccount) {
+        try {
+          const trackedPubKey = new PublicKey(currentAccount.publicKey)
+          const b = await getBalance(trackedPubKey)
+          setBalance(b)
+          
+          // Fetch SOL Price
+          const price = await getSolanaPrice()
+          setSolPrice(price)
+          
+          // Fetch Tokens
+          const trackedTokens = await fetchUserTokens(connection, trackedPubKey)
+          setTokens(trackedTokens)
+        } catch (e) {
+          console.error("Error fetching watch-only wallet:", e)
+        }
+        return
+      }
+      
+      // Normal wallet handling
       if (wallet) {
         const b = await getBalance(wallet.publicKey)
         setBalance(b)
@@ -423,23 +996,150 @@ function IndexPopup() {
         }
       }
     }
-    if (view === "main") {
+
+    // Handle watch-only wallet subscriptions
+    if (view === "main" && isWatchOnly && currentAccount) {
       fetchBalances()
-      const interval = setInterval(fetchBalances, 10000)
-      return () => clearInterval(interval)
+      
+      const trackedPubKey = new PublicKey(currentAccount.publicKey)
+      
+      // WebSocket subscription for watch-only wallet
+      subscribeToAccountChanges(
+        connection,
+        trackedPubKey,
+        (lamports) => {
+          const newBalance = lamports / 1e9
+          console.log(`[WebSocket] Tracked wallet balance updated: ${newBalance} SOL`)
+          setBalance(newBalance)
+          fetchUserTokens(connection, trackedPubKey).then(setTokens)
+        }
+      )
+      
+      subscribeToLogs(
+        connection,
+        trackedPubKey,
+        (logs) => {
+          console.log(`[WebSocket] Transaction detected for tracked wallet:`, logs.signature)
+          fetchTransactionHistory(connection, trackedPubKey).then(setTransactions)
+        }
+      )
+      
+      const interval = setInterval(fetchBalances, 30000)
+      
+      return () => {
+        clearInterval(interval)
+        unsubscribeFromAccountChanges(connection, trackedPubKey)
+      }
     }
-  }, [wallet, vaultPda, view, activeWallet])
+
+    if (view === "main" && wallet) {
+      // Initial fetch
+      fetchBalances()
+
+      // Set up WebSocket subscription for master wallet
+      subscribeToAccountChanges(
+        connection,
+        wallet.publicKey,
+        (lamports) => {
+          const newBalance = lamports / 1e9
+          console.log(`[WebSocket] Master wallet balance updated: ${newBalance} SOL`)
+          setBalance(newBalance)
+          // Also refresh tokens when balance changes
+          fetchUserTokens(connection, wallet.publicKey).then(setTokens)
+        }
+      )
+
+      // Subscribe to logs for transaction notifications
+      subscribeToLogs(
+        connection,
+        wallet.publicKey,
+        (logs) => {
+          console.log(`[WebSocket] Transaction detected for master wallet:`, logs.signature)
+          // Refresh transaction history when new tx is detected
+          if (activeWallet === "master") {
+            fetchTransactionHistory(connection, wallet.publicKey).then(setTransactions)
+          }
+        }
+      )
+
+      // Set up WebSocket subscription for vault if it exists
+      if (vaultPda) {
+        subscribeToAccountChanges(
+          connection,
+          new PublicKey(vaultPda),
+          (lamports) => {
+            const newBalance = lamports / 1e9
+            console.log(`[WebSocket] Vault balance updated: ${newBalance} SOL`)
+            setVaultBalance(newBalance)
+            // Also refresh tokens when balance changes
+            if (activeWallet === "vault") {
+              fetchUserTokens(connection, new PublicKey(vaultPda)).then(setTokens)
+            }
+          }
+        )
+
+        subscribeToLogs(
+          connection,
+          new PublicKey(vaultPda),
+          (logs) => {
+            console.log(`[WebSocket] Transaction detected for vault:`, logs.signature)
+            // Refresh transaction history when new tx is detected
+            if (activeWallet === "vault") {
+              fetchTransactionHistory(connection, new PublicKey(vaultPda)).then(setTransactions)
+            }
+          }
+        )
+      }
+
+      // Fallback: Still poll every 30 seconds as backup (reduced frequency since we have WebSocket)
+      const interval = setInterval(fetchBalances, 30000)
+      
+      return () => {
+        clearInterval(interval)
+        // Clean up WebSocket subscriptions
+        if (wallet) {
+          unsubscribeFromAccountChanges(connection, wallet.publicKey)
+        }
+        if (vaultPda) {
+          unsubscribeFromAccountChanges(connection, new PublicKey(vaultPda))
+        }
+      }
+    }
+  }, [wallet, vaultPda, view, activeWallet, walletAccounts, activeAccountIndex])
+
+  // Fetch Token Detail Data when viewing a token
+  useEffect(() => {
+    if (view === "token-detail" && selectedToken) {
+      const fetchDetail = async () => {
+        setTokenDetailLoading(true);
+        const detail = await fetchTokenDetailData(selectedToken.mint, selectedToken);
+        setTokenDetailData(detail);
+        setTokenDetailLoading(false);
+      };
+      fetchDetail();
+    } else {
+      setTokenDetailData(null);
+    }
+  }, [view, selectedToken?.mint])
 
   // Fetch Transaction History
   useEffect(() => {
+    const currentAccount = walletAccounts[activeAccountIndex]
+    const isWatchOnly = currentAccount?.isWatchOnly
+    
     const fetchTxHistory = async () => {
-      if (!wallet) return
-      
       setLoadingTxs(true)
       try {
         let address: PublicKey
         
-        if (activeWallet === "master") {
+        // Handle watch-only wallets
+        if (isWatchOnly && currentAccount) {
+          address = new PublicKey(currentAccount.publicKey)
+        } else if (!wallet) {
+          setTransactions([])
+          setLoadingTxs(false)
+          return
+        } else if (activeWallet === "master") {
           address = wallet.publicKey
         } else if (activeWallet === "vault" && vaultPda) {
           address = new PublicKey(vaultPda)
@@ -462,7 +1162,7 @@ function IndexPopup() {
     if (view === "main" && activeTab === "activity") {
       fetchTxHistory()
     }
-  }, [wallet, vaultPda, activeWallet, activeTab, view])
+  }, [wallet, vaultPda, activeWallet, activeTab, view, walletAccounts, activeAccountIndex])
 
   const handleCreateWallet = () => {
     const { mnemonic, keypair, secretKey } = createNewWallet()
@@ -516,41 +1216,116 @@ function IndexPopup() {
   const executeActivation = async () => {
     if (!wallet) return
     setIsLoading(true)
-    setStatus("Acquiring Location...")
+    setView("activation_loading") // Switch to globe loading view
+    setStatus("Acquiring GPS coordinates...")
     try {
       // 1. Get Real Location
       const location = await getBrowserLocation()
-      setStatus(`Location Found: ${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}`)
+      setStatus("Location secured")
       
-      // 2. Register with Server
-      setStatus("Registering Home Base...")
-      await activateGeoGuard(wallet.publicKey.toBase58(), location)
+      // Small delay to show the secured message
+      await new Promise(resolve => setTimeout(resolve, 800))
+      setStatus("Encrypting location with ZK proof...")
+      
+      // 2. Register with Server (include geo range and USB device from vault rules)
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      setStatus("Generating zero-knowledge proof...")
+      await activateGeoGuard(wallet.publicKey.toBase58(), location, vaultRules.geoRange, vaultRules.usbDevice)
 
       const config = await getServerConfig()
       const serverKey = new PublicKey(config.serverPublicKey)
       
-      setStatus("Creating Vault...")
+      setStatus("Deploying secure vault contract...")
 
       const { multisigPda: mPda, vaultPda: vPda } = await createSquad(connection, wallet, serverKey)
       
       // 3. Register Vault with Server (For Recovery)
+      setStatus("Finalizing vault encryption...")
       await registerVault(wallet.publicKey.toBase58(), mPda.toBase58(), vPda.toBase58())
 
       setMultisigPda(mPda.toBase58())
       setVaultPda(vPda.toBase58())
       
-      setStatus("Security Activated!")
-      setTimeout(() => setView("main"), 1500)
+      setStatus("Geo-Vault Activated ✓")
+      setTimeout(() => setView("main"), 2000)
     } catch (e: any) {
       console.error(e)
       setStatus("Activation Failed: " + e.message)
+      // Stay on loading screen to show error, then go back
+      setTimeout(() => setView("activation_disclosure"), 3000)
     } finally {
       setIsLoading(false)
     }
   }
 
+  // Test function to preview the globe loading screen (for development)
+  const testGlobeLoading = () => {
+    setView("activation_loading")
+    setStatus("Acquiring GPS coordinates...")
+    
+    // Simulate the ZK loading sequence
+    setTimeout(() => setStatus("Location secured"), 2000)
+    setTimeout(() => setStatus("Encrypting location with ZK proof..."), 3000)
+    setTimeout(() => setStatus("Generating zero-knowledge proof..."), 5000)
+    setTimeout(() => setStatus("Deploying secure vault contract..."), 7000)
+    setTimeout(() => setStatus("Finalizing vault encryption..."), 9000)
+    setTimeout(() => setStatus("Geo-Vault Activated ✓"), 11000)
+    setTimeout(() => setView("main"), 13000)
+  }
+
+  // Test function to preview the vault rules modal (for development)
+  const testVaultRules = () => {
+    setVaultRules({
+      geoEnabled: true,
+      geoRange: 0.5,
+      wifiEnabled: false,
+      bluetoothEnabled: false,
+      usbEnabled: false,
+      usbDevice: null
+    })
+    setView("vault_rules")
+  }
+
   const activateSecurity = () => {
-      setView("activation_disclosure")
+      // Reset vault rules to defaults when starting new activation
+      setVaultRules({
+        geoEnabled: true,
+        geoRange: 0.5,
+        wifiEnabled: false,
+        bluetoothEnabled: false,
+        usbEnabled: false,
+        usbDevice: null
+      })
+      setView("vault_rules")
+  }
+
+  // USB Device Selection
+  const handleUsbToggle = async () => {
+    if (vaultRules.usbEnabled) {
+      // Turning off - clear device
+      setVaultRules(prev => ({ ...prev, usbEnabled: false, usbDevice: null }))
+    } else {
+      // Turning on - request USB device
+      try {
+        const device = await navigator.usb.requestDevice({ filters: [] })
+        if (device) {
+          await device.open()
+          setVaultRules(prev => ({
+            ...prev,
+            usbEnabled: true,
+            usbDevice: {
+              vendorId: device.vendorId,
+              productId: device.productId,
+              serialNumber: device.serialNumber || '',
+              productName: device.productName || `USB Device (${device.vendorId.toString(16)}:${device.productId.toString(16)})`
+            }
+          }))
+          await device.close()
+        }
+      } catch (e: any) {
+        console.log('USB selection cancelled or failed:', e.message)
+      }
+    }
   }
 
   const handleTransfer = async () => {
@@ -605,22 +1380,46 @@ function IndexPopup() {
     }
   }
 
+  // Handle unlock - defined before views that use it
+  const handleUnlock = (response: any) => {
+    const kp = getKeypairFromSecret(response.secretKey)
+    setWallet(kp)
+    setWalletStatus({ ...walletStatus, isLocked: false } as any)
+    setView("main")
+  }
+
   // --- Views ---
+
+  // Show unlock screen if wallet is locked
+  if (walletStatus?.isLocked) {
+    return <UnlockScreen onUnlock={handleUnlock} />
+  }
+
+  // If wallet exists (storedSecret), skip onboarding and show main
+  // This prevents flash of onboarding when reopening the popup
+  if (view === "onboarding" && storedSecret) {
+    // Wallet exists but view hasn't updated yet - wait for useEffect to set view to "main"
+    return (
+      <div style={{...styles.container, justifyContent: 'center', alignItems: 'center'}}>
+        <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>Loading...</div>
+      </div>
+    )
+  }
 
   if (view === "onboarding") {
     return (
       <div style={styles.container}>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}>
-          <h2 style={{ fontSize: 24, marginBottom: 10 }}>GeoVault</h2>
-          <div style={{ background: '#AB9FF2', color: '#000', padding: '2px 8px', borderRadius: 4, fontSize: 10, fontWeight: 'bold', marginBottom: 10 }}>V1.2.1 - SQUADS V4 (FIXED)</div>
-          <p style={{ color: '#aaa', textAlign: 'center', marginBottom: 30 }}>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: 30 }}>
+          <h2 style={{ fontSize: 26, marginBottom: 12, fontWeight: 600 }}>GeoArgus Protocol</h2>
+          <div style={{ background: 'rgba(255, 255, 255, 0.1)', color: '#fff', padding: '4px 12px', borderRadius: 20, fontSize: 11, fontWeight: 500, marginBottom: 16, border: '1px solid rgba(255, 255, 255, 0.1)' }}>V1.2.3 - SQUADS V4</div>
+          <p style={{ color: 'rgba(255, 255, 255, 0.5)', textAlign: 'center', marginBottom: 40, fontSize: 14, lineHeight: '1.5' }}>
             The secure, location-aware wallet for Solana.
           </p>
           <button style={styles.button} onClick={handleCreateWallet}>
             Create New Wallet
           </button>
           <button 
-            style={{ ...styles.button, background: 'transparent', border: '1px solid #444', color: '#fff', marginTop: 10 }} 
+            style={{ ...styles.button, ...styles.secondaryButton, marginTop: 12 }} 
             onClick={() => setView("import")}
           >
             I have a Private Key
@@ -633,30 +1432,32 @@ function IndexPopup() {
   if (view === "import") {
     return (
       <div style={styles.container}>
-        <h3 style={styles.headerTitle}>Import Wallet</h3>
-        <p style={{ color: '#aaa', fontSize: 13, marginBottom: 20 }}>
-          Paste your Private Key (Base58) below.
-        </p>
-        
-        <textarea 
-            style={{ ...styles.input, height: 100, fontFamily: 'monospace' }}
-            placeholder="5Maik..."
-            value={importSeed}
-            onChange={e => setImportSeed(e.target.value)}
-        />
+        <div style={{ padding: 30 }}>
+          <h3 style={{ ...styles.headerTitle, marginBottom: 12 }}>Import Wallet</h3>
+          <p style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 14, marginBottom: 24, lineHeight: '1.5' }}>
+            Paste your Private Key (Base58) below.
+          </p>
+          
+          <textarea 
+              style={{ ...styles.input, height: 120, fontFamily: 'monospace', resize: 'none' as const }}
+              placeholder="5Maik..."
+              value={importSeed}
+              onChange={e => setImportSeed(e.target.value)}
+          />
 
-        {status && <div style={{ color: '#ff5252', fontSize: 12, marginBottom: 10 }}>{status}</div>}
+          {status && <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 12, padding: '10px 14px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 12, border: '1px solid rgba(239, 68, 68, 0.2)' }}>{status}</div>}
 
-        <div style={{ marginTop: 'auto' }}>
-          <button style={styles.button} onClick={handleImportWallet}>
-            Import Wallet
-          </button>
-          <button 
-            style={{ ...styles.button, background: 'transparent', color: '#fff', marginTop: 10 }} 
-            onClick={() => setView("onboarding")}
-          >
-            Back
-          </button>
+          <div style={{ marginTop: 20 }}>
+            <button style={styles.button} onClick={handleImportWallet}>
+              Import Wallet
+            </button>
+            <button 
+              style={{ ...styles.button, ...styles.secondaryButton, marginTop: 12 }} 
+              onClick={() => setView("onboarding")}
+            >
+              Back
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -665,18 +1466,27 @@ function IndexPopup() {
   if (view === "seed") {
     return (
       <div style={styles.container}>
-        <h3 style={styles.headerTitle}>Secret Recovery Phrase</h3>
-        <p style={{ color: '#aaa', fontSize: 13, marginBottom: 20 }}>
-          Save these words in a safe place. This is the only way to recover your wallet.
-        </p>
-        
-        <div style={styles.seedBox}>
-          {mnemonic.split(" ").map((word, i) => (
-            <div key={i} style={styles.seedWord}>{i+1}. {word}</div>
-          ))}
-        </div>
+        <div style={{ padding: 30 }}>
+          <h3 style={{ ...styles.headerTitle, marginBottom: 12 }}>Secret Recovery Phrase</h3>
+          <p style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 14, marginBottom: 24, lineHeight: '1.5' }}>
+            Save these words in a safe place. This is the only way to recover your wallet.
+          </p>
+          
+          <div style={styles.seedBox}>
+            {mnemonic.split(" ").map((word, i) => (
+              <div key={i} style={styles.seedWord}>
+                <span style={{ color: 'rgba(255, 255, 255, 0.3)', marginRight: 6, fontSize: 10 }}>{i+1}.</span>
+                {word}
+              </div>
+            ))}
+          </div>
 
-        <div style={{ marginTop: 'auto' }}>
+          <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: 12, padding: 14, marginBottom: 20 }}>
+            <p style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)', lineHeight: '1.5', margin: 0 }}>
+              ⚠️ Never share your recovery phrase. Anyone with these words can access your funds.
+            </p>
+          </div>
+
           <button style={styles.button} onClick={confirmSeedSaved}>
             I Saved My Secret Phrase
           </button>
@@ -686,96 +1496,3218 @@ function IndexPopup() {
   }
 
   if (view === "settings") {
+    const fetchSeedPhrase = async () => {
+      try {
+        const response = await chrome.runtime.sendMessage({ type: "GET_MNEMONIC_FOR_DERIVATION" })
+        if (response && response.mnemonic) {
+          setSeedPhrase(response.mnemonic)
+          setShowSeedPhrase(true)
+          setNoSeedStored(false)
+        } else if (response && response.error && response.error.includes("No seed phrase stored")) {
+          setNoSeedStored(true)
+          setShowLinkSeedModal(true)
+        } else {
+          setStatus("Unable to retrieve seed phrase")
+        }
+      } catch (e: any) {
+        if (e.message && e.message.includes("No seed phrase stored")) {
+          setNoSeedStored(true)
+          setShowLinkSeedModal(true)
+        } else {
+          setStatus("Error retrieving seed phrase")
+        }
+      }
+    }
+
+    const handleLinkSeedPhrase = async () => {
+      setIsLinkingSeed(true)
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: "LINK_SEED_PHRASE",
+          seedPhrase: linkSeedInput.trim(),
+          password: linkSeedPassword
+        })
+        
+        if (response && response.success) {
+          setStatus("Seed phrase linked successfully!")
+          setShowLinkSeedModal(false)
+          setLinkSeedInput("")
+          setLinkSeedPassword("")
+          setNoSeedStored(false)
+        } else {
+          setStatus(response?.error || "Failed to link seed phrase")
+        }
+      } catch (e: any) {
+        setStatus(e.message || "Error linking seed phrase")
+      } finally {
+        setIsLinkingSeed(false)
+      }
+    }
+
+    const copyToClipboard = async (text: string, type: 'seed' | 'key') => {
+      await navigator.clipboard.writeText(text)
+      if (type === 'seed') {
+        setCopiedSeed(true)
+        setTimeout(() => setCopiedSeed(false), 2000)
+      } else {
+        setCopiedKey(true)
+        setTimeout(() => setCopiedKey(false), 2000)
+      }
+    }
+
     return (
       <div style={styles.container}>
-        <div style={styles.header}>
-          <h3 style={styles.headerTitle}>Settings</h3>
+        {/* Confirm Modal */}
+        {confirmModal.show && (
+          <>
+            <div 
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'rgba(0, 0, 0, 0.8)',
+                backdropFilter: 'blur(8px)',
+                zIndex: 2000
+              }} 
+              onClick={() => setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })} 
+            />
+            <div style={{
+              position: 'fixed',
+              top: '50%',
+              left: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 300,
+              background: '#1a1a1f',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 20,
+              padding: 24,
+              zIndex: 2001
+            }}>
+              <div style={{
+                width: 48,
+                height: 48,
+                borderRadius: 14,
+                background: confirmModal.danger ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 16px auto'
+              }}>
+                {confirmModal.danger ? (
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                    <line x1="12" y1="9" x2="12" y2="13"/>
+                    <line x1="12" y1="17" x2="12.01" y2="17"/>
+                  </svg>
+                ) : (
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  </svg>
+                )}
+              </div>
+              <h3 style={{ 
+                margin: '0 0 8px 0', 
+                fontSize: 16, 
+                fontWeight: 600, 
+                color: '#fff',
+                textAlign: 'center'
+              }}>
+                {confirmModal.title}
+              </h3>
+              <p style={{ 
+                margin: '0 0 16px 0', 
+                fontSize: 13, 
+                color: 'rgba(255, 255, 255, 0.5)',
+                textAlign: 'center',
+                lineHeight: 1.5
+              }}>
+                {confirmModal.message}
+              </p>
+              {confirmModal.requirePassword && (
+                <div style={{ marginBottom: 16 }}>
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value)
+                      setConfirmPasswordError("")
+                    }}
+                    placeholder="Enter your password"
+                    style={{
+                      width: '100%',
+                      padding: '12px 14px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: confirmPasswordError ? '1px solid #ef4444' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 10,
+                      fontSize: 14,
+                      color: '#fff',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && confirmPassword) {
+                        confirmModal.onConfirm(confirmPassword)
+                      }
+                    }}
+                    autoFocus
+                  />
+                  {confirmPasswordError && (
+                    <div style={{ fontSize: 11, color: '#ef4444', marginTop: 6 }}>
+                      {confirmPasswordError}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button
+                  onClick={() => {
+                    setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '12px 16px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 12,
+                    color: 'rgba(255, 255, 255, 0.7)',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => confirmModal.onConfirm(confirmPassword)}
+                  disabled={confirmModal.requirePassword && !confirmPassword}
+                  style={{
+                    flex: 1,
+                    padding: '12px 16px',
+                    background: confirmModal.danger ? '#ef4444' : (confirmModal.requirePassword && !confirmPassword) ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.1)',
+                    border: 'none',
+                    borderRadius: 12,
+                    color: (confirmModal.requirePassword && !confirmPassword) ? 'rgba(255, 255, 255, 0.3)' : '#fff',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: (confirmModal.requirePassword && !confirmPassword) ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {confirmModal.confirmText || 'Confirm'}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '16px 20px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button 
+              onClick={() => setView("main")}
+              style={{ 
+                background: 'rgba(255, 255, 255, 0.05)', 
+                border: 'none', 
+                color: 'rgba(255, 255, 255, 0.7)', 
+                cursor: 'pointer', 
+                fontSize: 18,
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.2s'
+              }}
+            >
+              ←
+            </button>
+            <h3 style={{ 
+              margin: 0, 
+              fontSize: 18, 
+              fontWeight: 600,
+              color: '#fff'
+            }}>Settings</h3>
+          </div>
+          <div style={{
+            fontSize: 11,
+            color: 'rgba(255, 255, 255, 0.3)',
+            fontWeight: 500
+          }}>
+            v1.2.3
+          </div>
+        </div>
+
+        <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1 }}>
+          {/* Security Section */}
+          <div style={{
+            marginBottom: 24
+          }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Security</span>
+            </div>
+
+            {/* Seed Phrase Card */}
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16,
+              marginBottom: 12
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0110 0v4"/>
+                  </svg>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Recovery Phrase</span>
+                </div>
+                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>12 WORDS</span>
+              </div>
+
+              {showSeedPhrase && seedPhrase ? (
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 12
+                }}>
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: 8
+                  }}>
+                    {seedPhrase.split(' ').map((word, i) => (
+                      <div key={i} style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '6px 8px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        borderRadius: 6,
+                        fontSize: 11
+                      }}>
+                        <span style={{ color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500, minWidth: 16 }}>{i + 1}.</span>
+                        <span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>{word}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 12,
+                  padding: 16,
+                  marginBottom: 12,
+                  textAlign: 'center',
+                  position: 'relative',
+                  overflow: 'hidden'
+                }}>
+                  <SecretParticles height={45} />
+                  <div style={{ 
+                    fontSize: 12, 
+                    color: 'rgba(255, 255, 255, 0.15)',
+                    filter: 'blur(4px)',
+                    userSelect: 'none',
+                    position: 'relative',
+                    zIndex: 0
+                  }}>
+                    word word word word word word word word word word word word
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 16px',
+                    background: showSeedPhrase ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.1)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    transition: 'all 0.2s'
+                  }}
+                  onClick={() => {
+                    if (showSeedPhrase) {
+                      setShowSeedPhrase(false)
+                      setSeedPhrase("")
+                    } else {
+                      setConfirmPassword("")
+                      setConfirmPasswordError("")
+                      setConfirmModal({
+                        show: true,
+                        title: 'Reveal Recovery Phrase',
+                        message: 'Enter your password to reveal your recovery phrase. Never share it with anyone.',
+                        confirmText: 'Reveal',
+                        danger: false,
+                        requirePassword: true,
+                        onConfirm: async (password?: string) => {
+                          if (!password) {
+                            setConfirmPasswordError("Password is required")
+                            return
+                          }
+                          try {
+                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_PASSWORD', password })
+                            if (response && response.success) {
+                              fetchSeedPhrase()
+                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                              setConfirmPassword("")
+                              setConfirmPasswordError("")
+                            } else {
+                              setConfirmPasswordError("Incorrect password")
+                            }
+                          } catch (e) {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        }
+                      })
+                    }
+                  }}
+                >
+                  {showSeedPhrase ? "Hide Phrase" : "Reveal Phrase"}
+                </button>
+                {showSeedPhrase && seedPhrase && (
+                  <button 
+                    style={{
+                      padding: '10px 16px',
+                      background: copiedSeed ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.1)',
+                      border: copiedSeed ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 10,
+                      color: copiedSeed ? '#10b981' : '#fff',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                    onClick={() => copyToClipboard(seedPhrase, 'seed')}
+                  >
+                    {copiedSeed ? (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                        </svg>
+                        Copy
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Private Key Card */}
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.6)" strokeWidth="2">
+                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                  </svg>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Private Key</span>
+                </div>
+                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', fontWeight: 500 }}>BASE58</span>
+              </div>
+
+              {showPrivateKey ? (
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 10,
+                  padding: 12,
+                  marginBottom: 12,
+                  wordBreak: 'break-all',
+                  fontSize: 11,
+                  color: 'rgba(255, 255, 255, 0.8)',
+                  fontFamily: 'monospace',
+                  lineHeight: 1.5
+                }}>
+                  {bs58.encode(wallet!.secretKey)}
+                </div>
+              ) : (
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 10,
+                  padding: 12,
+                  marginBottom: 12,
+                  position: 'relative',
+                  overflow: 'hidden'
+                }}>
+                  <SecretParticles height={35} />
+                  <div style={{ 
+                    fontSize: 11, 
+                    color: 'rgba(255, 255, 255, 0.15)',
+                    filter: 'blur(4px)',
+                    fontFamily: 'monospace',
+                    userSelect: 'none',
+                    position: 'relative',
+                    zIndex: 0
+                  }}>
+                    5Maik9GdeRKNUfZFFxYfJhzXdY7J...
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 16px',
+                    background: showPrivateKey ? 'rgba(255, 255, 255, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    transition: 'all 0.2s'
+                  }}
+                  onClick={() => {
+                    if (showPrivateKey) {
+                      setShowPrivateKey(false)
+                    } else {
+                      setConfirmPassword("")
+                      setConfirmPasswordError("")
+                      setConfirmModal({
+                        show: true,
+                        title: 'Reveal Private Key',
+                        message: 'Enter your password to reveal your private key. Never share it with anyone.',
+                        confirmText: 'Reveal',
+                        danger: false,
+                        requirePassword: true,
+                        onConfirm: async (password?: string) => {
+                          if (!password) {
+                            setConfirmPasswordError("Password is required")
+                            return
+                          }
+                          try {
+                            const response = await chrome.runtime.sendMessage({
+                              type: "VERIFY_PASSWORD",
+                              password: password
+                            })
+                            if (response.success) {
+                              setShowPrivateKey(true)
+                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            } else {
+                              setConfirmPasswordError("Incorrect password")
+                            }
+                          } catch (error) {
+                            setConfirmPasswordError("Failed to verify password")
+                          }
+                        }
+                      })
+                    }
+                  }}
+                >
+                  {showPrivateKey ? "Hide Key" : "Reveal Key"}
+                </button>
+                {showPrivateKey && (
+                  <button 
+                    style={{
+                      padding: '10px 16px',
+                      background: copiedKey ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.1)',
+                      border: copiedKey ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 10,
+                      color: copiedKey ? '#10b981' : '#fff',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                    onClick={() => copyToClipboard(bs58.encode(wallet!.secretKey), 'key')}
+                  >
+                    {copiedKey ? (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                        </svg>
+                        Copy
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Network Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="2" y1="12" x2="22" y2="12"/>
+                <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Network</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <img 
+                    src="https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+                    style={{ width: 24, height: 24, borderRadius: 6 }}
+                    alt="SOL"
+                  />
+                </div>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Solana Mainnet</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)' }}>mainnet-beta.solana.com</div>
+                </div>
+              </div>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6
+              }}>
+                <div style={{ width: 6, height: 6, borderRadius: 3, background: '#10b981' }}></div>
+                <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>Connected</span>
+              </div>
+            </div>
+          </div>
+
+          {/* GeoArgus Vault Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+                <line x1="12" y1="22.08" x2="12" y2="12"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>GeoArgus Vault</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="2">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                      <path d="M7 11V7a5 5 0 0110 0v4"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>
+                      {multisigPda ? "Vault Active" : "Not Configured"}
+                    </div>
+                    {multisigPda && (
+                      <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', fontFamily: 'monospace' }}>
+                        {multisigPda.slice(0, 8)}...{multisigPda.slice(-6)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <span style={{
+                  fontSize: 11,
+                  color: 'rgba(255, 255, 255, 0.4)',
+                  fontWeight: 500
+                }}>
+                  {multisigPda ? "Active" : "Inactive"}
+                </span>
+              </div>
+
+              <button 
+                style={{
+                  width: '100%',
+                  padding: '12px 16px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 10,
+                  color: 'rgba(255, 255, 255, 0.7)',
+                  fontSize: 12,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8
+                }}
+                onClick={() => {
+                  setConfirmModal({
+                    show: true,
+                    title: 'Reset Vault',
+                    message: 'This will create a fresh multisig. Any funds in the old vault will be lost if you don\'t have both keys!',
+                    confirmText: 'Reset Vault',
+                    danger: true,
+                    onConfirm: async () => {
+                      setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                      setIsLoading(true);
+                      setStatus("Creating fresh vault...");
+                      try {
+                        const config = await getServerConfig();
+                        const serverKey = new PublicKey(config.serverPublicKey);
+                        const { multisigPda: mPda, vaultPda: vPda } = await createSquad(connection, wallet!, serverKey);
+                        
+                        setMultisigPda(mPda.toBase58());
+                        setVaultPda(vPda.toBase58());
+                        
+                        await registerVault(wallet!.publicKey.toBase58(), mPda.toBase58(), vPda.toBase58());
+                        
+                        setStatus("Fresh vault created!");
+                        
+                        setTimeout(() => {
+                          window.location.reload();
+                        }, 1500);
+                      } catch (e: any) {
+                        setStatus("Failed: " + e.message);
+                        setIsLoading(false);
+                      }
+                    }
+                  })
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M23 4v6h-6"/>
+                  <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/>
+                </svg>
+                Reset Vault
+              </button>
+            </div>
+          </div>
+
+          {/* Danger Zone */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 12, lineHeight: 1.5 }}>
+                Permanently delete all wallet data including private keys. Back up your recovery phrase first.
+              </div>
+              <button 
+                style={{
+                  width: '100%',
+                  padding: '12px 16px',
+                  background: 'transparent',
+                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                  borderRadius: 10,
+                  color: '#ef4444',
+                  fontSize: 12,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8
+                }}
+                onClick={() => {
+                  setConfirmModal({
+                    show: true,
+                    title: 'Delete All Data',
+                    message: 'This will permanently delete all wallet data including your private keys. This action cannot be undone.',
+                    confirmText: 'Delete Everything',
+                    danger: true,
+                    onConfirm: () => {
+                      setStoredSecret("")
+                      setMultisigPda("")
+                      setVaultPda("")
+                      window.location.reload()
+                    }
+                  })
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polyline points="3 6 5 6 21 6"/>
+                  <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
+                  <line x1="10" y1="11" x2="10" y2="17"/>
+                  <line x1="14" y1="11" x2="14" y2="17"/>
+                </svg>
+                Reset Wallet (Delete All Data)
+              </button>
+            </div>
+          </div>
+
+          {/* Dev Test Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(251, 191, 36, 0.6)" strokeWidth="2">
+                <path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(251, 191, 36, 0.6)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Dev Tools</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(251, 191, 36, 0.05)',
+              border: '1px solid rgba(251, 191, 36, 0.2)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              <div style={{ fontSize: 11, color: 'rgba(251, 191, 36, 0.7)', marginBottom: 12 }}>
+                Test UI flows without creating actual vaults
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(251, 191, 36, 0.1)',
+                    border: '1px solid rgba(251, 191, 36, 0.3)',
+                    borderRadius: 10,
+                    color: '#fbbf24',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={testVaultRules}
+                >
+                  Test Rules
+                </button>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(251, 191, 36, 0.1)',
+                    border: '1px solid rgba(251, 191, 36, 0.3)',
+                    borderRadius: 10,
+                    color: '#fbbf24',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={testGlobeLoading}
+                >
+                  Test Globe
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* About */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.02)',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            borderRadius: 16,
+            padding: 20,
+            textAlign: 'center'
+          }}>
+            <div style={{
+              width: 48,
+              height: 48,
+              borderRadius: 12,
+              background: 'rgba(255, 255, 255, 0.05)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 12px auto'
+            }}>
+              <img 
+                src={chrome.runtime.getURL("assets/arguslogo.png")}
+                style={{ width: 28, height: 28, borderRadius: 6 }}
+                alt="ARGUS-1"
+              />
+            </div>
+            <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 4 }}>ARGUS-1</div>
+            <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)' }}>Version 1.2.3 • Squads V4</div>
+          </div>
+        </div>
+
+        {/* Link Seed Phrase Modal */}
+        {showLinkSeedModal && (
+          <div style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: 'rgba(0, 0, 0, 0.9)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: 20
+          }}>
+            <div style={{
+              background: 'linear-gradient(135deg, #1a1a1a 0%, #0d0d0d 100%)',
+              borderRadius: 20,
+              padding: 24,
+              width: '100%',
+              maxWidth: 340,
+              border: '1px solid rgba(255, 255, 255, 0.1)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
+                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#fff' }}>Link Recovery Phrase</h3>
+                <button
+                  onClick={() => {
+                    setShowLinkSeedModal(false)
+                    setLinkSeedInput("")
+                    setLinkSeedPassword("")
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'rgba(255, 255, 255, 0.5)',
+                    fontSize: 20,
+                    cursor: 'pointer'
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div style={{
+                background: 'rgba(245, 158, 11, 0.1)',
+                border: '1px solid rgba(245, 158, 11, 0.2)',
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 20,
+                fontSize: 12,
+                color: '#f59e0b',
+                lineHeight: 1.5
+              }}>
+                <strong>⚠️ Important:</strong> Your wallet was created before seed phrase storage was implemented. Enter your backed-up 12-word recovery phrase to enable wallet derivation features.
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.6)', marginBottom: 8, display: 'block' }}>
+                  Recovery Phrase (12 words)
+                </label>
+                <textarea
+                  value={linkSeedInput}
+                  onChange={(e) => setLinkSeedInput(e.target.value)}
+                  placeholder="Enter your 12-word recovery phrase..."
+                  style={{
+                    width: '100%',
+                    padding: 12,
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 13,
+                    resize: 'none',
+                    height: 80,
+                    fontFamily: 'monospace'
+                  }}
+                />
+              </div>
+
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.6)', marginBottom: 8, display: 'block' }}>
+                  Wallet Password
+                </label>
+                <input
+                  type="password"
+                  value={linkSeedPassword}
+                  onChange={(e) => setLinkSeedPassword(e.target.value)}
+                  placeholder="Enter your wallet password"
+                  style={{
+                    width: '100%',
+                    padding: 12,
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 13
+                  }}
+                />
+              </div>
+
+              <button
+                onClick={handleLinkSeedPhrase}
+                disabled={isLinkingSeed || !linkSeedInput.trim() || !linkSeedPassword}
+                style={{
+                  width: '100%',
+                  padding: '14px 20px',
+                  background: isLinkingSeed || !linkSeedInput.trim() || !linkSeedPassword
+                    ? 'rgba(255, 255, 255, 0.1)'
+                    : 'linear-gradient(90deg, #f59e0b 0%, #d97706 100%)',
+                  border: 'none',
+                  borderRadius: 12,
+                  color: '#fff',
+                  fontSize: 14,
+                  fontWeight: 600,
+                  cursor: isLinkingSeed || !linkSeedInput.trim() || !linkSeedPassword ? 'not-allowed' : 'pointer',
+                  transition: 'all 0.2s'
+                }}
+              >
+                {isLinkingSeed ? "Linking..." : "Link Seed Phrase"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Manage Wallets View
+  if (view === "manage-wallets") {
+    return (
+      <div style={styles.container}>
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '16px 20px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+        }}>
           <button 
             onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: '#aaa', cursor: 'pointer', fontSize: 14 }}
+            style={{ 
+              background: 'none', 
+              border: 'none', 
+              color: 'rgba(255, 255, 255, 0.7)', 
+              cursor: 'pointer', 
+              fontSize: 18,
+              padding: 4
+            }}
           >
-            Close
+            ×
+          </button>
+          <h3 style={{ 
+            margin: 0, 
+            fontSize: 16, 
+            fontWeight: 600,
+            color: '#fff'
+          }}>Manage Accounts</h3>
+          <button 
+            onClick={() => {
+              setShowAddWalletModal(true)
+            }}
+            style={{ 
+              background: 'none', 
+              border: 'none', 
+              color: 'rgba(255, 255, 255, 0.7)', 
+              cursor: 'pointer', 
+              fontSize: 20,
+              padding: 4
+            }}
+          >
+            +
           </button>
         </div>
 
-        <div style={styles.card}>
-          <span style={styles.label}>Private Key</span>
-          {showPrivateKey ? (
-            <div style={{ ...styles.value, fontSize: 12, marginBottom: 10 }}>
-              {bs58.encode(wallet!.secretKey)}
+        {/* Wallet List */}
+        <div style={{ padding: '12px 16px', flex: 1, overflowY: 'auto' }}>
+          {walletAccounts.map((account, index) => (
+            <button
+              key={account.publicKey}
+              onClick={() => {
+                setEditingWallet(account)
+                setEditWalletName(account.name)
+                setShowEditPrivateKey(false)
+                setShowSeedPhrase(false)
+                setSeedPhrase("")
+                setIsEditingName(false)
+                setView("edit-wallet")
+              }}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '16px',
+                background: 'rgba(255, 255, 255, 0.03)',
+                border: '1px solid rgba(255, 255, 255, 0.06)',
+                borderRadius: 12,
+                marginBottom: 8,
+                cursor: 'pointer',
+                transition: 'all 0.2s'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: '50%',
+                  overflow: 'hidden',
+                  border: index === activeAccountIndex 
+                    ? '2px solid #10b981'
+                    : '2px solid transparent',
+                  boxSizing: 'content-box',
+                  flexShrink: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  position: 'relative'
+                }}>
+                  <PlanetAvatar seed={account.publicKey} size={40} />
+                  {account.isWatchOnly && (
+                    <div style={{
+                      position: 'absolute',
+                      inset: 0,
+                      background: 'rgba(0, 0, 0, 0.35)',
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    </div>
+                  )}
+                </div>
+                <div style={{ textAlign: 'left' }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>{account.name}</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                    {account.publicKey.slice(0, 4)}...{account.publicKey.slice(-4)}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {index === activeAccountIndex && (
+                  <div style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    background: '#10b981'
+                  }} />
+                )}
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                  <circle cx="12" cy="12" r="1"/>
+                  <circle cx="12" cy="5" r="1"/>
+                  <circle cx="12" cy="19" r="1"/>
+                </svg>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Add Account Button */}
+        <div style={{ padding: '16px' }}>
+          <button
+            onClick={() => setShowAddWalletModal(true)}
+            style={{
+              width: '100%',
+              padding: '16px',
+              background: 'rgba(255, 255, 255, 0.05)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 12,
+              color: '#fff',
+              fontSize: 14,
+              fontWeight: 500,
+              cursor: 'pointer',
+              transition: 'all 0.2s'
+            }}
+          >
+            Add Account
+          </button>
+        </div>
+
+        {/* Add Wallet Modal - for manage-wallets view */}
+        {showAddWalletModal && (
+          <>
+            {/* Modal Backdrop */}
+            <div 
+              onClick={closeAddWalletModal}
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'rgba(0, 0, 0, 0.8)',
+                backdropFilter: 'blur(8px)',
+                zIndex: 2000,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              {/* Modal Content */}
+              <div 
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  width: 320,
+                  background: '#131318',
+                  borderRadius: 16,
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  overflow: 'hidden',
+                  boxShadow: '0 8px 32px rgba(0, 0, 0, 0.9)'
+                }}
+              >
+                {/* Modal Header */}
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '20px 20px 16px 20px',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {addWalletView !== 'menu' && (
+                      <button
+                        onClick={() => {
+                          setAddWalletView('menu')
+                          setImportInput('')
+                          setNewWalletName('')
+                          setStatus('')
+                        }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: 'rgba(255, 255, 255, 0.5)',
+                          cursor: 'pointer',
+                          padding: 4,
+                          display: 'flex',
+                          alignItems: 'center'
+                        }}
+                      >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M15 18l-6-6 6-6" />
+                        </svg>
+                      </button>
+                    )}
+                    <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>
+                      {addWalletView === 'menu' && 'Add Wallet'}
+                      {addWalletView === 'import-pk' && 'Import Private Key'}
+                      {addWalletView === 'import-seed' && 'Import Seed Phrase'}
+                      {addWalletView === 'create' && 'Create New Wallet'}
+                      {addWalletView === 'track' && 'Track Wallet'}
+                    </span>
+                  </div>
+                  <button
+                    onClick={closeAddWalletModal}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'rgba(255, 255, 255, 0.5)',
+                      cursor: 'pointer',
+                      padding: 4
+                    }}
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                </div>
+
+                {/* Modal Body */}
+                <div style={{ padding: '16px 20px 20px 20px' }}>
+                  {/* Menu View */}
+                  {addWalletView === 'menu' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {/* Import Private Key Option */}
+                      <button
+                        onClick={() => setAddWalletView('import-pk')}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 14,
+                          padding: '16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.08)',
+                          borderRadius: 14,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <div style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 12,
+                          background: 'rgba(34, 211, 238, 0.1)',
+                          border: '1px solid rgba(34, 211, 238, 0.2)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }}>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" strokeWidth="2">
+                            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                          </svg>
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                            Import Private Key
+                          </div>
+                          <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                            Add an existing wallet
+                          </div>
+                        </div>
+                      </button>
+
+                      {/* Import Seed Phrase Option */}
+                      <button
+                        onClick={() => setAddWalletView('import-seed')}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 14,
+                          padding: '16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.08)',
+                          borderRadius: 14,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <div style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 12,
+                          background: 'rgba(168, 85, 247, 0.1)',
+                          border: '1px solid rgba(168, 85, 247, 0.2)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }}>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                          </svg>
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                            Import Seed Phrase
+                          </div>
+                          <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                            Recover with 12/24 words
+                          </div>
+                        </div>
+                      </button>
+
+                      {/* Create New Wallet Option */}
+                      <button
+                        onClick={() => setAddWalletView('create')}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 14,
+                          padding: '16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.08)',
+                          borderRadius: 14,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <div style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 12,
+                          background: 'rgba(16, 185, 129, 0.1)',
+                          border: '1px solid rgba(16, 185, 129, 0.2)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }}>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                            <line x1="12" y1="5" x2="12" y2="19" />
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                          </svg>
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                            Create New Wallet
+                          </div>
+                          <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                            Derive from seed phrase
+                          </div>
+                        </div>
+                      </button>
+
+                      {/* Track Wallet Option */}
+                      <button
+                        onClick={() => setAddWalletView('track')}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 14,
+                          padding: '16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.08)',
+                          borderRadius: 14,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <div style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 12,
+                          background: 'rgba(59, 130, 246, 0.1)',
+                          border: '1px solid rgba(59, 130, 246, 0.2)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }}>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                            <circle cx="12" cy="12" r="3" />
+                          </svg>
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                            Track Wallet
+                          </div>
+                          <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                            Watch any address (view only)
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Import Private Key View */}
+                  {addWalletView === 'import-pk' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      <input
+                        type="password"
+                        value={importInput}
+                        onChange={(e) => setImportInput(e.target.value)}
+                        placeholder="Enter private key (Base58)"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder="Wallet name (optional)"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <button
+                        onClick={importWalletFromPrivateKey}
+                        disabled={isAddingWallet || !importInput.trim()}
+                        style={{
+                          width: '100%',
+                          padding: '14px',
+                          background: importInput.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
+                          border: 'none',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          fontWeight: 600,
+                          color: importInput.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
+                          cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        {isAddingWallet ? 'Importing...' : 'Import Wallet'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Import Seed Phrase View */}
+                  {addWalletView === 'import-seed' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      <textarea
+                        value={importInput}
+                        onChange={(e) => setImportInput(e.target.value)}
+                        placeholder="Enter seed phrase (12 or 24 words)"
+                        rows={3}
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          resize: 'none',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder="Wallet name (optional)"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <button
+                        onClick={importWalletFromSeedPhrase}
+                        disabled={isAddingWallet || !importInput.trim()}
+                        style={{
+                          width: '100%',
+                          padding: '14px',
+                          background: importInput.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
+                          border: 'none',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          fontWeight: 600,
+                          color: importInput.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                          cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        {isAddingWallet ? 'Importing...' : 'Import Wallet'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Create New Wallet View */}
+                  {addWalletView === 'create' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      <div style={{
+                        padding: '12px',
+                        background: 'rgba(16, 185, 129, 0.08)',
+                        border: '1px solid rgba(16, 185, 129, 0.2)',
+                        borderRadius: 12,
+                        fontSize: 12,
+                        color: 'rgba(255, 255, 255, 0.6)',
+                        lineHeight: 1.5
+                      }}>
+                        Creates a new wallet derived from your existing seed phrase.
+                      </div>
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder={`Account ${walletAccounts.length + 1}`}
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <button
+                        onClick={createNewWalletFromSeed}
+                        disabled={isAddingWallet}
+                        style={{
+                          width: '100%',
+                          padding: '14px',
+                          background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                          border: 'none',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          fontWeight: 600,
+                          color: '#000',
+                          cursor: isAddingWallet ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        {isAddingWallet ? 'Creating...' : 'Create Wallet'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Track Wallet View */}
+                  {addWalletView === 'track' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', lineHeight: 1.5 }}>
+                        Track any Solana wallet address. You'll be able to view balance, tokens, and activity, but won't be able to make transactions.
+                      </div>
+                      <input
+                        type="text"
+                        value={trackAddressInput}
+                        onChange={(e) => setTrackAddressInput(e.target.value)}
+                        placeholder="Enter wallet address"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder="Wallet name (e.g. Whale Wallet)"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!trackAddressInput.trim()) {
+                            setStatus("Please enter a wallet address")
+                            return
+                          }
+                          
+                          // Validate the address
+                          try {
+                            new PublicKey(trackAddressInput.trim())
+                          } catch {
+                            setStatus("Invalid wallet address")
+                            return
+                          }
+                          
+                          // Check if already tracking this address
+                          if (walletAccounts.some(acc => acc.publicKey === trackAddressInput.trim())) {
+                            setStatus("This wallet is already added")
+                            return
+                          }
+                          
+                          setIsAddingWallet(true)
+                          
+                          const newAccount: WalletAccount = {
+                            index: -1, // Watch-only wallets don't have an index
+                            name: newWalletName.trim() || `Tracked ${walletAccounts.filter(a => a.isWatchOnly).length + 1}`,
+                            publicKey: trackAddressInput.trim(),
+                            secretKey: '', // No secret key for watch-only
+                            isWatchOnly: true
+                          }
+                          
+                          const updatedAccounts = [...walletAccounts, newAccount]
+                          setWalletAccounts(updatedAccounts)
+                          setStoredAccounts(updatedAccounts)
+                          
+                          // Switch to the tracked wallet
+                          const newIndex = updatedAccounts.length - 1
+                          setActiveAccountIndex(newIndex)
+                          setStoredActiveIndex(newIndex)
+                          
+                          setStatus("Wallet added for tracking!")
+                          setTrackAddressInput("")
+                          setNewWalletName("")
+                          setShowAddWalletModal(false)
+                          setAddWalletView("menu")
+                          setIsAddingWallet(false)
+                        }}
+                        disabled={isAddingWallet || !trackAddressInput.trim()}
+                        style={{
+                          width: '100%',
+                          padding: '14px',
+                          background: !trackAddressInput.trim() ? 'rgba(59, 130, 246, 0.3)' : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                          border: 'none',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          fontWeight: 600,
+                          color: '#fff',
+                          cursor: isAddingWallet || !trackAddressInput.trim() ? 'not-allowed' : 'pointer',
+                          opacity: !trackAddressInput.trim() ? 0.5 : 1
+                        }}
+                      >
+                        {isAddingWallet ? 'Adding...' : 'Track Wallet'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
-          ) : (
-            <div style={{ ...styles.value, filter: 'blur(4px)', marginBottom: 10 }}>
-              5Maik...hidden...key
+          </>
+        )}
+      </div>
+    )
+  }
+
+  // Token Detail View
+  if (view === "token-detail" && selectedToken) {
+    const formatNumber = (num: number | undefined): string => {
+      if (num === undefined || num === null) return '-';
+      if (num >= 1e9) return `$${(num / 1e9).toFixed(2)}B`;
+      if (num >= 1e6) return `$${(num / 1e6).toFixed(2)}M`;
+      if (num >= 1e3) return `$${(num / 1e3).toFixed(2)}K`;
+      return `$${num.toFixed(2)}`;
+    };
+
+    const priceChange = tokenDetailData?.priceChange24h ?? selectedToken.change24h;
+    const isPositiveChange = priceChange && priceChange >= 0;
+
+    return (
+      <div style={styles.container}>
+        {/* Banner Background - More prominent */}
+        {(tokenDetailData?.bannerURI || selectedToken.bannerURI) && (
+          <div style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 220,
+            backgroundImage: `url(${tokenDetailData?.bannerURI || selectedToken.bannerURI})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+            opacity: 0.4,
+            zIndex: 0
+          }} />
+        )}
+        <div style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 250,
+          background: 'linear-gradient(to bottom, transparent 0%, #121216 85%)',
+          zIndex: 1
+        }} />
+
+        {/* Minimal Back Button */}
+        <div style={{
+          position: 'relative',
+          zIndex: 2,
+          padding: '16px 20px'
+        }}>
+          <button
+            onClick={() => {
+              setView("main");
+              setSelectedToken(null);
+              setTokenDetailData(null);
+            }}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              opacity: 0.7,
+              transition: 'opacity 0.2s'
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.opacity = '1'}
+            onMouseLeave={(e) => e.currentTarget.style.opacity = '0.7'}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round">
+              <path d="M19 12H5M12 19l-7-7 7-7"/>
+            </svg>
+            <span style={{ color: '#fff', fontSize: 14, fontWeight: 400 }}>Back</span>
+          </button>
+        </div>
+
+        {/* Main Content */}
+        <div style={{
+          position: 'relative',
+          zIndex: 2,
+          padding: '0 20px'
+        }}>
+          {/* Token Header - Logo, Name, Price all together */}
+          <div style={{ textAlign: 'center', marginBottom: 32 }}>
+            {/* Logo */}
+            <div style={{
+              width: 72,
+              height: 72,
+              borderRadius: 18,
+              overflow: 'hidden',
+              background: 'rgba(255, 255, 255, 0.1)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 16px auto',
+              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)'
+            }}>
+              {(tokenDetailData?.logoURI || selectedToken.logoURI) && !failedLogos.has(selectedToken.mint) ? (
+                <img 
+                  src={tokenDetailData?.logoURI || selectedToken.logoURI}
+                  alt={selectedToken.symbol}
+                  width={72}
+                  height={72}
+                  onError={() => setFailedLogos(prev => new Set(prev).add(selectedToken.mint))}
+                />
+              ) : (
+                <span style={{ fontSize: 28, fontWeight: 700, color: 'rgba(255, 255, 255, 0.6)' }}>
+                  {selectedToken.symbol?.[0] || '?'}
+                </span>
+              )}
+            </div>
+            
+            {/* Name and Symbol with Socials */}
+            <div style={{ fontSize: 22, fontWeight: 600, color: '#fff', marginBottom: 4 }}>
+              {tokenDetailData?.name || selectedToken.name}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 20 }}>
+              <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.4)', fontWeight: 500 }}>
+                {tokenDetailData?.symbol || selectedToken.symbol}
+              </span>
+              {(tokenDetailData?.socials || selectedToken.socials) && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {(tokenDetailData?.socials?.twitter || selectedToken.socials?.twitter) && (
+                    <a href={tokenDetailData?.socials?.twitter || selectedToken.socials?.twitter} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', opacity: 0.4, transition: 'opacity 0.2s' }} onMouseEnter={(e) => e.currentTarget.style.opacity = '1'} onMouseLeave={(e) => e.currentTarget.style.opacity = '0.4'}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="#fff"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+                    </a>
+                  )}
+                  {(tokenDetailData?.socials?.telegram || selectedToken.socials?.telegram) && (
+                    <a href={tokenDetailData?.socials?.telegram || selectedToken.socials?.telegram} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', opacity: 0.4, transition: 'opacity 0.2s' }} onMouseEnter={(e) => e.currentTarget.style.opacity = '1'} onMouseLeave={(e) => e.currentTarget.style.opacity = '0.4'}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="#fff"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
+                    </a>
+                  )}
+                  {(tokenDetailData?.socials?.website || selectedToken.socials?.website) && (
+                    <a href={tokenDetailData?.socials?.website || selectedToken.socials?.website} target="_blank" rel="noopener noreferrer" style={{ display: 'flex', opacity: 0.4, transition: 'opacity 0.2s' }} onMouseEnter={(e) => e.currentTarget.style.opacity = '1'} onMouseLeave={(e) => e.currentTarget.style.opacity = '0.4'}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Price - Large and centered */}
+            <div style={{ fontSize: 36, fontWeight: 700, color: '#fff', marginBottom: 8 }}>
+              ${(tokenDetailData?.price ?? selectedToken.price ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+            </div>
+            {priceChange !== undefined && (
+              <div style={{
+                display: 'inline-block',
+                fontSize: 13,
+                fontWeight: 600,
+                color: isPositiveChange ? '#10b981' : '#ef4444',
+                background: isPositiveChange ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                padding: '5px 12px',
+                borderRadius: 20
+              }}>
+                {isPositiveChange ? '+' : ''}{priceChange.toFixed(2)}%
+              </div>
+            )}
+          </div>
+
+          {/* Your Holdings - Clean card */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            borderRadius: 16,
+            padding: '16px 18px',
+            marginBottom: 12
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>Your Balance</div>
+                <div style={{ fontSize: 18, fontWeight: 600, color: '#fff' }}>
+                  {selectedToken.amount.toLocaleString(undefined, { maximumFractionDigits: 4 })} <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontWeight: 400 }}>{selectedToken.symbol}</span>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>Value</div>
+                <div style={{ fontSize: 18, fontWeight: 600, color: '#fff' }}>
+                  ${selectedToken.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Market Stats - Minimal grid */}
+          {tokenDetailLoading ? (
+            <div style={{ textAlign: 'center', padding: '24px 0', color: 'rgba(255, 255, 255, 0.3)', fontSize: 13 }}>
+              Loading...
+            </div>
+          ) : tokenDetailData && (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '1px',
+              background: 'rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              overflow: 'hidden',
+              marginBottom: 12
+            }}>
+              <div style={{ background: '#121216', padding: '14px 16px' }}>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 4 }}>Market Cap</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{formatNumber(tokenDetailData.marketCap)}</div>
+              </div>
+              <div style={{ background: '#121216', padding: '14px 16px' }}>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 4 }}>FDV</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{formatNumber(tokenDetailData.fdv)}</div>
+              </div>
+              <div style={{ background: '#121216', padding: '14px 16px' }}>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 4 }}>24h Volume</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{formatNumber(tokenDetailData.volume24h)}</div>
+              </div>
+              <div style={{ background: '#121216', padding: '14px 16px' }}>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 4 }}>Liquidity</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{formatNumber(tokenDetailData.liquidity)}</div>
+              </div>
             </div>
           )}
+
+          {/* Trading On - Inline */}
+          {tokenDetailData?.dexId && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              padding: '10px 0',
+              marginBottom: 16
+            }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.35)' }}>Trading on</span>
+              <img 
+                src={`https://dd.dexscreener.com/ds-data/dexes/${tokenDetailData.dexId}.png`}
+                alt={tokenDetailData.dexId}
+                width={16}
+                height={16}
+                style={{ borderRadius: 4 }}
+                onError={(e) => (e.currentTarget.style.display = 'none')}
+              />
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.6)', fontWeight: 500, textTransform: 'capitalize' }}>{tokenDetailData.dexId}</span>
+            </div>
+          )}
+
+          {/* External Links - Cleaner buttons */}
+          <div style={{ display: 'flex', gap: 10, paddingBottom: 20 }}>
+            <a
+              href={`https://solscan.io/token/${selectedToken.mint}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                padding: '12px',
+                borderRadius: 12,
+                color: 'rgba(255, 255, 255, 0.7)',
+                textDecoration: 'none',
+                fontSize: 13,
+                fontWeight: 500,
+                transition: 'all 0.2s'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                <polyline points="15 3 21 3 21 9"/>
+                <line x1="10" y1="14" x2="21" y2="3"/>
+              </svg>
+              Solscan
+            </a>
+            <a
+              href={`https://dexscreener.com/solana/${selectedToken.mint}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                padding: '12px',
+                borderRadius: 12,
+                color: 'rgba(255, 255, 255, 0.7)',
+                textDecoration: 'none',
+                fontSize: 13,
+                fontWeight: 500,
+                transition: 'all 0.2s'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <line x1="18" y1="20" x2="18" y2="10"/>
+                <line x1="12" y1="20" x2="12" y2="4"/>
+                <line x1="6" y1="20" x2="6" y2="14"/>
+              </svg>
+              DexScreener
+            </a>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Edit Wallet View
+  if (view === "edit-wallet" && editingWallet) {
+    const saveWalletName = () => {
+      if (!editWalletName.trim()) return
+      
+      const updatedAccounts = walletAccounts.map(acc => 
+        acc.publicKey === editingWallet.publicKey 
+          ? { ...acc, name: editWalletName.trim() }
+          : acc
+      )
+      setWalletAccounts(updatedAccounts)
+      setStoredAccounts(updatedAccounts)
+      setEditingWallet({ ...editingWallet, name: editWalletName.trim() })
+      setStatus("Account name updated!")
+    }
+
+    const deleteWallet = () => {
+      if (walletAccounts.length <= 1) {
+        setStatus("Cannot delete the only account")
+        return
+      }
+      
+      setConfirmModal({
+        show: true,
+        title: 'Remove Account',
+        message: `Are you sure you want to remove "${editingWallet.name}"? This will only remove it from this device.`,
+        confirmText: 'Remove',
+        danger: true,
+        onConfirm: () => {
+          setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+          const updatedAccounts = walletAccounts.filter(acc => acc.publicKey !== editingWallet.publicKey)
+          setWalletAccounts(updatedAccounts)
+          setStoredAccounts(updatedAccounts)
+          
+          // If we deleted the active account, switch to first one
+          if (editingWallet.index === activeAccountIndex) {
+            const newActive = updatedAccounts[0]
+            setActiveAccountIndex(newActive.index)
+            setStoredActiveIndex(newActive.index)
+            const kp = getKeypairFromSecret(newActive.secretKey)
+            setWallet(kp)
+            setStoredSecret(newActive.secretKey)
+          }
+          
+          setView("manage-wallets")
+        }
+      })
+    }
+
+    const copyPrivateKey = async () => {
+      await navigator.clipboard.writeText(editingWallet.secretKey)
+      setCopiedKey(true)
+      setTimeout(() => setCopiedKey(false), 2000)
+    }
+
+    return (
+      <div style={styles.container}>
+        {/* Confirm Modal */}
+        {confirmModal.show && (
+          <>
+            <div 
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'rgba(0, 0, 0, 0.8)',
+                backdropFilter: 'blur(8px)',
+                zIndex: 2000
+              }} 
+              onClick={() => {
+                setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                setConfirmPassword("")
+                setConfirmPasswordError("")
+              }} 
+            />
+            <div style={{
+              position: 'fixed',
+              top: '50%',
+              left: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 300,
+              background: '#1a1a1f',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 20,
+              padding: 24,
+              zIndex: 2001
+            }}>
+              <div style={{
+                width: 48,
+                height: 48,
+                borderRadius: 14,
+                background: confirmModal.danger ? 'rgba(239, 68, 68, 0.1)' : confirmModal.iconType === 'usb' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 16px auto'
+              }}>
+                {confirmModal.danger ? (
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                    <line x1="12" y1="9" x2="12" y2="13"/>
+                    <line x1="12" y1="17" x2="12.01" y2="17"/>
+                  </svg>
+                ) : confirmModal.iconType === 'usb' ? (
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                    <rect x="4" y="4" width="16" height="16" rx="2"/>
+                    <rect x="9" y="9" width="6" height="6"/>
+                    <line x1="9" y1="2" x2="9" y2="4"/>
+                    <line x1="15" y1="2" x2="15" y2="4"/>
+                    <line x1="9" y1="20" x2="9" y2="22"/>
+                    <line x1="15" y1="20" x2="15" y2="22"/>
+                  </svg>
+                ) : (
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  </svg>
+                )}
+              </div>
+              <h3 style={{ 
+                margin: '0 0 8px 0', 
+                fontSize: 16, 
+                fontWeight: 600, 
+                color: '#fff',
+                textAlign: 'center'
+              }}>
+                {confirmModal.title}
+              </h3>
+              {confirmModal.highlightText ? (
+                <div style={{ margin: '0 0 16px 0', textAlign: 'center' }}>
+                  <div style={{ 
+                    fontSize: 14, 
+                    fontWeight: 600,
+                    color: '#10b981',
+                    marginBottom: 8
+                  }}>
+                    {confirmModal.highlightText}
+                  </div>
+                  <p style={{ 
+                    margin: 0, 
+                    fontSize: 13, 
+                    color: 'rgba(255, 255, 255, 0.5)',
+                    lineHeight: 1.5
+                  }}>
+                    {confirmModal.message}
+                  </p>
+                </div>
+              ) : (
+                <p style={{ 
+                  margin: '0 0 16px 0', 
+                  fontSize: 13, 
+                  color: 'rgba(255, 255, 255, 0.5)',
+                  textAlign: 'center',
+                  lineHeight: 1.5
+                }}>
+                  {confirmModal.message}
+                </p>
+              )}
+              {confirmModal.requirePassword && (
+                <div style={{ marginBottom: 16 }}>
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value)
+                      setConfirmPasswordError("")
+                    }}
+                    placeholder="Enter your password"
+                    style={{
+                      width: '100%',
+                      padding: '12px 14px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: confirmPasswordError ? '1px solid #ef4444' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 10,
+                      fontSize: 14,
+                      color: '#fff',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && confirmPassword) {
+                        confirmModal.onConfirm(confirmPassword)
+                      }
+                    }}
+                    autoFocus
+                  />
+                  {confirmPasswordError && (
+                    <div style={{ fontSize: 11, color: '#ef4444', marginTop: 6 }}>
+                      {confirmPasswordError}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button
+                  onClick={() => {
+                    setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '12px 16px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 12,
+                    color: 'rgba(255, 255, 255, 0.7)',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={async () => {
+                    console.log('[Edit-Wallet Modal] Continue clicked, password provided:', !!confirmPassword)
+                    try {
+                      await confirmModal.onConfirm(confirmPassword)
+                    } catch (err) {
+                      console.error('[Edit-Wallet Modal] onConfirm error:', err)
+                    }
+                  }}
+                  disabled={confirmModal.requirePassword && !confirmPassword}
+                  style={{
+                    flex: 1,
+                    padding: '12px 16px',
+                    background: confirmModal.danger 
+                      ? '#ef4444' 
+                      : (confirmModal.requirePassword && !confirmPassword) 
+                        ? 'rgba(255, 255, 255, 0.05)' 
+                        : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    border: 'none',
+                    borderRadius: 12,
+                    color: (confirmModal.requirePassword && !confirmPassword) ? 'rgba(255, 255, 255, 0.3)' : '#fff',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: (confirmModal.requirePassword && !confirmPassword) ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {confirmModal.confirmText || 'Confirm'}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '16px 20px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+        }}>
           <button 
-            style={{ ...styles.button, ...styles.secondaryButton, padding: 8, fontSize: 12 }}
-            onClick={() => setShowPrivateKey(!showPrivateKey)}
+            onClick={() => setView("manage-wallets")}
+            style={{ 
+              background: 'none', 
+              border: 'none', 
+              color: 'rgba(255, 255, 255, 0.7)', 
+              cursor: 'pointer', 
+              fontSize: 16,
+              padding: 4,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4
+            }}
           >
-            {showPrivateKey ? "Hide" : "Show"} Private Key
+            ← 
           </button>
+          <h3 style={{ 
+            margin: 0, 
+            fontSize: 16, 
+            fontWeight: 600,
+            color: '#fff'
+          }}>Edit Account</h3>
+          <div style={{ width: 24 }} />
         </div>
 
-        <div style={styles.card}>
-          <span style={styles.label}>Network</span>
-          <div style={styles.value}>Solana Mainnet</div>
+        {/* Avatar */}
+        <div style={{ 
+          display: 'flex', 
+          flexDirection: 'column', 
+          alignItems: 'center', 
+          padding: '32px 20px 24px 20px'
+        }}>
+          <div style={{
+            width: 80,
+            height: 80,
+            borderRadius: '50%',
+            overflow: 'hidden',
+            marginBottom: 8,
+            border: '3px solid rgba(255, 255, 255, 0.1)',
+            boxSizing: 'content-box',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}>
+            <PlanetAvatar seed={editingWallet.publicKey} size={80} />
+          </div>
         </div>
-        
-        <div style={styles.card}>
-           <span style={styles.label}>Geo-Vault</span>
-           <div style={{...styles.value, fontSize: 12, marginBottom: 10}}>
-             {multisigPda ? `Active: ${multisigPda.slice(0, 8)}...` : "Not Created"}
-           </div>
-           <button 
-             style={{ ...styles.button, background: '#ff9800', padding: 8, fontSize: 12, marginBottom: 10 }}
-             onClick={async () => {
-                 if (!confirm("Reset vault? This will create a fresh multisig. Any funds in the old vault will be lost if you don't have both keys!")) return;
-                 setIsLoading(true);
-                 setStatus("Creating fresh vault...");
-                 try {
-                   const config = await getServerConfig();
-                   const serverKey = new PublicKey(config.serverPublicKey);
-                   const { multisigPda: mPda, vaultPda: vPda } = await createSquad(connection, wallet!, serverKey);
-                   
-                   // Update storage
-                   setMultisigPda(mPda.toBase58());
-                   setVaultPda(vPda.toBase58());
-                   
-                   // Register new vault
-                   await registerVault(wallet!.publicKey.toBase58(), mPda.toBase58(), vPda.toBase58());
-                   
-                   setStatus("Fresh vault created!");
-                   
-                   // Force reload to clear any cached state
-                   setTimeout(() => {
-                     window.location.reload();
-                   }, 1500);
-                 } catch (e: any) {
-                   setStatus("Failed: " + e.message);
-                   setIsLoading(false);
-                 }
-             }}
-           >
-             🔄 Reset Vault (Create Fresh)
-           </button>
+
+        {/* Settings Cards */}
+        <div style={{ padding: '0 16px' }}>
+          {/* Account Name */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            borderRadius: 12,
+            marginBottom: 12,
+            overflow: 'hidden'
+          }}>
+            {isEditingName ? (
+              <div style={{ padding: '12px 16px' }}>
+                <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>Account Name</div>
+                <input
+                  type="text"
+                  value={editWalletName}
+                  onChange={(e) => setEditWalletName(e.target.value)}
+                  autoFocus
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    background: 'rgba(0, 0, 0, 0.3)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 8,
+                    color: '#fff',
+                    fontSize: 14,
+                    outline: 'none',
+                    marginBottom: 12
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && editWalletName.trim()) {
+                      const updatedAccounts = walletAccounts.map(acc => 
+                        acc.publicKey === editingWallet.publicKey 
+                          ? { ...acc, name: editWalletName.trim() }
+                          : acc
+                      )
+                      setWalletAccounts(updatedAccounts)
+                      setStoredAccounts(updatedAccounts)
+                      setEditingWallet({ ...editingWallet, name: editWalletName.trim() })
+                      setIsEditingName(false)
+                      setStatus("Account name updated!")
+                    } else if (e.key === 'Escape') {
+                      setEditWalletName(editingWallet.name)
+                      setIsEditingName(false)
+                    }
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    onClick={() => {
+                      setEditWalletName(editingWallet.name)
+                      setIsEditingName(false)
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '10px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 8,
+                      color: 'rgba(255, 255, 255, 0.6)',
+                      fontSize: 13,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (editWalletName.trim()) {
+                        const updatedAccounts = walletAccounts.map(acc => 
+                          acc.publicKey === editingWallet.publicKey 
+                            ? { ...acc, name: editWalletName.trim() }
+                            : acc
+                        )
+                        setWalletAccounts(updatedAccounts)
+                        setStoredAccounts(updatedAccounts)
+                        setEditingWallet({ ...editingWallet, name: editWalletName.trim() })
+                        setIsEditingName(false)
+                        setStatus("Account name updated!")
+                      }
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '10px',
+                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                      border: 'none',
+                      borderRadius: 8,
+                      color: '#fff',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => setIsEditingName(true)}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '16px',
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.7)' }}>Account Name</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 14, color: '#fff' }}>{editingWallet.name}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                    <path d="M12 20h9"/>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                  </svg>
+                </div>
+              </button>
+            )}
+            
+            <div style={{ height: 1, background: 'rgba(255, 255, 255, 0.06)' }} />
+            
+            <button
+              onClick={async () => {
+                await navigator.clipboard.writeText(editingWallet.publicKey)
+                setStatus("Address copied!")
+                setTimeout(() => setStatus(""), 2000)
+              }}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '16px',
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer'
+              }}
+            >
+              <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.7)' }}>Address</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 14, color: '#fff', fontFamily: 'monospace' }}>
+                  {editingWallet.publicKey.slice(0, 4)}...{editingWallet.publicKey.slice(-4)}
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                  <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                </svg>
+              </div>
+            </button>
+            
+            {/* Vault Address - Only show if this account has a vault */}
+            {editingWalletVault && (
+              <>
+                <div style={{ height: 1, background: 'rgba(255, 255, 255, 0.06)' }} />
+                <button
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(editingWalletVault.vaultPda)
+                    setStatus("Vault address copied!")
+                    setTimeout(() => setStatus(""), 2000)
+                  }}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '16px',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                      <path d="M7 11V7a5 5 0 0110 0v4"/>
+                    </svg>
+                    <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.7)' }}>Vault Address</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 14, color: '#10b981', fontFamily: 'monospace' }}>
+                      {editingWalletVault.vaultPda.slice(0, 4)}...{editingWalletVault.vaultPda.slice(-4)}
+                    </span>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(16, 185, 129, 0.5)" strokeWidth="2">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                    </svg>
+                  </div>
+                </button>
+              </>
+            )}
+            
+            {/* Loading indicator for vault check */}
+            {loadingEditingWalletVault && (
+              <>
+                <div style={{ height: 1, background: 'rgba(255, 255, 255, 0.06)' }} />
+                <div style={{ padding: '16px', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.4)' }}>Checking vault...</span>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Security Layers Section - Only show if this account has a vault */}
+          {editingWalletVault && (
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            borderRadius: 12,
+            marginBottom: 12,
+            overflow: 'hidden'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Security Layers</span>
+              </div>
+              {loadingSecuritySettings && (
+                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)' }}>Loading...</span>
+              )}
+            </div>
+
+            {/* Geo-Fence Layer (Always Active) */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'space-between', 
+              padding: '12px 16px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: 'rgba(16, 185, 129, 0.1)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Geo-Fence</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                    {securitySettings ? `${securitySettings.geoRange < 1 ? `${(securitySettings.geoRange * 1000).toFixed(0)}m` : `${securitySettings.geoRange.toFixed(1)}km`} range` : 'ZK encrypted coordinates'}
+                  </div>
+                </div>
+              </div>
+              <div style={{
+                padding: '4px 8px',
+                background: 'rgba(16, 185, 129, 0.1)',
+                borderRadius: 6,
+                fontSize: 10,
+                color: '#10b981',
+                fontWeight: 600
+              }}>
+                ALWAYS ON
+              </div>
+            </div>
+
+            {/* WiFi Layer (Coming Soon) */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'space-between', 
+              padding: '12px 16px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+              opacity: 0.5
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                    <path d="M5 12.55a11 11 0 0114 0"/>
+                    <path d="M1.42 9a16 16 0 0121.16 0"/>
+                    <path d="M8.53 16.11a6 6 0 016.95 0"/>
+                    <circle cx="12" cy="20" r="1"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>WiFi Signature</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>Coming soon</div>
+                </div>
+              </div>
+              <div style={{
+                padding: '4px 8px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                borderRadius: 6,
+                fontSize: 10,
+                color: 'rgba(255, 255, 255, 0.3)',
+                fontWeight: 500
+              }}>
+                SOON
+              </div>
+            </div>
+
+            {/* Bluetooth Layer (Coming Soon) */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'space-between', 
+              padding: '12px 16px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+              opacity: 0.5
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                    <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>Bluetooth</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>Coming soon</div>
+                </div>
+              </div>
+              <div style={{
+                padding: '4px 8px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                borderRadius: 6,
+                fontSize: 10,
+                color: 'rgba(255, 255, 255, 0.3)',
+                fontWeight: 500
+              }}>
+                SOON
+              </div>
+            </div>
+
+            {/* USB Device Layer */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'space-between', 
+              padding: '12px 16px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: securitySettings?.usbEnabled ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.usbEnabled ? '#10b981' : 'rgba(255,255,255,0.4)'} strokeWidth="2">
+                    <path d="M12 18v-6"/>
+                    <path d="M8 18v-1"/>
+                    <path d="M16 18v-1"/>
+                    <rect x="6" y="18" width="12" height="4" rx="1"/>
+                    <path d="M12 12l-4-4h8l-4 4z"/>
+                    <path d="M12 2v6"/>
+                    <circle cx="12" cy="5" r="1"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>USB Key</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                    {securitySettings?.usbEnabled && securitySettings?.usbDevice 
+                      ? securitySettings.usbDevice.productName || `Device ${securitySettings.usbDevice.vendorId?.toString(16)}:${securitySettings.usbDevice.productId?.toString(16)}`
+                      : 'Not configured'}
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  if (updatingSecurityLayer) return
+                  
+                  if (securitySettings?.usbEnabled) {
+                    // Disable USB - requires password
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Disable USB Key',
+                      message: 'Enter your password to disable USB key security layer.',
+                      confirmText: 'Disable',
+                      danger: true,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_PASSWORD",
+                            password: password
+                          })
+                          if (response.success) {
+                            setUpdatingSecurityLayer('usb')
+                            await updateSecurityLayer(editingWallet.publicKey, 'usb', false)
+                            setSecuritySettings(prev => prev ? { ...prev, usbEnabled: false, usbDevice: null } : null)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            setStatus("USB key disabled")
+                            setTimeout(() => setStatus(""), 2000)
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to update")
+                        } finally {
+                          setUpdatingSecurityLayer(null)
+                        }
+                      }
+                    })
+                  } else {
+                    // Enable USB - Inject script into current tab that sends result to background
+                    // The popup will close when USB dialog opens, but background will store the result
+                    const publicKey = editingWallet.publicKey
+                    const walletIdx = editingWallet.index
+                    
+                    try {
+                      // Get the current active tab
+                      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+                      
+                      if (!tab?.id || tab.url?.startsWith('chrome://') || tab.url?.startsWith('chrome-extension://') || tab.url?.startsWith('about:')) {
+                        // Can't inject into restricted pages, fall back to tab
+                        throw new Error('FALLBACK_TO_TAB')
+                      }
+                      
+                      // Get extension ID for messaging
+                      const extensionId = chrome.runtime.id
+                      
+                      // Inject script that calls requestDevice and sends result to background
+                      // This script runs in the page context and can survive popup closing
+                      await chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
+                        func: (extId: string, pubKey: string, walletIndex: number) => {
+                          (async () => {
+                            try {
+                              let device = null
+                              
+                              // Try WebUSB first
+                              if (navigator.usb) {
+                                try {
+                                  device = await navigator.usb.requestDevice({ filters: [] })
+                                } catch (e) {
+                                  console.log('WebUSB failed:', e)
+                                }
+                              }
+                              
+                              // Try WebHID as fallback
+                              if (!device && (navigator as any).hid) {
+                                try {
+                                  const devices = await (navigator as any).hid.requestDevice({ filters: [] })
+                                  if (devices && devices.length > 0) {
+                                    device = devices[0]
+                                  }
+                                } catch (e) {
+                                  console.log('WebHID failed:', e)
+                                }
+                              }
+                              
+                              if (device) {
+                                // Send to background script via external messaging
+                                chrome.runtime.sendMessage(extId, {
+                                  type: 'SET_PENDING_USB_DEVICE',
+                                  publicKey: pubKey,
+                                  walletIndex: walletIndex,
+                                  device: {
+                                    vendorId: device.vendorId,
+                                    productId: device.productId,
+                                    serialNumber: device.serialNumber || '',
+                                    productName: device.productName || `USB Device (${device.vendorId.toString(16)}:${device.productId.toString(16)})`
+                                  }
+                                })
+                                console.log('[USB] Device selected, sent to extension:', device.productName)
+                              }
+                            } catch (e) {
+                              console.error('USB selection error:', e)
+                            }
+                          })()
+                        },
+                        args: [extensionId, publicKey, walletIdx]
+                      })
+                      
+                      // The popup will close when USB dialog appears
+                      // User will need to reopen extension after selecting device
+                      
+                    } catch (error: any) {
+                      console.log('USB inject error:', error.message)
+                      
+                      if (error.message === 'FALLBACK_TO_TAB' || error.message?.includes('Cannot access') || error.message?.includes('Cannot read')) {
+                        // Fall back to opening a tab
+                        chrome.tabs.create({
+                          url: chrome.runtime.getURL(`tabs/usb-setup/index.html?publicKey=${encodeURIComponent(publicKey)}`),
+                          active: true
+                        })
+                      } else {
+                        setStatus(error.message || "Failed to open USB picker")
+                        setTimeout(() => setStatus(""), 3000)
+                      }
+                    }
+                  }
+                }}
+                disabled={updatingSecurityLayer === 'usb'}
+                style={{
+                  padding: '6px 12px',
+                  background: securitySettings?.usbEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                  border: `1px solid ${securitySettings?.usbEnabled ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 185, 129, 0.2)'}`,
+                  borderRadius: 8,
+                  fontSize: 11,
+                  color: securitySettings?.usbEnabled ? '#ef4444' : '#10b981',
+                  fontWeight: 600,
+                  cursor: updatingSecurityLayer === 'usb' ? 'not-allowed' : 'pointer',
+                  opacity: updatingSecurityLayer === 'usb' ? 0.5 : 1
+                }}
+              >
+                {updatingSecurityLayer === 'usb' ? '...' : (securitySettings?.usbEnabled ? 'Disable' : 'Enable')}
+              </button>
+            </div>
+          </div>
+          )}
+
+          {/* Show Private Key - Only for non-watch-only wallets */}
+          {!editingWallet.isWatchOnly && (
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            borderRadius: 12,
+            marginBottom: 12,
+            overflow: 'hidden'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                </svg>
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Private Key</span>
+              </div>
+              <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>BASE58</span>
+            </div>
+
+            {showEditPrivateKey ? (
+              <div style={{ padding: '0 16px 12px 16px' }}>
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 8,
+                  padding: 12,
+                  fontSize: 11,
+                  fontFamily: 'monospace',
+                  color: 'rgba(255, 255, 255, 0.8)',
+                  wordBreak: 'break-all',
+                  marginBottom: 12
+                }}>
+                  {editingWallet.secretKey}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    onClick={() => setShowEditPrivateKey(false)}
+                    style={{
+                      flex: 1,
+                      padding: '10px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 8,
+                      color: '#fff',
+                      fontSize: 12,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Hide Key
+                  </button>
+                  <button
+                    onClick={copyPrivateKey}
+                    style={{
+                      flex: 1,
+                      padding: '10px',
+                      background: copiedKey ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                      border: copiedKey ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 8,
+                      color: copiedKey ? '#10b981' : '#fff',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease'
+                    }}
+                  >
+                    {copiedKey ? 'Key Copied!' : 'Copy Key'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ padding: '0 16px 12px 16px' }}>
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 8,
+                  padding: '8px 12px',
+                  marginBottom: 12,
+                  position: 'relative',
+                  overflow: 'hidden',
+                  height: 32
+                }}>
+                  <SecretParticles height={32} />
+                </div>
+                <button
+                  onClick={() => {
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Reveal Private Key',
+                      message: 'Enter your password to reveal your private key. Never share it with anyone.',
+                      confirmText: 'Reveal',
+                      danger: false,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_PASSWORD",
+                            password: password
+                          })
+                          if (response.success) {
+                            setShowEditPrivateKey(true)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error) {
+                          setConfirmPasswordError("Failed to verify password")
+                        }
+                      }
+                    })
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '10px',
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 8,
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Reveal Key
+                </button>
+              </div>
+            )}
+          </div>
+          )}
+
+          {/* Seed Phrase Section - Only for non-watch-only wallets */}
+          {!editingWallet.isWatchOnly && (
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            borderRadius: 12,
+            marginBottom: 12,
+            overflow: 'hidden'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0110 0v4"/>
+                </svg>
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Recovery Phrase</span>
+              </div>
+              <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>12 WORDS</span>
+            </div>
+
+            {showSeedPhrase && seedPhrase ? (
+              <div style={{ padding: '0 16px 12px 16px' }}>
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 8,
+                  padding: 12,
+                  marginBottom: 12
+                }}>
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: 6
+                  }}>
+                    {seedPhrase.split(' ').map((word, i) => (
+                      <div key={i} style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '4px 6px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        borderRadius: 4,
+                        fontSize: 10
+                      }}>
+                        <span style={{ color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500, minWidth: 14 }}>{i + 1}.</span>
+                        <span style={{ color: 'rgba(255, 255, 255, 0.9)' }}>{word}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    onClick={() => {
+                      setShowSeedPhrase(false)
+                      setSeedPhrase("")
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '10px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 8,
+                      color: '#fff',
+                      fontSize: 12,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Hide Phrase
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(seedPhrase)
+                      setCopiedSeed(true)
+                      setTimeout(() => setCopiedSeed(false), 2000)
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '10px',
+                      background: copiedSeed ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                      border: copiedSeed ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 8,
+                      color: copiedSeed ? '#10b981' : '#fff',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease'
+                    }}
+                  >
+                    {copiedSeed ? 'Phrase Copied!' : 'Copy Phrase'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ padding: '0 16px 12px 16px' }}>
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 8,
+                  padding: '8px 12px',
+                  marginBottom: 12,
+                  position: 'relative',
+                  overflow: 'hidden',
+                  height: 32
+                }}>
+                  <SecretParticles height={32} />
+                </div>
+                <button
+                  onClick={() => {
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Reveal Recovery Phrase',
+                      message: 'Enter your password to reveal your recovery phrase. Never share it with anyone.',
+                      confirmText: 'Reveal',
+                      danger: false,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_PASSWORD",
+                            password: password
+                          })
+                          if (response.success) {
+                            // Get the seed phrase
+                            const seedResponse = await chrome.runtime.sendMessage({ type: 'GET_SEED_PHRASE', password })
+                            if (seedResponse && seedResponse.seedPhrase) {
+                              setSeedPhrase(seedResponse.seedPhrase)
+                              setShowSeedPhrase(true)
+                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            } else {
+                              setConfirmPasswordError("Could not retrieve seed phrase")
+                            }
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error) {
+                          setConfirmPasswordError("Failed to verify password")
+                        }
+                      }
+                    })
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '10px',
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 8,
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Reveal Phrase
+                </button>
+              </div>
+            )}
+          </div>
+          )}
+
+          {/* Delete Account */}
+          <button
+            onClick={deleteWallet}
+            disabled={walletAccounts.length <= 1}
+            style={{
+              width: '100%',
+              padding: '16px',
+              background: 'none',
+              border: '1px solid rgba(239, 68, 68, 0.3)',
+              borderRadius: 12,
+              color: walletAccounts.length <= 1 ? 'rgba(239, 68, 68, 0.3)' : '#ef4444',
+              fontSize: 14,
+              cursor: walletAccounts.length <= 1 ? 'not-allowed' : 'pointer',
+              transition: 'all 0.2s'
+            }}
+          >
+            Remove Account
+          </button>
+          
+          {walletAccounts.length <= 1 && (
+            <div style={{ 
+              fontSize: 11, 
+              color: 'rgba(255, 255, 255, 0.3)', 
+              textAlign: 'center',
+              marginTop: 8 
+            }}>
+              Cannot remove the only account
+            </div>
+          )}
         </div>
-        
-        <div style={styles.card}>
-           <span style={styles.label}>Version</span>
-           <div style={styles.value}>V1.2.3 (Squads V4 Treasury Fix)</div>
-           <button 
-             style={{ ...styles.button, background: '#ff5252', marginTop: 10 }}
-             onClick={() => {
-                 setStoredSecret("")
-                 setMultisigPda("")
-                 setVaultPda("")
-                 window.location.reload()
-             }}
-           >
-             Reset Wallet (Clear Data)
-           </button>
-        </div>
+
+        {/* Status */}
+        {status && (
+          <div style={{
+            position: 'fixed',
+            bottom: 20,
+            left: 20,
+            right: 20,
+            padding: '12px 16px',
+            background: 'rgba(16, 185, 129, 0.2)',
+            border: '1px solid rgba(16, 185, 129, 0.3)',
+            borderRadius: 12,
+            color: '#10b981',
+            fontSize: 13,
+            textAlign: 'center'
+          }}>
+            {status}
+          </div>
+        )}
       </div>
     )
   }
@@ -787,7 +4719,7 @@ function IndexPopup() {
           <h3 style={styles.headerTitle}>Send SOL</h3>
           <button 
             onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: '#aaa', cursor: 'pointer', fontSize: 14 }}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14 }}
           >
             Cancel
           </button>
@@ -797,17 +4729,17 @@ function IndexPopup() {
             <div style={styles.card}>
             <span style={styles.label}>From</span>
             <div 
-                style={{ ...styles.input, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                style={{ ...styles.input, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}
                 onClick={() => setActiveWallet(activeWallet === "master" ? "vault" : "master")}
             >
-                <span>{activeWallet === "master" ? "Master Key (Hot Wallet)" : "Geo-Vault (Secure)"}</span>
-                <span style={{ fontSize: 12, color: '#AB9FF2' }}>Switch ⇄</span>
+                <span>{activeWallet === "master" ? "Master Key (Hot Wallet)" : "GeoArgus Vault (Secure)"}</span>
+                <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Switch ⇄</span>
             </div>
 
             <span style={styles.label}>Recipient</span>
             <input 
                 style={styles.input}
-                placeholder="Address" 
+                placeholder="Solana address" 
                 value={recipient} 
                 onChange={e => setRecipient(e.target.value)}
             />
@@ -829,7 +4761,7 @@ function IndexPopup() {
             </button>
             
             {status && (
-                <div style={{ marginTop: 12, fontSize: 12, color: '#aaa', textAlign: 'center' }}>
+                <div style={{ marginTop: 16, fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', textAlign: 'center', padding: '10px 14px', background: 'rgba(255, 255, 255, 0.05)', borderRadius: 12 }}>
                 {status}
                 </div>
             )}
@@ -848,22 +4780,22 @@ function IndexPopup() {
           <h3 style={styles.headerTitle}>Receive SOL</h3>
           <button 
             onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: '#aaa', cursor: 'pointer', fontSize: 14 }}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14 }}
           >
             Close
           </button>
         </div>
 
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <div style={{ background: '#fff', padding: 16, borderRadius: 16, marginBottom: 20 }}>
-                <QRCodeSVG value={displayAddress} size={200} />
+            <div style={{ background: '#fff', padding: 20, borderRadius: 20, marginBottom: 24, boxShadow: '0 8px 32px rgba(255, 255, 255, 0.1)' }}>
+                <QRCodeSVG value={displayAddress} size={180} />
             </div>
             
-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                <div style={{ fontSize: 14, color: '#aaa', marginBottom: 8 }}>
+            <div style={{ textAlign: 'center', marginBottom: 24, width: '100%' }}>
+                <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     {multisigPda ? "Your Secure Vault Address" : "Your Address"}
                 </div>
-                <div style={{ fontSize: 14, fontFamily: 'monospace', background: '#2C2C2C', padding: 12, borderRadius: 8, wordBreak: 'break-all' }}>
+                <div style={{ fontSize: 13, fontFamily: 'monospace', background: 'rgba(255, 255, 255, 0.05)', padding: 14, borderRadius: 12, wordBreak: 'break-all', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
                     {displayAddress}
                 </div>
             </div>
@@ -880,7 +4812,7 @@ function IndexPopup() {
             </button>
             
             {status && (
-                <div style={{ marginTop: 12, fontSize: 12, color: '#00E096', textAlign: 'center' }}>
+                <div style={{ marginTop: 16, fontSize: 13, color: '#10b981', textAlign: 'center' }}>
                 {status}
                 </div>
             )}
@@ -896,7 +4828,7 @@ function IndexPopup() {
           <h3 style={styles.headerTitle}>Swap</h3>
           <button 
             onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: '#aaa', cursor: 'pointer', fontSize: 14 }}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14 }}
           >
             Cancel
           </button>
@@ -904,15 +4836,15 @@ function IndexPopup() {
 
         <div style={{ padding: 20 }}>
             <div style={styles.card}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                     <span style={styles.label}>You pay</span>
                     <span style={styles.label}>Balance: {(multisigPda ? vaultBalance : balance).toFixed(4)} SOL</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#1C1C1C', padding: '8px 12px', borderRadius: 20 }}>
-                        <div style={{ width: 24, height: 24, borderRadius: 12, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10 }}>S</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255, 255, 255, 0.05)', padding: '10px 14px', borderRadius: 24, border: '1px solid rgba(255, 255, 255, 0.1)' }}>
+                        <div style={{ width: 26, height: 26, borderRadius: 8, background: 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 600 }}>S</div>
                         <span style={{ fontWeight: 600 }}>SOL</span>
-                        <span style={{ fontSize: 10 }}>▼</span>
+                        <span style={{ fontSize: 10, opacity: 0.5 }}>▼</span>
                     </div>
                     <input 
                         style={{ ...styles.input, marginBottom: 0, textAlign: 'right', fontSize: 24, fontWeight: 600, background: 'transparent', border: 'none' }}
@@ -921,21 +4853,21 @@ function IndexPopup() {
                 </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'center', margin: '-24px 0 8px 0', position: 'relative', zIndex: 1 }}>
-                <div style={{ width: 32, height: 32, borderRadius: 16, background: '#2C2C2C', border: '4px solid #1C1C1C', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#AB9FF2' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', margin: '-20px 0 12px 0', position: 'relative', zIndex: 1 }}>
+                <div style={{ width: 36, height: 36, borderRadius: 12, background: 'rgba(15, 15, 15, 0.95)', border: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}>
                     ↓
                 </div>
             </div>
 
             <div style={styles.card}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
                     <span style={styles.label}>You receive</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#1C1C1C', padding: '8px 12px', borderRadius: 20 }}>
-                        <div style={{ width: 24, height: 24, borderRadius: 12, background: '#2775CA', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#fff' }}>U</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255, 255, 255, 0.05)', padding: '10px 14px', borderRadius: 24, border: '1px solid rgba(255, 255, 255, 0.1)' }}>
+                        <div style={{ width: 26, height: 26, borderRadius: 8, background: '#2775CA', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 600 }}>$</div>
                         <span style={{ fontWeight: 600 }}>USDC</span>
-                        <span style={{ fontSize: 10 }}>▼</span>
+                        <span style={{ fontSize: 10, opacity: 0.5 }}>▼</span>
                     </div>
                     <input 
                         style={{ ...styles.input, marginBottom: 0, textAlign: 'right', fontSize: 24, fontWeight: 600, background: 'transparent', border: 'none' }}
@@ -945,10 +4877,465 @@ function IndexPopup() {
                 </div>
             </div>
             
-            <button style={styles.button} disabled>
+            <button style={{ ...styles.button, opacity: 0.5, cursor: 'not-allowed' }} disabled>
                 Enter an amount
             </button>
         </div>
+      </div>
+    )
+  }
+
+  // Vault Rules Configuration Modal
+  if (view === "vault_rules") {
+    return (
+      <div style={styles.container}>
+        <div style={styles.header}>
+          <button 
+            onClick={() => setView("main")}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 8 }}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M19 12H5M12 19l-7-7 7-7"/>
+            </svg>
+          </button>
+          <h3 style={styles.headerTitle}>Vault Security Rules</h3>
+          <div style={{ width: 36 }} />
+        </div>
+
+        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Description */}
+          <div style={{ 
+            background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(16, 185, 129, 0.02) 100%)',
+            border: '1px solid rgba(16, 185, 129, 0.2)',
+            borderRadius: 12,
+            padding: 14,
+            marginBottom: 8
+          }}>
+            <p style={{ margin: 0, fontSize: 13, color: 'rgba(255, 255, 255, 0.7)', lineHeight: 1.5 }}>
+              Configure the security rules for your Geo-Vault. These settings can only be set once during creation.
+            </p>
+          </div>
+
+          {/* Geo Signature Rule */}
+          <div style={{
+            background: '#1a1a1f',
+            borderRadius: 16,
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            overflow: 'hidden'
+          }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: 16
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 10,
+                  background: vaultRules.geoEnabled ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.2s ease'
+                }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={vaultRules.geoEnabled ? '#10b981' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="10" r="3"/>
+                    <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Geo Signature</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Location-based approval</div>
+                </div>
+              </div>
+              
+              {/* Toggle */}
+              <button
+                onClick={() => setVaultRules(prev => ({ ...prev, geoEnabled: !prev.geoEnabled }))}
+                style={{
+                  width: 48,
+                  height: 28,
+                  borderRadius: 14,
+                  background: vaultRules.geoEnabled ? '#10b981' : 'rgba(255, 255, 255, 0.1)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  position: 'relative',
+                  transition: 'background 0.2s ease'
+                }}
+              >
+                <div style={{
+                  position: 'absolute',
+                  top: 2,
+                  left: vaultRules.geoEnabled ? 22 : 2,
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  background: '#fff',
+                  transition: 'left 0.2s ease',
+                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                }} />
+              </button>
+            </div>
+
+            {/* Range Slider - Only visible when geo is enabled */}
+            {vaultRules.geoEnabled && (
+              <div style={{
+                padding: '0 16px 16px 16px',
+                borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+              }}>
+                <div style={{ 
+                  display: 'flex', 
+                  justifyContent: 'space-between', 
+                  alignItems: 'center',
+                  marginBottom: 12,
+                  marginTop: 14
+                }}>
+                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.6)' }}>Approval Range</span>
+                  <span style={{ 
+                    fontSize: 14, 
+                    fontWeight: 600, 
+                    color: '#10b981',
+                    background: 'rgba(16, 185, 129, 0.1)',
+                    padding: '4px 10px',
+                    borderRadius: 8
+                  }}>
+                    {vaultRules.geoRange < 1 ? `${(vaultRules.geoRange * 1000).toFixed(0)}m` : `${vaultRules.geoRange.toFixed(1)}km`}
+                  </span>
+                </div>
+                
+                {/* Custom Range Slider */}
+                <div style={{ position: 'relative', height: 32, display: 'flex', alignItems: 'center' }}>
+                  <input
+                    type="range"
+                    min="0.1"
+                    max="5"
+                    step="0.1"
+                    value={vaultRules.geoRange}
+                    onChange={(e) => setVaultRules(prev => ({ ...prev, geoRange: parseFloat(e.target.value) }))}
+                    style={{
+                      width: '100%',
+                      height: 6,
+                      borderRadius: 3,
+                      appearance: 'none',
+                      background: `linear-gradient(to right, #10b981 0%, #10b981 ${((vaultRules.geoRange - 0.1) / 4.9) * 100}%, rgba(255,255,255,0.1) ${((vaultRules.geoRange - 0.1) / 4.9) * 100}%, rgba(255,255,255,0.1) 100%)`,
+                      cursor: 'pointer',
+                      outline: 'none'
+                    }}
+                  />
+                </div>
+                
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
+                  <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>100m</span>
+                  <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>5km</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* WiFi Signature Rule - Coming Soon */}
+          <div style={{
+            background: '#1a1a1f',
+            borderRadius: 16,
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            opacity: 0.5,
+            position: 'relative'
+          }}>
+            <div style={{
+              position: 'absolute',
+              top: 6,
+              right: 6,
+              background: 'rgba(255, 255, 255, 0.1)',
+              padding: '2px 5px',
+              borderRadius: 4,
+              fontSize: 8,
+              color: 'rgba(255, 255, 255, 0.5)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.02em'
+            }}>
+              Soon
+            </div>
+            
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: 16
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 10,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                    <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+                    <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                    <circle cx="12" cy="20" r="1"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>WiFi Signature</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Network-based verification</div>
+                </div>
+              </div>
+              
+              {/* Disabled Toggle */}
+              <div style={{
+                width: 48,
+                height: 28,
+                borderRadius: 14,
+                background: 'rgba(255, 255, 255, 0.1)',
+                position: 'relative',
+                cursor: 'not-allowed'
+              }}>
+                <div style={{
+                  position: 'absolute',
+                  top: 2,
+                  left: 2,
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  background: 'rgba(255, 255, 255, 0.5)'
+                }} />
+              </div>
+            </div>
+          </div>
+
+          {/* Bluetooth Signature Rule - Coming Soon */}
+          <div style={{
+            background: '#1a1a1f',
+            borderRadius: 16,
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            opacity: 0.5,
+            position: 'relative'
+          }}>
+            <div style={{
+              position: 'absolute',
+              top: 6,
+              right: 6,
+              background: 'rgba(255, 255, 255, 0.1)',
+              padding: '2px 5px',
+              borderRadius: 4,
+              fontSize: 8,
+              color: 'rgba(255, 255, 255, 0.5)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.02em'
+            }}>
+              Soon
+            </div>
+            
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: 16
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 10,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Bluetooth Signature</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Device pairing verification</div>
+                </div>
+              </div>
+              
+              {/* Disabled Toggle */}
+              <div style={{
+                width: 48,
+                height: 28,
+                borderRadius: 14,
+                background: 'rgba(255, 255, 255, 0.1)',
+                position: 'relative',
+                cursor: 'not-allowed'
+              }}>
+                <div style={{
+                  position: 'absolute',
+                  top: 2,
+                  left: 2,
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  background: 'rgba(255, 255, 255, 0.5)'
+                }} />
+              </div>
+            </div>
+          </div>
+
+          {/* USB Device Rule */}
+          <div style={{
+            background: '#1a1a1f',
+            borderRadius: 16,
+            border: vaultRules.usbEnabled ? '1px solid rgba(168, 85, 247, 0.3)' : '1px solid rgba(255, 255, 255, 0.06)',
+            overflow: 'hidden'
+          }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: 16
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 10,
+                  background: vaultRules.usbEnabled ? 'rgba(168, 85, 247, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.2s ease'
+                }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={vaultRules.usbEnabled ? '#a855f7' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 18v-6"/>
+                    <path d="M8 18v-1"/>
+                    <path d="M16 18v-1"/>
+                    <rect x="6" y="18" width="12" height="4" rx="1"/>
+                    <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
+                    <path d="M12 2v6"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>USB Device</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>
+                    {vaultRules.usbDevice ? vaultRules.usbDevice.productName : 'Hardware key verification'}
+                  </div>
+                </div>
+              </div>
+              
+              {/* Toggle */}
+              <button
+                onClick={handleUsbToggle}
+                style={{
+                  width: 48,
+                  height: 28,
+                  borderRadius: 14,
+                  background: vaultRules.usbEnabled ? '#a855f7' : 'rgba(255, 255, 255, 0.1)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  position: 'relative',
+                  transition: 'background 0.2s ease'
+                }}
+              >
+                <div style={{
+                  position: 'absolute',
+                  top: 2,
+                  left: vaultRules.usbEnabled ? 22 : 2,
+                  width: 24,
+                  height: 24,
+                  borderRadius: 12,
+                  background: '#fff',
+                  transition: 'left 0.2s ease',
+                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                }} />
+              </button>
+            </div>
+
+            {/* Selected Device Info */}
+            {vaultRules.usbEnabled && vaultRules.usbDevice && (
+              <div style={{
+                padding: '0 16px 16px 16px',
+                borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+              }}>
+                <div style={{ 
+                  display: 'flex', 
+                  alignItems: 'center',
+                  gap: 8,
+                  marginTop: 12,
+                  padding: '10px 12px',
+                  background: 'rgba(168, 85, 247, 0.1)',
+                  borderRadius: 8
+                }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
+                    <polyline points="20 6 9 17 4 12"/>
+                  </svg>
+                  <span style={{ fontSize: 12, color: '#a855f7', fontWeight: 500 }}>
+                    {vaultRules.usbDevice.productName}
+                  </span>
+                </div>
+                <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', marginTop: 8 }}>
+                  ID: {vaultRules.usbDevice.vendorId.toString(16).padStart(4, '0')}:{vaultRules.usbDevice.productId.toString(16).padStart(4, '0')}
+                  {vaultRules.usbDevice.serialNumber && ` • SN: ${vaultRules.usbDevice.serialNumber.slice(0, 12)}...`}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Info Note */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 10,
+            padding: 14,
+            background: 'rgba(251, 191, 36, 0.08)',
+            border: '1px solid rgba(251, 191, 36, 0.2)',
+            borderRadius: 12
+          }}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 1 }}>
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+            <p style={{ margin: 0, fontSize: 12, color: 'rgba(251, 191, 36, 0.9)', lineHeight: 1.5 }}>
+              <strong>Geo-location is permanent</strong> and cannot be disabled. Other layers (USB, WiFi, Bluetooth) can be toggled in account settings.
+            </p>
+          </div>
+        </div>
+
+        {/* Continue Button */}
+        <div style={{ padding: '0 20px 20px 20px', marginTop: 'auto' }}>
+          <button 
+            onClick={() => setView("activation_disclosure")}
+            disabled={!vaultRules.geoEnabled}
+            style={{
+              ...styles.button,
+              opacity: vaultRules.geoEnabled ? 1 : 0.5,
+              cursor: vaultRules.geoEnabled ? 'pointer' : 'not-allowed'
+            }}
+          >
+            Continue to Activation
+          </button>
+        </div>
+
+        {/* Custom slider styles */}
+        <style>{`
+          input[type="range"]::-webkit-slider-thumb {
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #fff;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+            border: 2px solid #10b981;
+          }
+          input[type="range"]::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #fff;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+            border: 2px solid #10b981;
+          }
+        `}</style>
       </div>
     )
   }
@@ -957,29 +5344,78 @@ function IndexPopup() {
     return (
       <div style={styles.container}>
         <div style={styles.header}>
-          <h3 style={styles.headerTitle}>Enable Geo-Protection</h3>
+          <button 
+            onClick={() => setView("vault_rules")}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 8 }}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M19 12H5M12 19l-7-7 7-7"/>
+            </svg>
+          </button>
+          <h3 style={styles.headerTitle}>Confirm Activation</h3>
           <button 
             onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: '#aaa', cursor: 'pointer', fontSize: 14 }}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14 }}
           >
             Cancel
           </button>
         </div>
 
         <div style={{ padding: 20 }}>
-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                <div style={{ fontSize: 48, marginBottom: 10 }}>🛡️</div>
-                <h2 style={{ fontSize: 18, margin: 0 }}>Secure Your Vault</h2>
+            <div style={{ textAlign: 'center', marginBottom: 24 }}>
+                <div style={{ width: 72, height: 72, borderRadius: 20, background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.05) 100%)', border: '1px solid rgba(16, 185, 129, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto' }}>
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                </div>
+                <h2 style={{ fontSize: 20, margin: 0, fontWeight: 600 }}>Secure Your Vault</h2>
             </div>
 
-            <div style={{ background: '#2C2C2C', padding: 16, borderRadius: 12, marginBottom: 20, fontSize: 13, lineHeight: '1.5', color: '#ddd' }}>
-                <p style={{ marginTop: 0 }}>You are about to upgrade your wallet to a <strong>Geo-Locked Vault</strong>.</p>
-                <ul style={{ paddingLeft: 20, margin: '10px 0' }}>
-                    <li style={{ marginBottom: 8 }}>We will capture your current physical location as your "Home Base".</li>
-                    <li style={{ marginBottom: 8 }}>A Multisig Smart Account will be deployed on Solana.</li>
-                    <li>Future withdrawals will require you to be physically present at this location.</li>
+            {/* Security Rules Summary */}
+            <div style={{ 
+              background: 'rgba(16, 185, 129, 0.08)', 
+              border: '1px solid rgba(16, 185, 129, 0.2)', 
+              borderRadius: 12, 
+              padding: 14, 
+              marginBottom: 16 
+            }}>
+              <div style={{ fontSize: 12, color: 'rgba(16, 185, 129, 0.8)', marginBottom: 10, fontWeight: 500 }}>YOUR SECURITY RULES</div>
+              {/* Geo Signature */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: vaultRules.usbEnabled ? 8 : 0 }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="10" r="3"/>
+                  <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/>
+                </svg>
+                <span style={{ fontSize: 14, color: '#fff' }}>Geo Signature</span>
+                <span style={{ marginLeft: 'auto', fontSize: 13, color: '#10b981', fontWeight: 600 }}>
+                  {vaultRules.geoRange < 1 ? `${(vaultRules.geoRange * 1000).toFixed(0)}m` : `${vaultRules.geoRange.toFixed(1)}km`} range
+                </span>
+              </div>
+              {/* USB Device */}
+              {vaultRules.usbEnabled && vaultRules.usbDevice && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 18v-6"/>
+                    <path d="M8 18v-1"/>
+                    <path d="M16 18v-1"/>
+                    <rect x="6" y="18" width="12" height="4" rx="1"/>
+                    <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
+                    <path d="M12 2v6"/>
+                  </svg>
+                  <span style={{ fontSize: 14, color: '#fff' }}>USB Device</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 12, color: '#a855f7', fontWeight: 500, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {vaultRules.usbDevice.productName}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div style={{ background: 'rgba(255, 255, 255, 0.03)', padding: 20, borderRadius: 16, marginBottom: 24, fontSize: 14, lineHeight: '1.6', color: 'rgba(255, 255, 255, 0.8)', border: '1px solid rgba(255, 255, 255, 0.06)' }}>
+                <p style={{ marginTop: 0 }}>You are about to upgrade your wallet to a <strong style={{ color: '#fff' }}>Geo-Locked Vault</strong>.</p>
+                <ul style={{ paddingLeft: 20, margin: '14px 0', color: 'rgba(255, 255, 255, 0.6)' }}>
+                    <li style={{ marginBottom: 10 }}>We will capture your current physical location as your "Home Base".</li>
+                    <li style={{ marginBottom: 10 }}>A Multisig Smart Account will be deployed on Solana.</li>
+                    <li>Future withdrawals will require you to be within <strong style={{ color: '#10b981' }}>{vaultRules.geoRange < 1 ? `${(vaultRules.geoRange * 1000).toFixed(0)} meters` : `${vaultRules.geoRange.toFixed(1)} km`}</strong> of this location.</li>
                 </ul>
-                <p style={{ marginBottom: 0, color: '#aaa', fontSize: 12 }}>Estimated Network Fee: ~0.02 SOL</p>
+                <p style={{ marginBottom: 0, color: 'rgba(255, 255, 255, 0.4)', fontSize: 12, paddingTop: 10, borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>Estimated Network Fee: ~0.02 SOL</p>
             </div>
 
             <button 
@@ -991,7 +5427,7 @@ function IndexPopup() {
             </button>
             
              {status && (
-                <div style={{ marginTop: 12, fontSize: 12, color: '#aaa', textAlign: 'center' }}>
+                <div style={{ marginTop: 16, fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', textAlign: 'center', padding: '10px 14px', background: 'rgba(255, 255, 255, 0.05)', borderRadius: 12 }}>
                 {status}
                 </div>
             )}
@@ -1000,12 +5436,1434 @@ function IndexPopup() {
     )
   }
 
+  // Activation Loading Screen with Globe
+  if (view === "activation_loading") {
+    return (
+      <div style={{
+        ...styles.container,
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden'
+      }}>
+        {/* Globe Container */}
+        <div style={{
+          position: 'relative',
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden'
+        }}>
+          {/* Radial gradient overlay */}
+          <div style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'radial-gradient(circle at 50% 80%, rgba(16, 185, 129, 0.15) 0%, transparent 50%)',
+            pointerEvents: 'none',
+            zIndex: 1
+          }} />
+          
+          {/* Title - positioned at top */}
+          <div style={{
+            position: 'absolute',
+            top: 60,
+            left: 0,
+            right: 0,
+            zIndex: 10,
+            textAlign: 'center'
+          }}>
+            <h1 style={{
+              fontSize: 32,
+              fontWeight: 700,
+              margin: 0,
+              background: 'linear-gradient(180deg, #fff 0%, rgba(255,255,255,0.4) 100%)',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              backgroundClip: 'text',
+              letterSpacing: '-0.02em'
+            }}>
+              ARGUS-1
+            </h1>
+            <p style={{
+              fontSize: 10,
+              color: 'rgba(255, 255, 255, 0.4)',
+              margin: '4px 0 0 0',
+              letterSpacing: '0.15em',
+              textTransform: 'uppercase'
+            }}>
+              Geo-Protection
+            </p>
+          </div>
+
+          {/* Globe - centered below title */}
+          <div style={{
+            position: 'absolute',
+            top: 130,
+            left: 0,
+            right: 0,
+            bottom: 80,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}>
+            <div style={{
+              position: 'relative',
+              width: '100%',
+              height: '100%',
+              maxHeight: 320
+            }}>
+              <Globe activated={status.includes("Activated")} />
+            </div>
+          </div>
+
+          {/* Bottom gradient fade */}
+          <div style={{
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: 150,
+            background: 'linear-gradient(to top, #1a1a1f 0%, transparent 100%)',
+            pointerEvents: 'none',
+            zIndex: 2
+          }} />
+        </div>
+
+        {/* Status Section */}
+        <div style={{
+          padding: '0 24px 32px 24px',
+          position: 'relative',
+          zIndex: 10
+        }}>
+          {/* Status text - centered */}
+          <div style={{
+            textAlign: 'center',
+            marginBottom: 20
+          }}>
+            {status.includes("Failed") && (
+              <div style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 24,
+                height: 24,
+                background: 'rgba(239, 68, 68, 0.2)',
+                borderRadius: '50%',
+                marginBottom: 8
+              }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="3">
+                  <line x1="18" y1="6" x2="6" y2="18"/>
+                  <line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </div>
+            )}
+            <p style={{
+              fontSize: 14,
+              fontWeight: 500,
+              color: status.includes("Activated") ? '#10b981' : status.includes("Failed") ? '#ef4444' : 'rgba(255, 255, 255, 0.7)',
+              margin: 0
+            }}>
+              {status ? status.replace(' ✓', '') : "Initializing..."}
+            </p>
+          </div>
+
+          {/* Step progress dots with checkmarks */}
+          <div style={{
+            display: 'flex',
+            justifyContent: 'center',
+            gap: 12
+          }}>
+            {(() => {
+              // Calculate current step based on status
+              const getStepProgress = () => {
+                if (status.includes("Activated")) return 5
+                if (status.includes("Finalizing")) return 4
+                if (status.includes("Deploying")) return 3
+                if (status.includes("Generating zero")) return 2
+                if (status.includes("Encrypting")) return 1
+                if (status.includes("secured")) return 1
+                return 0 // Acquiring GPS
+              }
+              const currentStep = getStepProgress()
+              const isFailed = status.includes("Failed")
+
+              return [0, 1, 2, 3, 4].map((i) => {
+                const isCompleted = i < currentStep
+                const isActive = i === currentStep && !isFailed
+                
+                return (
+                  <div key={i} style={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: '50%',
+                    background: isFailed ? 'rgba(239, 68, 68, 0.3)' : isCompleted ? '#10b981' : 'rgba(16, 185, 129, 0.2)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 0.3s ease',
+                    animation: isActive ? 'dotPulse 1s ease-in-out infinite' : 'none',
+                    boxShadow: isCompleted ? '0 0 8px rgba(16, 185, 129, 0.5)' : 'none'
+                  }}>
+                    {isCompleted && (
+                      <svg width="6" height="6" viewBox="0 0 24 24" fill="none" stroke="#1a1a1f" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                    )}
+                  </div>
+                )
+              })
+            })()}
+          </div>
+        </div>
+
+        {/* CSS Animation for dots */}
+        <style>{`
+          @keyframes dotPulse {
+            0%, 100% { 
+              opacity: 0.5;
+              transform: scale(1);
+              box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4);
+            }
+            50% { 
+              opacity: 1;
+              transform: scale(1.3);
+              box-shadow: 0 0 0 4px rgba(16, 185, 129, 0);
+            }
+          }
+        `}</style>
+      </div>
+    )
+  }
+
   // Main View
   return (
     <div style={styles.container}>
+      {/* Vault Background Globe - Shows when geo-vault is active */}
+      {activeWallet === "vault" && multisigPda && (
+        <div style={{
+          position: 'absolute',
+          top: -80,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          width: 500,
+          height: 500,
+          opacity: 0.5,
+          pointerEvents: 'none',
+          zIndex: 0,
+          maskImage: 'linear-gradient(to bottom, black 0%, black 55%, transparent 85%)',
+          WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 55%, transparent 85%)'
+        }}>
+          <Globe activated={true} showLockIcon={false} />
+        </div>
+      )}
+
+      {/* Confirm Modal */}
+      {confirmModal.show && (
+        <>
+          <div 
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.8)',
+              backdropFilter: 'blur(8px)',
+              zIndex: 2000
+            }} 
+            onClick={() => setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })} 
+          />
+          <div style={{
+            position: 'fixed',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            width: 300,
+            background: '#1a1a1f',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            borderRadius: 20,
+            padding: 24,
+            zIndex: 2001
+          }}>
+            <div style={{
+              width: 48,
+              height: 48,
+              borderRadius: 14,
+              background: confirmModal.danger ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 16px auto'
+            }}>
+              {confirmModal.danger ? (
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                  <line x1="12" y1="9" x2="12" y2="13"/>
+                  <line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
+              ) : (
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+              )}
+            </div>
+            <h3 style={{ 
+              margin: '0 0 8px 0', 
+              fontSize: 16, 
+              fontWeight: 600, 
+              color: '#fff',
+              textAlign: 'center'
+            }}>
+              {confirmModal.title}
+            </h3>
+            <p style={{ 
+              margin: '0 0 16px 0', 
+              fontSize: 13, 
+              color: 'rgba(255, 255, 255, 0.5)',
+              textAlign: 'center',
+              lineHeight: 1.5
+            }}>
+              {confirmModal.message}
+            </p>
+            {confirmModal.requirePassword && (
+              <div style={{ marginBottom: 16 }}>
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value)
+                    setConfirmPasswordError("")
+                  }}
+                  placeholder="Enter your password"
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: confirmPasswordError ? '1px solid #ef4444' : '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    fontSize: 14,
+                    color: '#fff',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && confirmPassword) {
+                      confirmModal.onConfirm(confirmPassword)
+                    }
+                  }}
+                  autoFocus
+                />
+                {confirmPasswordError && (
+                  <div style={{ fontSize: 11, color: '#ef4444', marginTop: 6 }}>
+                    {confirmPasswordError}
+                  </div>
+                )}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                onClick={() => {
+                  setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                  setConfirmPassword("")
+                  setConfirmPasswordError("")
+                }}
+                style={{
+                  flex: 1,
+                  padding: '12px 16px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 12,
+                  color: 'rgba(255, 255, 255, 0.7)',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  cursor: 'pointer'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => confirmModal.onConfirm(confirmPassword)}
+                disabled={confirmModal.requirePassword && !confirmPassword}
+                style={{
+                  flex: 1,
+                  padding: '12px 16px',
+                  background: confirmModal.danger ? '#ef4444' : (confirmModal.requirePassword && !confirmPassword) ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 0.1)',
+                  border: 'none',
+                  borderRadius: 12,
+                  color: (confirmModal.requirePassword && !confirmPassword) ? 'rgba(255, 255, 255, 0.3)' : '#fff',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: (confirmModal.requirePassword && !confirmPassword) ? 'not-allowed' : 'pointer'
+                }}
+              >
+                {confirmModal.confirmText || 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Sidebar Overlay */}
+      {showSidebar && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0, 0, 0, 0.6)',
+          backdropFilter: 'blur(4px)',
+          zIndex: 1000
+        }} onClick={() => setShowSidebar(false)} />
+      )}
+
+      {/* Sidebar */}
+      <div 
+        ref={sidebarRef}
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: showSidebar ? 0 : -280,
+          width: 260,
+          height: '100%',
+          background: '#1a1a1f',
+          borderRight: '1px solid rgba(255, 255, 255, 0.1)',
+          zIndex: 1001,
+          transition: 'left 0.3s ease',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden'
+        }}
+      >
+        {/* Sidebar Header */}
+        <div style={{
+          padding: '20px 16px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <img 
+              src={chrome.runtime.getURL('assets/arguslogo.png')} 
+              alt="GeoArgus" 
+              style={{ width: 28, height: 28, objectFit: 'contain' }}
+              onError={(e) => { e.currentTarget.style.display = 'none' }}
+            />
+            <span style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Wallets</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button 
+              onClick={() => {
+                setShowSidebar(false)
+                setView("settings")
+              }}
+              style={{ 
+                background: 'none', 
+                border: 'none', 
+                color: 'rgba(255, 255, 255, 0.4)', 
+                cursor: 'pointer',
+                padding: 6,
+                borderRadius: 8,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)'
+                e.currentTarget.style.color = '#fff'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'none'
+                e.currentTarget.style.color = 'rgba(255, 255, 255, 0.4)'
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+            <button 
+              onClick={() => setShowSidebar(false)}
+              style={{ 
+                background: 'none', 
+                border: 'none', 
+                color: 'rgba(255, 255, 255, 0.4)', 
+                cursor: 'pointer',
+                padding: 6,
+                borderRadius: 8,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)'
+                e.currentTarget.style.color = '#fff'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'none'
+                e.currentTarget.style.color = 'rgba(255, 255, 255, 0.4)'
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        {/* Wallet List */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '12px 8px' }}>
+          {walletAccounts.map((account, index) => (
+            <div
+              key={account.publicKey}
+              onClick={() => switchToAccount(index)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '12px',
+                borderRadius: 12,
+                cursor: 'pointer',
+                background: activeAccountIndex === index ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
+                marginBottom: 4,
+                transition: 'background 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                if (activeAccountIndex !== index) {
+                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)'
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (activeAccountIndex !== index) {
+                  e.currentTarget.style.background = 'transparent'
+                }
+              }}
+            >
+              {/* Account Avatar */}
+              <div style={{
+                width: 40,
+                height: 40,
+                borderRadius: '50%',
+                overflow: 'hidden',
+                border: activeAccountIndex === index 
+                  ? '2px solid #10b981'
+                  : '2px solid transparent',
+                boxSizing: 'content-box',
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                position: 'relative'
+              }}>
+                <PlanetAvatar seed={account.publicKey} size={40} />
+                {account.isWatchOnly && (
+                  <div style={{
+                    position: 'absolute',
+                    inset: 0,
+                    background: 'rgba(0, 0, 0, 0.35)',
+                    borderRadius: '50%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  </div>
+                )}
+              </div>
+
+              {/* Account Info */}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ 
+                  fontSize: 14, 
+                  fontWeight: 500, 
+                  color: '#fff',
+                  marginBottom: 2
+                }}>
+                  {account.name}
+                </div>
+                <div style={{ 
+                  fontSize: 12, 
+                  color: 'rgba(255, 255, 255, 0.4)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}>
+                  {account.publicKey.slice(0, 4)}...{account.publicKey.slice(-4)}
+                </div>
+              </div>
+
+              {/* Active Indicator */}
+              {activeAccountIndex === index && (
+                <div style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 4,
+                  background: '#10b981'
+                }} />
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Add Wallet Button */}
+        <div style={{ padding: '12px 8px 0 8px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+          <button
+            onClick={() => setShowAddWalletModal(true)}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              padding: '14px',
+              background: 'rgba(255, 255, 255, 0.04)',
+              border: '1px dashed rgba(255, 255, 255, 0.15)',
+              borderRadius: 12,
+              color: 'rgba(255, 255, 255, 0.6)',
+              fontSize: 14,
+              fontWeight: 500,
+              cursor: 'pointer',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)'
+              e.currentTarget.style.color = '#fff'
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)'
+              e.currentTarget.style.color = 'rgba(255, 255, 255, 0.6)'
+            }}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            Add Wallet
+          </button>
+        </div>
+
+        {/* Manage Wallets Button */}
+        <div style={{ padding: '8px 8px 16px 8px' }}>
+          <button
+            onClick={() => {
+              setShowSidebar(false)
+              setView("manage-wallets")
+            }}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              padding: '12px',
+              background: 'none',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 12,
+              color: 'rgba(255, 255, 255, 0.5)',
+              fontSize: 13,
+              fontWeight: 500,
+              cursor: 'pointer',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)'
+              e.currentTarget.style.color = '#fff'
+              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)'
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'none'
+              e.currentTarget.style.color = 'rgba(255, 255, 255, 0.5)'
+              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)'
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 20h9"/>
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+            </svg>
+            Manage Wallets
+          </button>
+        </div>
+      </div>
+
+      {/* Add Wallet Modal */}
+      {showAddWalletModal && (
+        <>
+          {/* Modal Backdrop */}
+          <div 
+            onClick={closeAddWalletModal}
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.8)',
+              backdropFilter: 'blur(8px)',
+              zIndex: 2000,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            {/* Modal Content */}
+            <div 
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 320,
+                background: '#1a1a1f',
+                borderRadius: 16,
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                overflow: 'hidden',
+                boxShadow: '0 8px 32px rgba(0, 0, 0, 0.9)'
+              }}
+            >
+              {/* Modal Header */}
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '20px 20px 16px 20px',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {addWalletView !== 'menu' && (
+                    <button
+                      onClick={() => {
+                        setAddWalletView('menu')
+                        setImportInput('')
+                        setNewWalletName('')
+                        setStatus('')
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'rgba(255, 255, 255, 0.5)',
+                        cursor: 'pointer',
+                        padding: 4,
+                        display: 'flex',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M15 18l-6-6 6-6" />
+                      </svg>
+                    </button>
+                  )}
+                  <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>
+                    {addWalletView === 'menu' && 'Add Wallet'}
+                    {addWalletView === 'import-pk' && 'Import Private Key'}
+                    {addWalletView === 'import-seed' && 'Import Seed Phrase'}
+                    {addWalletView === 'create' && 'Create New Wallet'}
+                    {addWalletView === 'track' && 'Track Wallet'}
+                  </span>
+                </div>
+                <button
+                  onClick={closeAddWalletModal}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'rgba(255, 255, 255, 0.5)',
+                    cursor: 'pointer',
+                    padding: 4
+                  }}
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div style={{ padding: '16px 20px 20px 20px' }}>
+                {/* Menu View */}
+                {addWalletView === 'menu' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {/* Import Private Key Option */}
+                    <button
+                      onClick={() => setAddWalletView('import-pk')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 14,
+                        padding: '16px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        border: '1px solid rgba(255, 255, 255, 0.08)',
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        transition: 'all 0.2s ease',
+                        textAlign: 'left'
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)'
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)'
+                      }}
+                    >
+                      <div style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 12,
+                        background: 'rgba(34, 211, 238, 0.1)',
+                        border: '1px solid rgba(34, 211, 238, 0.2)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" strokeWidth="2">
+                          <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                        </svg>
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                          Import Private Key
+                        </div>
+                        <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                          Add an existing wallet
+                        </div>
+                      </div>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                        <path d="M9 18l6-6-6-6" />
+                      </svg>
+                    </button>
+
+                    {/* Import Seed Phrase Option */}
+                    <button
+                      onClick={() => setAddWalletView('import-seed')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 14,
+                        padding: '16px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        border: '1px solid rgba(255, 255, 255, 0.08)',
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        transition: 'all 0.2s ease',
+                        textAlign: 'left'
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)'
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)'
+                      }}
+                    >
+                      <div style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 12,
+                        background: 'rgba(168, 85, 247, 0.1)',
+                        border: '1px solid rgba(168, 85, 247, 0.2)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                        </svg>
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                          Import Seed Phrase
+                        </div>
+                        <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                          Recover with 12/24 words
+                        </div>
+                      </div>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                        <path d="M9 18l6-6-6-6" />
+                      </svg>
+                    </button>
+
+                    {/* Create New Wallet Option */}
+                    <button
+                      onClick={() => setAddWalletView('create')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 14,
+                        padding: '16px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        border: '1px solid rgba(255, 255, 255, 0.08)',
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        transition: 'all 0.2s ease',
+                        textAlign: 'left'
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)'
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)'
+                      }}
+                    >
+                      <div style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 12,
+                        background: 'rgba(16, 185, 129, 0.1)',
+                        border: '1px solid rgba(16, 185, 129, 0.2)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <line x1="12" y1="5" x2="12" y2="19" />
+                          <line x1="5" y1="12" x2="19" y2="12" />
+                        </svg>
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                          Create New Wallet
+                        </div>
+                        <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                          Derive from seed phrase
+                        </div>
+                      </div>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                        <path d="M9 18l6-6-6-6" />
+                      </svg>
+                    </button>
+
+                    {/* Track Wallet Option */}
+                    <button
+                      onClick={() => setAddWalletView('track')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 14,
+                        padding: '16px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        border: '1px solid rgba(255, 255, 255, 0.08)',
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        transition: 'all 0.2s ease',
+                        textAlign: 'left'
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)'
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)'
+                        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)'
+                      }}
+                    >
+                      <div style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 12,
+                        background: 'rgba(59, 130, 246, 0.1)',
+                        border: '1px solid rgba(59, 130, 246, 0.2)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
+                          Track Wallet
+                        </div>
+                        <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                          Watch any address (view only)
+                        </div>
+                      </div>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                        <path d="M9 18l6-6-6-6" />
+                      </svg>
+                    </button>
+                  </div>
+                )}
+
+                {/* Import Private Key View */}
+                {addWalletView === 'import-pk' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                        Private Key (Base58 or Base64)
+                      </label>
+                      <input
+                        type="password"
+                        value={importInput}
+                        onChange={(e) => setImportInput(e.target.value)}
+                        placeholder="Enter your private key..."
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                        Wallet Name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder="My Imported Wallet"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                    {status && (
+                      <div style={{ fontSize: 12, color: '#ef4444', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 8 }}>
+                        {status}
+                      </div>
+                    )}
+                    <button
+                      onClick={importWalletFromPrivateKey}
+                      disabled={isAddingWallet || !importInput.trim()}
+                      style={{
+                        width: '100%',
+                        padding: '14px',
+                        background: importInput.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
+                        border: 'none',
+                        borderRadius: 12,
+                        fontSize: 14,
+                        fontWeight: 600,
+                        color: importInput.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
+                        cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer',
+                        transition: 'all 0.2s ease',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8
+                      }}
+                    >
+                      {isAddingWallet ? (
+                        <>
+                          <div style={{
+                            width: 16,
+                            height: 16,
+                            border: '2px solid rgba(0, 0, 0, 0.2)',
+                            borderTopColor: '#000',
+                            borderRadius: '50%',
+                            animation: 'spin 1s linear infinite'
+                          }} />
+                          Importing...
+                        </>
+                      ) : 'Import Wallet'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Import Seed Phrase View */}
+                {addWalletView === 'import-seed' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                        Seed Phrase (12 or 24 words)
+                      </label>
+                      <textarea
+                        value={importInput}
+                        onChange={(e) => setImportInput(e.target.value)}
+                        placeholder="Enter your seed phrase separated by spaces..."
+                        rows={4}
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          resize: 'none',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box',
+                          lineHeight: 1.6
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                        Wallet Name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder="My Imported Wallet"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                    {status && (
+                      <div style={{ fontSize: 12, color: '#ef4444', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 8 }}>
+                        {status}
+                      </div>
+                    )}
+                    <button
+                      onClick={importWalletFromSeedPhrase}
+                      disabled={isAddingWallet || !importInput.trim()}
+                      style={{
+                        width: '100%',
+                        padding: '14px',
+                        background: importInput.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
+                        border: 'none',
+                        borderRadius: 12,
+                        fontSize: 14,
+                        fontWeight: 600,
+                        color: importInput.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                        cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer',
+                        transition: 'all 0.2s ease',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8
+                      }}
+                    >
+                      {isAddingWallet ? (
+                        <>
+                          <div style={{
+                            width: 16,
+                            height: 16,
+                            border: '2px solid rgba(255, 255, 255, 0.2)',
+                            borderTopColor: '#fff',
+                            borderRadius: '50%',
+                            animation: 'spin 1s linear infinite'
+                          }} />
+                          Importing...
+                        </>
+                      ) : 'Import Wallet'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Create New Wallet View */}
+                {addWalletView === 'create' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div style={{
+                      padding: '16px',
+                      background: 'rgba(16, 185, 129, 0.08)',
+                      border: '1px solid rgba(16, 185, 129, 0.2)',
+                      borderRadius: 12
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <circle cx="12" cy="12" r="10" />
+                          <path d="M12 16v-4" />
+                          <path d="M12 8h.01" />
+                        </svg>
+                        <span style={{ fontSize: 13, fontWeight: 500, color: '#10b981' }}>Derived Wallet</span>
+                      </div>
+                      <p style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', margin: 0, lineHeight: 1.5 }}>
+                        This will create a new wallet derived from your existing seed phrase. Your seed phrase stays secure and unchanged.
+                      </p>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                        Wallet Name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder={`Account ${walletAccounts.length + 1}`}
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                    {status && (
+                      <div style={{ fontSize: 12, color: '#ef4444', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 8 }}>
+                        {status}
+                      </div>
+                    )}
+                    <button
+                      onClick={createNewWalletFromSeed}
+                      disabled={isAddingWallet}
+                      style={{
+                        width: '100%',
+                        padding: '14px',
+                        background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                        border: 'none',
+                        borderRadius: 12,
+                        fontSize: 14,
+                        fontWeight: 600,
+                        color: '#000',
+                        cursor: isAddingWallet ? 'not-allowed' : 'pointer',
+                        transition: 'all 0.2s ease',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8
+                      }}
+                    >
+                      {isAddingWallet ? (
+                        <>
+                          <div style={{
+                            width: 16,
+                            height: 16,
+                            border: '2px solid rgba(0, 0, 0, 0.2)',
+                            borderTopColor: '#000',
+                            borderRadius: '50%',
+                            animation: 'spin 1s linear infinite'
+                          }} />
+                          Creating...
+                        </>
+                      ) : 'Create Wallet'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Track Wallet View */}
+                {addWalletView === 'track' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div style={{
+                      padding: '16px',
+                      background: 'rgba(59, 130, 246, 0.08)',
+                      border: '1px solid rgba(59, 130, 246, 0.2)',
+                      borderRadius: 12
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+                          <circle cx="12" cy="12" r="10" />
+                          <circle cx="12" cy="12" r="6" />
+                          <circle cx="12" cy="12" r="2" />
+                        </svg>
+                        <span style={{ fontSize: 13, fontWeight: 500, color: '#3b82f6' }}>Watch Only</span>
+                      </div>
+                      <p style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', margin: 0, lineHeight: 1.5 }}>
+                        Track any Solana wallet. You can view balance, tokens, and activity, but cannot make transactions.
+                      </p>
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                        Wallet Address
+                      </label>
+                      <input
+                        type="text"
+                        value={trackAddressInput}
+                        onChange={(e) => setTrackAddressInput(e.target.value)}
+                        placeholder="Enter wallet address"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          fontFamily: 'monospace',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                        Wallet Name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={newWalletName}
+                        onChange={(e) => setNewWalletName(e.target.value)}
+                        placeholder="e.g. Whale Wallet"
+                        style={{
+                          width: '100%',
+                          padding: '14px 16px',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 12,
+                          fontSize: 14,
+                          color: '#fff',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+                    <button
+                      onClick={async () => {
+                        if (!trackAddressInput.trim()) {
+                          setStatus("Please enter a wallet address")
+                          return
+                        }
+                        
+                        // Validate the address
+                        try {
+                          new PublicKey(trackAddressInput.trim())
+                        } catch {
+                          setStatus("Invalid wallet address")
+                          return
+                        }
+                        
+                        // Check if already tracking this address
+                        if (walletAccounts.some(acc => acc.publicKey === trackAddressInput.trim())) {
+                          setStatus("This wallet is already added")
+                          return
+                        }
+                        
+                        setIsAddingWallet(true)
+                        
+                        const newAccount: WalletAccount = {
+                          index: -1, // Watch-only wallets don't have an index
+                          name: newWalletName.trim() || `Tracked ${walletAccounts.filter(a => a.isWatchOnly).length + 1}`,
+                          publicKey: trackAddressInput.trim(),
+                          secretKey: '', // No secret key for watch-only
+                          isWatchOnly: true
+                        }
+                        
+                        const updatedAccounts = [...walletAccounts, newAccount]
+                        setWalletAccounts(updatedAccounts)
+                        setStoredAccounts(updatedAccounts)
+                        
+                        // Switch to the tracked wallet
+                        const newIndex = updatedAccounts.length - 1
+                        setActiveAccountIndex(newIndex)
+                        setStoredActiveIndex(newIndex)
+                        
+                        setStatus("Wallet added for tracking!")
+                        setTrackAddressInput("")
+                        setNewWalletName("")
+                        setShowAddWalletModal(false)
+                        setAddWalletView("menu")
+                        setIsAddingWallet(false)
+                      }}
+                      disabled={isAddingWallet || !trackAddressInput.trim()}
+                      style={{
+                        width: '100%',
+                        padding: '14px',
+                        background: !trackAddressInput.trim() ? 'rgba(59, 130, 246, 0.3)' : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                        border: 'none',
+                        borderRadius: 12,
+                        fontSize: 14,
+                        fontWeight: 600,
+                        color: '#fff',
+                        cursor: isAddingWallet || !trackAddressInput.trim() ? 'not-allowed' : 'pointer',
+                        opacity: !trackAddressInput.trim() ? 0.5 : 1,
+                        transition: 'all 0.2s ease',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8
+                      }}
+                    >
+                      {isAddingWallet ? (
+                        <>
+                          <div style={{
+                            width: 16,
+                            height: 16,
+                            border: '2px solid rgba(255, 255, 255, 0.2)',
+                            borderTopColor: '#fff',
+                            borderRadius: '50%',
+                            animation: 'spin 1s linear infinite'
+                          }} />
+                          Adding...
+                        </>
+                      ) : 'Track Wallet'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Header */}
       <div style={styles.header}>
         <div style={styles.headerTitle}>
+          
+          {/* Profile Picture - Clickable */}
+          <div 
+            onClick={() => setShowSidebar(true)}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: '50%',
+              border: '2px solid rgba(255, 255, 255, 0.15)',
+              overflow: 'hidden',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              boxSizing: 'content-box',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              position: 'relative'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.4)'
+              e.currentTarget.style.transform = 'scale(1.05)'
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)'
+              e.currentTarget.style.transform = 'scale(1)'
+            }}
+          >
+            <PlanetAvatar seed={walletAccounts[activeAccountIndex]?.isWatchOnly ? walletAccounts[activeAccountIndex]?.publicKey : wallet?.publicKey.toBase58() || "default"} size={36} />
+            {walletAccounts[activeAccountIndex]?.isWatchOnly && (
+              <div style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'rgba(0, 0, 0, 0.35)',
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+              </div>
+            )}
+          </div>
           
           {/* Address Pill & Tooltip */}
           <div style={{ position: 'relative' }} ref={dropdownRef}>
@@ -1013,115 +6871,71 @@ function IndexPopup() {
                 style={styles.addressPill}
                 onClick={() => setShowAddressTooltip(!showAddressTooltip)}
             >
-                <div style={{width: 8, height: 8, borderRadius: 4, background: activeWallet === "vault" ? '#00E096' : '#AB9FF2'}}></div>
-                {shortenAddress(activeWallet === "vault" ? vaultPda : wallet?.publicKey.toBase58() || "")}
-                <span style={{ opacity: 0.5 }}>{showAddressTooltip ? "▲" : "▼"}</span>
+                {walletAccounts[activeAccountIndex]?.isWatchOnly ? (
+                  // Blue dot for watch-only
+                  <div style={{
+                    width: 8, 
+                    height: 8, 
+                    borderRadius: 4, 
+                    background: '#3b82f6'
+                  }}></div>
+                ) : activeWallet === "vault" ? (
+                  // Green lock for vault
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="#10b981" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0110 0v4"/>
+                  </svg>
+                ) : (
+                  // Yellow/orange dot for master key
+                  <div style={{
+                    width: 8, 
+                    height: 8, 
+                    borderRadius: 4, 
+                    background: '#f59e0b'
+                  }}></div>
+                )}
+                {shortenAddress(
+                  walletAccounts[activeAccountIndex]?.isWatchOnly 
+                    ? walletAccounts[activeAccountIndex]?.publicKey 
+                    : activeWallet === "vault" 
+                      ? vaultPda 
+                      : wallet?.publicKey.toBase58() || ""
+                )}
+                <span style={{ opacity: 0.4, fontSize: 10 }}>{showAddressTooltip ? "▲" : "▼"}</span>
             </div>
-
-            {showAddressTooltip && (
-                <div style={styles.tooltip}>
-                    {/* Master Row */}
-                    <div 
-                        style={{
-                            ...styles.tooltipRow,
-                            background: activeWallet === "master" ? '#333' : 'transparent'
-                        }}
-                        onClick={() => {
-                            setActiveWallet("master")
-                            setShowAddressTooltip(false)
-                        }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = '#333'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = activeWallet === "master" ? '#333' : 'transparent'}
-                    >
-                        <div>
-                            <div style={styles.tooltipLabel}>Master Key (Hot Wallet)</div>
-                            <div style={styles.tooltipValue}>{shortenAddress(wallet?.publicKey.toBase58() || "")}</div>
-                        </div>
-                        <div 
-                            style={{ color: '#AB9FF2', cursor: 'pointer', padding: 4 }}
-                            onClick={(e) => {
-                                e.stopPropagation()
-                                navigator.clipboard.writeText(wallet?.publicKey.toBase58() || "")
-                                setCopiedState("master")
-                                setTimeout(() => setCopiedState(null), 2000)
-                            }}
-                        >
-                            {copiedState === "master" ? (
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                            ) : (
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Vault Row */}
-                    {multisigPda && (
-                        <div 
-                            style={{ 
-                                ...styles.tooltipRow, 
-                                marginTop: 4,
-                                background: activeWallet === "vault" ? '#333' : 'transparent'
-                            }}
-                            onClick={() => {
-                                setActiveWallet("vault")
-                                setShowAddressTooltip(false)
-                            }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = '#333'}
-                            onMouseLeave={(e) => e.currentTarget.style.background = activeWallet === "vault" ? '#333' : 'transparent'}
-                        >
-                            <div>
-                                <div style={styles.tooltipLabel}>Geo-Vault (Secure)</div>
-                                <div style={styles.tooltipValue}>{shortenAddress(vaultPda)}</div>
-                            </div>
-                            <div 
-                                style={{ color: '#00E096', cursor: 'pointer', padding: 4 }}
-                                onClick={(e) => {
-                                    e.stopPropagation()
-                                    navigator.clipboard.writeText(vaultPda)
-                                    setCopiedState("vault")
-                                    setTimeout(() => setCopiedState(null), 2000)
-                                }}
-                            >
-                                {copiedState === "vault" ? (
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                                ) : (
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            )}
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            {/* Geo-Protection Toggle */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {/* Geo-Protection Toggle with Hover Tooltip */}
             <div 
+                ref={geoToggleRef}
                 style={{ 
                     display: 'flex', 
                     alignItems: 'center', 
                     gap: 8, 
-                    opacity: (!multisigPda && balance <= 0.02) ? 0.3 : 1,
-                    cursor: (!multisigPda && balance <= 0.02) ? 'not-allowed' : 'pointer',
-                    filter: (!multisigPda && balance <= 0.02) ? 'grayscale(100%)' : 'none'
+                    opacity: multisigPda ? 1 : (balance > 0.02 ? 1 : 0.5),
+                    cursor: multisigPda ? 'default' : (balance > 0.02 ? 'pointer' : 'not-allowed'),
+                    filter: multisigPda ? 'none' : (balance > 0.02 ? 'none' : 'grayscale(0.5)'),
+                    position: 'relative'
                 }}
-                title={multisigPda ? "Geo-Protection Active" : (balance <= 0.02 ? "Insufficient funds to activate protection" : "Enable Geo-Protection")}
                 onClick={() => {
-                    if (multisigPda) return; // Already active
-                    if (balance > 0.02 && !isLoading) {
-                        activateSecurity();
+                    // Direct click to activate if not already activated and has enough balance
+                    if (!multisigPda && balance > 0.02) {
+                        activateSecurity()
                     }
                 }}
+                onMouseEnter={() => !multisigPda && setShowGeoTooltip(true)}
+                onMouseLeave={() => setShowGeoTooltip(false)}
             >
-                <span style={{ fontSize: 16 }}>🌍</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={multisigPda ? '#10b981' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
                 <div style={{
-                    width: 36,
-                    height: 20,
-                    background: multisigPda ? '#00E096' : '#333',
-                    borderRadius: 10,
+                    width: 38,
+                    height: 22,
+                    background: multisigPda ? '#10b981' : 'rgba(255, 255, 255, 0.1)',
+                    borderRadius: 11,
                     position: 'relative',
-                    transition: 'background 0.2s',
-                    border: '1px solid #444'
+                    transition: 'background 0.3s ease',
+                    border: '1px solid rgba(255, 255, 255, 0.1)'
                 }}>
                     <div style={{
                         width: 16,
@@ -1129,52 +6943,307 @@ function IndexPopup() {
                         background: '#fff',
                         borderRadius: 8,
                         position: 'absolute',
-                        top: 1,
-                        left: multisigPda ? 17 : 1,
-                        transition: 'left 0.2s'
+                        top: 2,
+                        left: multisigPda ? 18 : 2,
+                        transition: 'left 0.3s ease',
+                        boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
                     }} />
                 </div>
             </div>
 
             <button 
-            onClick={() => setView("settings")}
-            style={{ background: 'none', border: 'none', color: '#aaa', cursor: 'pointer', fontSize: 18, padding: 0 }}
+            onClick={async () => {
+              await chrome.runtime.sendMessage({ type: "LOCK_WALLET" })
+              window.location.reload()
+            }}
+            style={{ background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.1)', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14, padding: '6px 8px', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            title="Lock Wallet"
             >
-            ⚙️
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0110 0v4"></path></svg>
             </button>
         </div>
       </div>
 
+      {/* Wallet Dropdown - Rendered at root level for proper z-index (outside header backdrop-filter) */}
+      {showAddressTooltip && (
+        <div 
+          ref={walletDropdownMenuRef}
+          style={{
+            position: 'absolute',
+            top: 76,
+            left: 16,
+            width: 260,
+            background: '#131318',
+            border: '1px solid rgba(255, 255, 255, 0.15)',
+            borderRadius: 16,
+            padding: 8,
+            zIndex: 9999,
+            boxShadow: '0 12px 40px rgba(0, 0, 0, 1)'
+          }}
+        >
+          {/* Master Row / Tracked Wallet Row */}
+          <div 
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '10px 12px',
+              borderRadius: 12,
+              cursor: 'pointer',
+              background: activeWallet === "master" ? 'rgba(255, 255, 255, 0.08)' : '#131318'
+            }}
+            onClick={() => {
+              setActiveWallet("master")
+              setShowAddressTooltip(false)
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)'}
+            onMouseLeave={(e) => e.currentTarget.style.background = activeWallet === "master" ? 'rgba(255, 255, 255, 0.08)' : '#131318'}
+          >
+            <div>
+              <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 3, textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                {walletAccounts[activeAccountIndex]?.isWatchOnly ? 'Tracked Wallet' : 'Master Key (Hot)'}
+              </div>
+              <div style={{ fontSize: 13, color: '#fff', fontFamily: 'monospace' }}>
+                {shortenAddress(walletAccounts[activeAccountIndex]?.isWatchOnly 
+                  ? walletAccounts[activeAccountIndex]?.publicKey 
+                  : wallet?.publicKey.toBase58() || "")}
+              </div>
+            </div>
+            <div 
+              style={{ 
+                color: 'rgba(255, 255, 255, 0.6)', 
+                cursor: 'pointer', 
+                padding: 8,
+                marginRight: -4,
+                borderRadius: 8,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+              onClick={(e) => {
+                e.stopPropagation()
+                e.preventDefault()
+                const addressToCopy = walletAccounts[activeAccountIndex]?.isWatchOnly 
+                  ? walletAccounts[activeAccountIndex]?.publicKey 
+                  : wallet?.publicKey.toBase58() || ""
+                navigator.clipboard.writeText(addressToCopy)
+                setCopiedState("master")
+                setTimeout(() => setCopiedState(null), 2000)
+              }}
+              onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.1)'}
+              onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+            >
+              {copiedState === "master" ? (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              ) : (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+              )}
+            </div>
+          </div>
+
+          {/* Vault Row */}
+          {multisigPda && (
+            <div 
+              style={{ 
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '10px 12px',
+                borderRadius: 12,
+                cursor: 'pointer',
+                marginTop: 4,
+                background: activeWallet === "vault" ? 'rgba(255, 255, 255, 0.08)' : '#131318'
+              }}
+              onClick={() => {
+                setActiveWallet("vault")
+                setShowAddressTooltip(false)
+              }}
+              onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)'}
+              onMouseLeave={(e) => e.currentTarget.style.background = activeWallet === "vault" ? 'rgba(255, 255, 255, 0.08)' : '#131318'}
+            >
+              <div>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 3, textTransform: 'uppercase', letterSpacing: '0.3px' }}>GeoArgus Vault</div>
+                <div style={{ fontSize: 13, color: '#fff', fontFamily: 'monospace' }}>{shortenAddress(vaultPda)}</div>
+              </div>
+              <div 
+                style={{ color: '#10b981', cursor: 'pointer', padding: 4 }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  navigator.clipboard.writeText(vaultPda)
+                  setCopiedState("vault")
+                  setTimeout(() => setCopiedState(null), 2000)
+                }}
+              >
+                {copiedState === "vault" ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Geo-Protection Hover Tooltip - Rendered at root level for proper z-index */}
+      {showGeoTooltip && !multisigPda && (
+        <div 
+          style={{
+            position: 'absolute',
+            top: 76,
+            left: 16,
+            right: 16,
+            background: '#1a1a1f',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            borderRadius: 16,
+            padding: 16,
+            zIndex: 9999,
+            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.9)'
+          }}
+          onMouseEnter={() => setShowGeoTooltip(true)}
+          onMouseLeave={() => setShowGeoTooltip(false)}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+            <div style={{ width: 28, height: 28, borderRadius: 8, background: 'rgba(16, 185, 129, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            </div>
+            <span style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>Enable Geo-Protection</span>
+          </div>
+          <p style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', margin: '0 0 12px 0', lineHeight: '1.5' }}>
+            Lock your funds to your physical location with ZK-verified proofs.
+          </p>
+          {balance > 0.02 ? (
+            <div 
+              style={{ fontSize: 11, color: '#10b981', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
+              onClick={() => { setShowGeoTooltip(false); activateSecurity(); }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Click to activate
+            </div>
+          ) : (
+            <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', background: 'rgba(255, 255, 255, 0.05)', padding: '8px 10px', borderRadius: 8, textAlign: 'center' }}>
+              Requires ~0.02 SOL for setup fees
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Balance Section */}
       <div style={styles.balanceContainer}>
+        {/* Security Status Icons - Above Total Balance */}
+        {activeWallet === "vault" && multisigPda && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+            marginBottom: 10
+          }}>
+            {/* Geo Icon */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              opacity: 1
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="10" r="3"/>
+                <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/>
+              </svg>
+            </div>
+            {/* Bluetooth Icon */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              opacity: 0.3
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+              </svg>
+            </div>
+            {/* WiFi Icon */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              opacity: 0.3
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                <circle cx="12" cy="20" r="1"/>
+              </svg>
+            </div>
+            {/* USB Icon */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              opacity: securitySettings?.usbEnabled ? 1 : 0.3
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.usbEnabled ? '#a855f7' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 18v-6"/>
+                <path d="M8 18v-1"/>
+                <path d="M16 18v-1"/>
+                <rect x="6" y="18" width="12" height="4" rx="1"/>
+                <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
+                <path d="M12 2v6"/>
+              </svg>
+            </div>
+          </div>
+        )}
+        {/* Watch Only Badge - Above Total Balance label */}
+        {walletAccounts[activeAccountIndex]?.isWatchOnly && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 4,
+            padding: '3px 10px',
+            marginBottom: 6,
+            background: 'rgba(59, 130, 246, 0.08)',
+            border: '1px solid rgba(59, 130, 246, 0.15)',
+            borderRadius: 12,
+          }}>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span style={{ fontSize: 10, color: '#3b82f6', fontWeight: 500 }}>Watch Only</span>
+          </div>
+        )}
         <div style={styles.balanceLabel}>Total Balance</div>
         <div style={styles.balanceValue}>
-          ${((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)).toFixed(2)}
+          ${(((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)) + tokens.reduce((sum, token) => sum + (token.value || 0), 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </div>
         <div style={styles.balanceChange}>
-          +${((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0) * 0.01).toFixed(2)} +1.00%
+          +${((((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)) + tokens.reduce((sum, token) => sum + (token.value || 0), 0)) * 0.01).toFixed(2)} +1.00%
         </div>
       </div>
 
-      {/* Action Buttons */}
-      <div style={styles.actionButtons}>
-        <button style={styles.actionButton} onClick={() => setView("receive")}>
-          <div style={styles.actionIcon}>↓</div>
-          <span style={styles.actionLabel}>Receive</span>
-        </button>
-        <button style={styles.actionButton} onClick={() => setView("send")}>
-          <div style={styles.actionIcon}>↑</div>
-          <span style={styles.actionLabel}>Send</span>
-        </button>
-        <button style={styles.actionButton} onClick={() => setView("swap")}>
-          <div style={styles.actionIcon}>⇄</div>
-          <span style={styles.actionLabel}>Swap</span>
-        </button>
-        <button style={styles.actionButton}>
-          <div style={styles.actionIcon}>$</div>
-          <span style={styles.actionLabel}>Buy</span>
-        </button>
-      </div>
+      {/* Action Buttons - Hidden for watch-only wallets */}
+      {!walletAccounts[activeAccountIndex]?.isWatchOnly && (
+        <div style={styles.actionButtons}>
+          <button style={styles.actionButton} onClick={() => setView("receive")}>
+            <div style={styles.actionIcon}>↓</div>
+            <span style={styles.actionLabel}>Receive</span>
+          </button>
+          <button style={styles.actionButton} onClick={() => setView("send")}>
+            <div style={styles.actionIcon}>↑</div>
+            <span style={styles.actionLabel}>Send</span>
+          </button>
+          <button style={styles.actionButton} onClick={() => setView("swap")}>
+            <div style={styles.actionIcon}>⇄</div>
+            <span style={styles.actionLabel}>Swap</span>
+          </button>
+          <button style={styles.actionButton}>
+            <div style={styles.actionIcon}>$</div>
+            <span style={styles.actionLabel}>Buy</span>
+          </button>
+        </div>
+      )}
 
       {/* Tabs */}
       <div style={styles.tabs}>
@@ -1187,12 +7256,21 @@ function IndexPopup() {
         <div style={styles.tokenList}>
             <div style={styles.tokenItem}>
             <div style={styles.tokenIcon}>
-                {/* Placeholder for SOL Icon */}
-                <div style={{width: '100%', height: '100%', borderRadius: '50%', background: '#000', border: '1px solid #333', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>S</div>
+                {/* Solana Icon - Official Logo */}
+                <img 
+                  src="https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png" 
+                  alt="SOL" 
+                  style={{width: '100%', height: '100%', borderRadius: 12}} 
+                  onError={(e) => {
+                    // Fallback to gradient if image fails
+                    e.currentTarget.style.display = 'none';
+                    e.currentTarget.parentElement!.innerHTML = '<div style="width:100%;height:100%;border-radius:12px;background:linear-gradient(135deg, #9945FF 0%, #14F195 100%);display:flex;align-items:center;justify-content:center;font-weight:600;color:#fff">◎</div>';
+                  }}
+                />
             </div>
             <div style={styles.tokenInfo}>
                 <div style={styles.tokenName}>Solana</div>
-                <div style={styles.tokenAmount}>{(activeWallet === "vault" ? vaultBalance : balance).toFixed(4)} SOL</div>
+                <div style={styles.tokenAmount}>{((activeWallet === "vault" ? vaultBalance : balance) === 0 ? '0.00' : (activeWallet === "vault" ? vaultBalance : balance).toFixed(4))} SOL</div>
             </div>
             <div style={styles.tokenValue}>
                 <div style={styles.tokenValueText}>${((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)).toFixed(2)}</div>
@@ -1202,21 +7280,78 @@ function IndexPopup() {
             
             {/* SPL Tokens */}
             {tokens.map((token) => (
-                <div key={token.mint} style={styles.tokenItem}>
-                    <div style={styles.tokenIcon}>
-                        {token.logoURI ? (
-                            <img src={token.logoURI} alt={token.symbol} style={{width: '100%', height: '100%', borderRadius: '50%'}} />
+                <div key={token.mint} style={{
+                    ...styles.tokenItem,
+                    position: 'relative' as const,
+                    overflow: 'hidden',
+                    cursor: 'pointer'
+                }}
+                onClick={() => {
+                    setSelectedToken(token);
+                    setView("token-detail");
+                }}
+                onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'}
+                onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)'}
+                >
+                    {/* Banner Background */}
+                    {token.bannerURI && (
+                        <div style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            backgroundImage: `url(${token.bannerURI})`,
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
+                            opacity: 0.15,
+                            zIndex: 0
+                        }} />
+                    )}
+                    <div style={{...styles.tokenIcon, position: 'relative', zIndex: 1, flexShrink: 0}}>
+                        {token.logoURI && !failedLogos.has(token.mint) ? (
+                            <img 
+                              src={token.logoURI} 
+                              alt={token.symbol} 
+                              width={42}
+                              height={42}
+                              style={{borderRadius: 12}} 
+                              onLoad={() => {
+                                // Cache successful logo for future loads
+                                cacheSuccessfulLogo(token.mint, token.logoURI!, token.symbol, token.name);
+                              }}
+                              onError={() => {
+                                // Mark this logo as failed and cache it
+                                setFailedLogos(prev => new Set(prev).add(token.mint));
+                                cacheFailedLogo(token.mint, token.symbol, token.name);
+                              }}
+                            />
                         ) : (
-                            <div style={{width: '100%', height: '100%', borderRadius: '50%', background: '#333', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10}}>{token.symbol[0]}</div>
+                          <div style={{
+                            width: 42, 
+                            height: 42, 
+                            borderRadius: 12, 
+                            background: 'rgba(255, 255, 255, 0.1)', 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            justifyContent: 'center', 
+                            fontSize: 14, 
+                            fontWeight: 600,
+                            color: 'rgba(255, 255, 255, 0.6)'
+                          }}>
+                            {token.symbol?.[0] || '?'}
+                          </div>
                         )}
                     </div>
-                    <div style={styles.tokenInfo}>
+                    <div style={{...styles.tokenInfo, position: 'relative', zIndex: 1}}>
                         <div style={styles.tokenName}>{token.name}</div>
-                        <div style={styles.tokenAmount}>{token.amount.toFixed(4)} {token.symbol}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={styles.tokenAmount}>{token.amount.toFixed(4)} {token.symbol}</span>
+                        </div>
                     </div>
-                    <div style={styles.tokenValue}>
-                        <div style={styles.tokenValueText}>${token.value.toFixed(2)}</div>
-                        <div style={styles.tokenChange}>0.00%</div>
+                    <div style={{...styles.tokenValue, position: 'relative', zIndex: 1}}>
+                        <div style={styles.tokenValueText}>${token.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                        <div style={styles.tokenChange}>{token.change24h ? `${token.change24h >= 0 ? '+' : ''}${token.change24h.toFixed(2)}%` : '0.00%'}</div>
                     </div>
                 </div>
             ))}
@@ -1224,7 +7359,7 @@ function IndexPopup() {
       ) : (
         <div style={{ padding: 20 }}>
           {loadingTxs ? (
-            <div style={{ textAlign: 'center', color: '#777', marginTop: 40 }}>
+            <div style={{ textAlign: 'center', color: 'rgba(255, 255, 255, 0.4)', marginTop: 40 }}>
               <div style={{ fontSize: 14, marginBottom: 16 }}>Loading transactions...</div>
             </div>
           ) : transactions.length > 0 ? (
@@ -1233,23 +7368,24 @@ function IndexPopup() {
                 <div
                   key={tx.signature}
                   style={{
-                    padding: '12px 16px',
+                    padding: '14px 16px',
                     marginBottom: '8px',
-                    background: '#2A2A2A',
-                    borderRadius: '8px',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    border: '1px solid rgba(255, 255, 255, 0.05)',
+                    borderRadius: '16px',
                     cursor: 'pointer',
-                    transition: 'background 0.2s',
+                    transition: 'all 0.2s ease',
                   }}
                   onClick={() => window.open(`https://solscan.io/tx/${tx.signature}`, '_blank')}
-                  onMouseEnter={(e) => e.currentTarget.style.background = '#333'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = '#2A2A2A'}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)'}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
                       <div style={{ fontSize: '14px', fontWeight: '500', marginBottom: '4px' }}>
                         {tx.type === 'receive' ? 'Received' : tx.type === 'send' ? 'Sent' : 'Transaction'}
                       </div>
-                      <div style={{ fontSize: '11px', color: '#888' }}>
+                      <div style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.4)' }}>
                         {new Date(tx.timestamp).toLocaleDateString()} {new Date(tx.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </div>
                     </div>
@@ -1257,12 +7393,12 @@ function IndexPopup() {
                       <div style={{
                         fontSize: '14px',
                         fontWeight: '600',
-                        color: tx.type === 'receive' ? '#4ade80' : tx.type === 'send' ? '#f87171' : '#fff',
+                        color: tx.type === 'receive' ? '#10b981' : tx.type === 'send' ? '#ef4444' : '#fff',
                         marginBottom: '4px'
                       }}>
                         {tx.type === 'receive' ? '+' : tx.type === 'send' ? '-' : ''}{tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })} SOL
                       </div>
-                      <div style={{ fontSize: '11px', color: tx.status === 'success' ? '#4ade80' : '#f87171' }}>
+                      <div style={{ fontSize: '11px', color: tx.status === 'success' ? '#10b981' : '#ef4444' }}>
                         {tx.status === 'success' ? 'Success' : 'Failed'}
                       </div>
                     </div>
@@ -1271,45 +7407,21 @@ function IndexPopup() {
               ))}
             </div>
           ) : (
-            <div style={{ textAlign: 'center', color: '#777', marginTop: 40 }}>
+            <div style={{ textAlign: 'center', color: 'rgba(255, 255, 255, 0.4)', marginTop: 40 }}>
               <div style={{ fontSize: 14 }}>No recent transactions</div>
             </div>
           )}
         </div>
       )}
 
-      {/* Security Status (GeoVault Specific) */}
-      {!multisigPda && (
-        <div style={{ padding: 20 }}>
-            <div style={{ ...styles.card, border: '1px solid #AB9FF2', background: 'rgba(171, 159, 242, 0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <h4 style={{ margin: 0, fontSize: 14, color: '#fff' }}>Enable Geo-Protection</h4>
-                <span style={{ fontSize: 18 }}>🛡️</span>
-            </div>
-            <p style={{ fontSize: 12, color: '#ccc', margin: '0 0 12px 0', lineHeight: '1.4' }}>
-                Lock your funds to your location.
-            </p>
-            {balance > 0.02 ? (
-                <button style={{ ...styles.button, padding: 10 }} onClick={activateSecurity} disabled={isLoading}>
-                {isLoading ? "Securing..." : "Turn On Protection"}
-                </button>
-            ) : (
-                <div style={{ fontSize: 12, color: '#ff5252', textAlign: 'center' }}>
-                Deposit ~0.05 SOL to enable
-                </div>
-            )}
-            </div>
-        </div>
-      )}
-
       <div style={{
           position: "absolute",
-          bottom: 5,
-          right: 10,
+          bottom: 8,
+          right: 12,
           fontSize: "10px",
-          color: "#666"
+          color: "rgba(255, 255, 255, 0.2)"
         }}>
-          V1.2.3 (Squads V4 Treasury Fix)
+          V1.2.3
         </div>
     </div>
   )

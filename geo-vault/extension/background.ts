@@ -1,0 +1,1087 @@
+import { Storage } from "@plasmohq/storage"
+import { Keypair, Transaction, Connection, VersionedTransaction } from "@solana/web3.js"
+import * as bip39 from "bip39"
+import bs58 from "bs58"
+import nacl from "tweetnacl"
+
+const storage = new Storage()
+const RPC_URL = "https://api.mainnet-beta.solana.com"
+
+// Session storage helper - clears when browser closes
+const sessionStorage = {
+  async get<T>(key: string): Promise<T | undefined> {
+    const result = await chrome.storage.session.get(key)
+    return result[key] as T | undefined
+  },
+  async set(key: string, value: any): Promise<void> {
+    await chrome.storage.session.set({ [key]: value })
+  },
+  async remove(key: string): Promise<void> {
+    await chrome.storage.session.remove(key)
+  }
+}
+
+// Store connected sites
+interface ConnectedSite {
+  origin: string
+  title: string
+  icon: string
+  connectedAt: number
+}
+
+// Pending requests waiting for user approval
+interface PendingRequest {
+  id: string
+  type: 'connect' | 'sign_transaction' | 'sign_message' | 'sign_and_send'
+  origin: string
+  title: string
+  icon: string
+  data: any
+  resolve: (value: any) => void
+  reject: (reason: any) => void
+}
+
+const pendingRequests: Map<string, PendingRequest> = new Map()
+
+// Pending USB device selection (survives popup close/reopen)
+interface PendingUsbDevice {
+  publicKey: string
+  walletIndex: number // Store which wallet was being edited
+  device: {
+    vendorId: number
+    productId: number
+    serialNumber: string
+    productName: string
+  }
+  timestamp: number
+}
+
+let pendingUsbDevice: PendingUsbDevice | null = null
+
+// Listen for extension installation
+chrome.runtime.onInstalled.addListener(async (details) => {
+  if (details.reason === "install") {
+    // First time install - open onboarding
+    const isOnboarded = await storage.get("onboarded")
+    
+    if (!isOnboarded) {
+      chrome.tabs.create({
+        url: chrome.runtime.getURL("tabs/onboarding/index.html")
+      })
+    }
+  }
+})
+
+// Handle messages from onboarding page
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === "CHECK_WALLET_STATUS") {
+    checkWalletStatus()
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "GENERATE_WALLET") {
+    generateWallet(message.password)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "IMPORT_WALLET") {
+    importWallet(message.seedPhrase, message.privateKey, message.password)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "GET_MNEMONIC_FOR_DERIVATION") {
+    getMnemonicForDerivation()
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "LINK_SEED_PHRASE") {
+    linkSeedPhrase(message.seedPhrase, message.password)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "DERIVE_NEW_WALLET") {
+    deriveNewWallet(message.index)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "COMPLETE_ONBOARDING") {
+    completeOnboarding(message.username, message.password, message.publicKey, message.secretKey, message.seedPhrase)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true // Keep channel open for async response
+  }
+  
+  if (message.type === "ONBOARDING_COMPLETE") {
+    storage.set("onboarded", true)
+    sendResponse({ success: true })
+  }
+  
+  if (message.type === "UNLOCK_WALLET") {
+    unlockWallet(message.password)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "VERIFY_PASSWORD") {
+    verifyPassword(message.password)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  // USB Device Selection handlers
+  if (message.type === "SET_PENDING_USB_DEVICE") {
+    pendingUsbDevice = {
+      publicKey: message.publicKey,
+      walletIndex: message.walletIndex ?? 0,
+      device: message.device,
+      timestamp: Date.now()
+    }
+    console.log("[Background] Stored pending USB device:", pendingUsbDevice)
+    // User will reopen the extension manually to see the confirmation
+    sendResponse({ success: true })
+    return true
+  }
+
+  if (message.type === "GET_PENDING_USB_DEVICE") {
+    // Only return if less than 60 seconds old
+    if (pendingUsbDevice && (Date.now() - pendingUsbDevice.timestamp) < 60000) {
+      sendResponse({ success: true, data: pendingUsbDevice })
+    } else {
+      pendingUsbDevice = null
+      sendResponse({ success: false })
+    }
+    return true
+  }
+
+  if (message.type === "CLEAR_PENDING_USB_DEVICE") {
+    pendingUsbDevice = null
+    sendResponse({ success: true })
+    return true
+  }
+  
+  if (message.type === "LOCK_WALLET") {
+    lockWallet()
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "OPEN_POPUP") {
+    // Try to open the popup programmatically
+    chrome.action.openPopup().then(() => {
+      // Close onboarding tab after popup opens
+      if (sender.tab?.id) {
+        chrome.tabs.remove(sender.tab.id)
+      }
+    }).catch((err) => {
+      console.log("Could not open popup programmatically:", err)
+      // Fallback: just close the tab, user will click extension icon
+      if (sender.tab?.id) {
+        chrome.tabs.remove(sender.tab.id)
+      }
+    })
+    sendResponse({ success: true })
+    return true
+  }
+
+  // ==========================================
+  // dApp Connection Handlers
+  // ==========================================
+
+  if (message.type === "GEOARGUS_CONNECT") {
+    handleConnect(message.data, message.origin)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "GEOARGUS_DISCONNECT") {
+    handleDisconnect(message.origin)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "GEOARGUS_SIGN_TRANSACTION") {
+    handleSignTransaction(message.data, message.origin)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "GEOARGUS_SIGN_ALL_TRANSACTIONS") {
+    handleSignAllTransactions(message.data, message.origin)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "GEOARGUS_SIGN_MESSAGE") {
+    handleSignMessage(message.data, message.origin)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "GEOARGUS_SIGN_AND_SEND_TRANSACTION") {
+    handleSignAndSendTransaction(message.data, message.origin)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+
+  // Approval popup responses
+  if (message.type === "APPROVAL_RESPONSE") {
+    const pending = pendingRequests.get(message.requestId)
+    if (pending) {
+      if (message.approved) {
+        pending.resolve(message.data)
+      } else {
+        pending.reject(new Error("User rejected the request"))
+      }
+      pendingRequests.delete(message.requestId)
+    }
+    sendResponse({ success: true })
+    return true
+  }
+
+  if (message.type === "GET_PENDING_REQUEST") {
+    const pending = pendingRequests.get(message.requestId)
+    if (pending) {
+      sendResponse({
+        id: pending.id,
+        type: pending.type,
+        origin: pending.origin,
+        title: pending.title,
+        icon: pending.icon,
+        data: pending.data
+      })
+    } else {
+      sendResponse({ error: "Request not found" })
+    }
+    return true
+  }
+
+  if (message.type === "GET_CONNECTED_SITES") {
+    getConnectedSites()
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+
+  if (message.type === "DISCONNECT_SITE") {
+    disconnectSite(message.origin)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ error: error.message })
+      })
+    return true
+  }
+})
+
+// ==========================================
+// dApp Connection Functions
+// ==========================================
+
+async function getConnectedSites(): Promise<ConnectedSite[]> {
+  const sites = await storage.get<ConnectedSite[]>("connectedSites")
+  return sites || []
+}
+
+async function isConnected(origin: string): Promise<boolean> {
+  const sites = await getConnectedSites()
+  return sites.some(site => site.origin === origin)
+}
+
+async function addConnectedSite(site: ConnectedSite): Promise<void> {
+  const sites = await getConnectedSites()
+  const existing = sites.findIndex(s => s.origin === site.origin)
+  if (existing >= 0) {
+    sites[existing] = site
+  } else {
+    sites.push(site)
+  }
+  await storage.set("connectedSites", sites)
+}
+
+async function disconnectSite(origin: string): Promise<{ success: boolean }> {
+  const sites = await getConnectedSites()
+  const filtered = sites.filter(s => s.origin !== origin)
+  await storage.set("connectedSites", filtered)
+  return { success: true }
+}
+
+async function handleConnect(data: any, origin: string): Promise<any> {
+  // Check if wallet is locked (use session storage - clears on browser close)
+  const isLocked = await sessionStorage.get<boolean>("locked")
+  if (isLocked !== true) {
+    throw new Error("Wallet is locked")
+  }
+
+  // Check if already connected
+  if (data.onlyIfTrusted) {
+    const connected = await isConnected(origin)
+    if (connected) {
+      const publicKey = await storage.get("publicKey")
+      return { publicKey }
+    }
+    throw new Error("Not connected")
+  }
+
+  // Check if already connected
+  const alreadyConnected = await isConnected(origin)
+  if (alreadyConnected) {
+    const publicKey = await storage.get("publicKey")
+    return { publicKey }
+  }
+
+  // Need user approval - open approval popup
+  return new Promise((resolve, reject) => {
+    const requestId = generateRequestId()
+    
+    pendingRequests.set(requestId, {
+      id: requestId,
+      type: 'connect',
+      origin: data.origin,
+      title: data.title,
+      icon: data.icon,
+      data: {},
+      resolve: async (result) => {
+        // Save connected site
+        await addConnectedSite({
+          origin: data.origin,
+          title: data.title,
+          icon: data.icon,
+          connectedAt: Date.now()
+        })
+        const publicKey = await storage.get("publicKey")
+        resolve({ publicKey })
+      },
+      reject
+    })
+
+    // Open approval popup
+    openApprovalPopup(requestId)
+  })
+}
+
+async function handleDisconnect(origin: string): Promise<any> {
+  await disconnectSite(origin)
+  return { success: true }
+}
+
+async function handleSignTransaction(data: any, origin: string): Promise<any> {
+  // Verify connected
+  const connected = await isConnected(origin)
+  if (!connected) {
+    throw new Error("Not connected")
+  }
+
+  // Check if locked (session storage - clears on browser close)
+  const isLocked = await sessionStorage.get<boolean>("locked")
+  if (isLocked !== true) {
+    throw new Error("Wallet is locked")
+  }
+
+  // Get keypair
+  const secretKeyBase58 = await storage.get<string>("geo_vault_secret")
+  if (!secretKeyBase58) {
+    throw new Error("No wallet found")
+  }
+
+  // Request user approval for transaction
+  return new Promise((resolve, reject) => {
+    const requestId = generateRequestId()
+    
+    pendingRequests.set(requestId, {
+      id: requestId,
+      type: 'sign_transaction',
+      origin,
+      title: 'Sign Transaction',
+      icon: '',
+      data: { transaction: data.transaction },
+      resolve: async () => {
+        try {
+          // Sign the transaction
+          const secretKey = bs58.decode(secretKeyBase58)
+          const keypair = Keypair.fromSecretKey(secretKey)
+          
+          const txBuffer = Uint8Array.from(Buffer.from(data.transaction, 'base64'))
+          let signedTx: string
+          
+          // Try to determine if it's a versioned transaction
+          try {
+            const transaction = Transaction.from(txBuffer)
+            transaction.partialSign(keypair)
+            const serialized = transaction.serialize()
+            signedTx = btoa(String.fromCharCode(...new Uint8Array(serialized)))
+          } catch {
+            // Try versioned transaction
+            const versionedTx = VersionedTransaction.deserialize(txBuffer as Uint8Array)
+            versionedTx.sign([keypair])
+            const serialized = versionedTx.serialize()
+            signedTx = btoa(String.fromCharCode(...new Uint8Array(serialized)))
+          }
+          
+          resolve({ signedTransaction: signedTx })
+        } catch (error) {
+          reject(error)
+        }
+      },
+      reject
+    })
+
+    openApprovalPopup(requestId)
+  })
+}
+
+async function handleSignAllTransactions(data: any, origin: string): Promise<any> {
+  // Verify connected
+  const connected = await isConnected(origin)
+  if (!connected) {
+    throw new Error("Not connected")
+  }
+
+  const isLocked = await sessionStorage.get<boolean>("locked")
+  if (isLocked !== true) {
+    throw new Error("Wallet is locked")
+  }
+
+  const secretKeyBase58 = await storage.get<string>("geo_vault_secret")
+  if (!secretKeyBase58) {
+    throw new Error("No wallet found")
+  }
+
+  return new Promise((resolve, reject) => {
+    const requestId = generateRequestId()
+    
+    pendingRequests.set(requestId, {
+      id: requestId,
+      type: 'sign_transaction',
+      origin,
+      title: `Sign ${data.transactions.length} Transactions`,
+      icon: '',
+      data: { transactions: data.transactions },
+      resolve: async () => {
+        try {
+          const secretKey = bs58.decode(secretKeyBase58)
+          const keypair = Keypair.fromSecretKey(secretKey)
+          
+          const signedTransactions = data.transactions.map((txBase64: string) => {
+            const txBuffer = Uint8Array.from(Buffer.from(txBase64, 'base64'))
+            try {
+              const transaction = Transaction.from(txBuffer)
+              transaction.partialSign(keypair)
+              const serialized = transaction.serialize()
+              return btoa(String.fromCharCode(...new Uint8Array(serialized)))
+            } catch {
+              const versionedTx = VersionedTransaction.deserialize(txBuffer as Uint8Array)
+              versionedTx.sign([keypair])
+              const serialized = versionedTx.serialize()
+              return btoa(String.fromCharCode(...new Uint8Array(serialized)))
+            }
+          })
+          
+          resolve({ signedTransactions })
+        } catch (error) {
+          reject(error)
+        }
+      },
+      reject
+    })
+
+    openApprovalPopup(requestId)
+  })
+}
+
+async function handleSignMessage(data: any, origin: string): Promise<any> {
+  const connected = await isConnected(origin)
+  if (!connected) {
+    throw new Error("Not connected")
+  }
+
+  const isLocked = await sessionStorage.get<boolean>("locked")
+  if (isLocked !== true) {
+    throw new Error("Wallet is locked")
+  }
+
+  const secretKeyBase58 = await storage.get<string>("geo_vault_secret")
+  if (!secretKeyBase58) {
+    throw new Error("No wallet found")
+  }
+
+  return new Promise((resolve, reject) => {
+    const requestId = generateRequestId()
+    
+    pendingRequests.set(requestId, {
+      id: requestId,
+      type: 'sign_message',
+      origin,
+      title: 'Sign Message',
+      icon: '',
+      data: { message: data.message },
+      resolve: async () => {
+        try {
+          const secretKey = bs58.decode(secretKeyBase58)
+          const messageBytes = new Uint8Array(Buffer.from(data.message, 'base64'))
+          const signature = nacl.sign.detached(messageBytes, secretKey)
+          resolve({ signature: Buffer.from(signature).toString('base64') })
+        } catch (error) {
+          reject(error)
+        }
+      },
+      reject
+    })
+
+    openApprovalPopup(requestId)
+  })
+}
+
+async function handleSignAndSendTransaction(data: any, origin: string): Promise<any> {
+  const connected = await isConnected(origin)
+  if (!connected) {
+    throw new Error("Not connected")
+  }
+
+  const isLocked = await sessionStorage.get<boolean>("locked")
+  if (isLocked !== true) {
+    throw new Error("Wallet is locked")
+  }
+
+  const secretKeyBase58 = await storage.get<string>("geo_vault_secret")
+  if (!secretKeyBase58) {
+    throw new Error("No wallet found")
+  }
+
+  return new Promise((resolve, reject) => {
+    const requestId = generateRequestId()
+    
+    pendingRequests.set(requestId, {
+      id: requestId,
+      type: 'sign_and_send',
+      origin,
+      title: 'Sign & Send Transaction',
+      icon: '',
+      data: { transaction: data.transaction, options: data.options },
+      resolve: async () => {
+        try {
+          const secretKey = bs58.decode(secretKeyBase58)
+          const keypair = Keypair.fromSecretKey(secretKey)
+          const connection = new Connection(RPC_URL)
+          
+          const txBuffer = Uint8Array.from(Buffer.from(data.transaction, 'base64'))
+          let signature: string
+          
+          try {
+            const transaction = Transaction.from(txBuffer)
+            transaction.partialSign(keypair)
+            signature = await connection.sendRawTransaction(transaction.serialize(), {
+              skipPreflight: data.options?.skipPreflight || false
+            })
+          } catch {
+            const versionedTx = VersionedTransaction.deserialize(txBuffer as Uint8Array)
+            versionedTx.sign([keypair])
+            signature = await connection.sendRawTransaction(versionedTx.serialize(), {
+              skipPreflight: data.options?.skipPreflight || false
+            })
+          }
+          
+          resolve({ signature })
+        } catch (error) {
+          reject(error)
+        }
+      },
+      reject
+    })
+
+    openApprovalPopup(requestId)
+  })
+}
+
+function generateRequestId(): string {
+  return `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+}
+
+function openApprovalPopup(requestId: string): void {
+  const width = 400
+  const height = 600
+  
+  chrome.windows.create({
+    url: chrome.runtime.getURL(`tabs/approval/index.html?requestId=${requestId}`),
+    type: 'popup',
+    width,
+    height,
+    left: Math.round((screen.width - width) / 2),
+    top: Math.round((screen.height - height) / 2)
+  })
+}
+
+// Generate new wallet
+async function generateWallet(password: string) {
+  try {
+    // Generate mnemonic
+    const mnemonic = bip39.generateMnemonic()
+    
+    // Derive keypair from mnemonic
+    const seed = await bip39.mnemonicToSeed(mnemonic)
+    const keypair = Keypair.fromSeed(Uint8Array.from(seed.slice(0, 32)))
+    
+    return {
+      success: true,
+      seedPhrase: mnemonic,
+      publicKey: keypair.publicKey.toBase58(),
+      secretKey: Buffer.from(keypair.secretKey).toString("base64")
+    }
+  } catch (error) {
+    console.error("Generate wallet error:", error)
+    throw error
+  }
+}
+
+// Import wallet from seed phrase or private key
+async function importWallet(seedPhrase: string | null, privateKey: string | null, password: string) {
+  try {
+    let keypair: Keypair
+    let mnemonic: string | null = null
+    
+    if (seedPhrase) {
+      // Import from seed phrase
+      if (!bip39.validateMnemonic(seedPhrase)) {
+        throw new Error("Invalid recovery phrase")
+      }
+      mnemonic = seedPhrase
+      const seed = await bip39.mnemonicToSeed(seedPhrase)
+      keypair = Keypair.fromSeed(Uint8Array.from(seed.slice(0, 32)))
+    } else if (privateKey) {
+      // Import from private key (base58 or base64)
+      try {
+        // Try base58 first
+        const decoded = bs58.decode(privateKey)
+        keypair = Keypair.fromSecretKey(decoded)
+      } catch {
+        // Try base64
+        try {
+          const decoded = Uint8Array.from(Buffer.from(privateKey, "base64"))
+          keypair = Keypair.fromSecretKey(decoded)
+        } catch {
+          throw new Error("Invalid private key format")
+        }
+      }
+    } else {
+      throw new Error("No seed phrase or private key provided")
+    }
+    
+    // Encrypt and store
+    const encryptedPrivateKey = await encryptData(
+      Buffer.from(keypair.secretKey).toString("base64"),
+      password
+    )
+    
+    if (mnemonic) {
+      const encryptedMnemonic = await encryptData(mnemonic, password)
+      await storage.set("encryptedMnemonic", encryptedMnemonic)
+    }
+    
+    // Store in format popup expects (bs58 encoded secret key)
+    await storage.set("geo_vault_secret", bs58.encode(keypair.secretKey))
+    
+    await storage.set("encryptedPrivateKey", encryptedPrivateKey)
+    await storage.set("publicKey", keypair.publicKey.toBase58())
+    await storage.set("onboarded", true)
+    await sessionStorage.set("locked", true) // Session exists = unlocked
+    await sessionStorage.set("sessionKey", password) // Store session key for seed phrase access
+    
+    return {
+      success: true,
+      publicKey: keypair.publicKey.toBase58()
+    }
+  } catch (error) {
+    console.error("Import wallet error:", error)
+    throw error
+  }
+}
+
+// Get mnemonic for deriving additional wallets (requires wallet to be unlocked)
+async function getMnemonicForDerivation() {
+  try {
+    const isLocked = await sessionStorage.get<boolean>("locked")
+    if (isLocked !== true) {
+      throw new Error("Wallet is locked")
+    }
+
+    const encryptedMnemonic = await storage.get<string>("encryptedMnemonic")
+    if (!encryptedMnemonic) {
+      throw new Error("No seed phrase stored. This wallet may have been imported with a private key only.")
+    }
+
+    // We need the password to decrypt, but since wallet is unlocked, we can use a session approach
+    // Session key is stored in session storage - clears on browser close
+    const sessionKey = await sessionStorage.get<string>("sessionKey")
+    if (!sessionKey) {
+      throw new Error("Session expired. Please unlock your wallet again.")
+    }
+
+    const mnemonic = await decryptData(encryptedMnemonic, sessionKey)
+    return { success: true, mnemonic }
+  } catch (error) {
+    console.error("Get mnemonic error:", error)
+    throw error
+  }
+}
+
+// Link a seed phrase to an existing wallet (for wallets created before seed storage was implemented)
+async function linkSeedPhrase(seedPhrase: string, password: string) {
+  try {
+    // Validate the seed phrase
+    if (!bip39.validateMnemonic(seedPhrase)) {
+      throw new Error("Invalid recovery phrase")
+    }
+
+    // Verify the password by trying to decrypt the existing private key
+    const encryptedPrivateKey = await storage.get<string>("encryptedPrivateKey")
+    if (!encryptedPrivateKey) {
+      throw new Error("No wallet found")
+    }
+
+    try {
+      await decryptData(encryptedPrivateKey, password)
+    } catch {
+      throw new Error("Invalid password")
+    }
+
+    // Verify the seed phrase matches the current wallet's public key
+    const storedPublicKey = await storage.get<string>("publicKey")
+    const seed = await bip39.mnemonicToSeed(seedPhrase)
+    const keypair = Keypair.fromSeed(Uint8Array.from(seed.slice(0, 32)))
+    
+    if (keypair.publicKey.toBase58() !== storedPublicKey) {
+      throw new Error("Seed phrase does not match current wallet. The derived address is different.")
+    }
+
+    // Encrypt and store the seed phrase
+    const encryptedMnemonic = await encryptData(seedPhrase, password)
+    await storage.set("encryptedMnemonic", encryptedMnemonic)
+
+    return { success: true }
+  } catch (error) {
+    console.error("Link seed phrase error:", error)
+    throw error
+  }
+}
+
+// Derive a new wallet from the seed phrase at a specific index
+async function deriveNewWallet(index: number) {
+  try {
+    const isLocked = await sessionStorage.get<boolean>("locked")
+    if (isLocked !== true) {
+      throw new Error("Wallet is locked")
+    }
+
+    const encryptedMnemonic = await storage.get<string>("encryptedMnemonic")
+    if (!encryptedMnemonic) {
+      throw new Error("No seed phrase stored. Cannot derive additional wallets from a private key import.")
+    }
+
+    const sessionKey = await sessionStorage.get<string>("sessionKey")
+    if (!sessionKey) {
+      throw new Error("Session expired. Please unlock your wallet again.")
+    }
+
+    const mnemonic = await decryptData(encryptedMnemonic, sessionKey)
+    const seed = await bip39.mnemonicToSeed(mnemonic)
+    
+    // Simple derivation: use different 32-byte slices of the seed for each account
+    // For index 0: bytes 0-32, index 1: hash(seed + index), etc.
+    let derivedSeed: Uint8Array
+    
+    if (index === 0) {
+      derivedSeed = Uint8Array.from(seed.slice(0, 32))
+    } else {
+      // For additional accounts, create a unique seed by hashing seed + index
+      const encoder = new TextEncoder()
+      const indexBytes = encoder.encode(index.toString())
+      const combined = new Uint8Array(seed.length + indexBytes.length)
+      combined.set(seed, 0)
+      combined.set(indexBytes, seed.length)
+      
+      // Use SHA-256 to derive a unique 32-byte seed
+      const hashBuffer = await crypto.subtle.digest('SHA-256', combined)
+      derivedSeed = new Uint8Array(hashBuffer)
+    }
+    
+    const keypair = Keypair.fromSeed(derivedSeed)
+    
+    return {
+      success: true,
+      publicKey: keypair.publicKey.toBase58(),
+      secretKey: bs58.encode(keypair.secretKey)
+    }
+  } catch (error) {
+    console.error("Derive wallet error:", error)
+    throw error
+  }
+}
+
+// Complete onboarding after seed verification
+async function completeOnboarding(username: string, password: string, publicKey: string, secretKey: string, seedPhrase?: string) {
+  try {
+    const encryptedPrivateKey = await encryptData(secretKey, password)
+    
+    // Store in format popup expects (secretKey is already base64, convert to bs58)
+    const secretKeyBytes = Uint8Array.from(Buffer.from(secretKey, "base64"))
+    await storage.set("geo_vault_secret", bs58.encode(secretKeyBytes))
+    
+    // Store encrypted seed phrase if provided (needed for wallet derivation)
+    if (seedPhrase) {
+      const encryptedMnemonic = await encryptData(seedPhrase, password)
+      await storage.set("encryptedMnemonic", encryptedMnemonic)
+    }
+    
+    await storage.set("username", username)
+    await storage.set("encryptedPrivateKey", encryptedPrivateKey)
+    await storage.set("publicKey", publicKey)
+    await storage.set("onboarded", true)
+    await sessionStorage.set("locked", true) // Session exists = unlocked
+    await sessionStorage.set("sessionKey", password) // Store session key for seed phrase access
+    
+    return { success: true }
+  } catch (error) {
+    console.error("Complete onboarding error:", error)
+    throw error
+  }
+}
+
+async function encryptData(data: string, password: string): Promise<string> {
+  const encoder = new TextEncoder()
+  const dataBuffer = encoder.encode(data)
+  
+  // Derive key from password
+  const passwordBuffer = encoder.encode(password)
+  const passwordKey = await crypto.subtle.importKey(
+    "raw",
+    passwordBuffer,
+    "PBKDF2",
+    false,
+    ["deriveBits", "deriveKey"]
+  )
+  
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  
+  const key = await crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: 100000,
+      hash: "SHA-256"
+    },
+    passwordKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"]
+  )
+  
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    dataBuffer
+  )
+  
+  // Combine salt + iv + encrypted data
+  const combined = new Uint8Array(salt.length + iv.length + encrypted.byteLength)
+  combined.set(salt, 0)
+  combined.set(iv, salt.length)
+  combined.set(new Uint8Array(encrypted), salt.length + iv.length)
+  
+  return Buffer.from(combined).toString("base64")
+}
+
+async function decryptData(encryptedData: string, password: string): Promise<string> {
+  const encoder = new TextEncoder()
+  const combined = new Uint8Array(Buffer.from(encryptedData, "base64"))
+  
+  const salt = combined.slice(0, 16)
+  const iv = combined.slice(16, 28)
+  const data = combined.slice(28)
+  
+  const passwordBuffer = encoder.encode(password)
+  const passwordKey = await crypto.subtle.importKey(
+    "raw",
+    passwordBuffer,
+    "PBKDF2",
+    false,
+    ["deriveBits", "deriveKey"]
+  )
+  
+  const key = await crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: 100000,
+      hash: "SHA-256"
+    },
+    passwordKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"]
+  )
+  
+  const decrypted = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv },
+    key,
+    data
+  )
+  
+  const decoder = new TextDecoder()
+  return decoder.decode(decrypted)
+}
+
+async function unlockWallet(password: string) {
+  try {
+    const encryptedPrivateKey = await storage.get("encryptedPrivateKey")
+    
+    if (!encryptedPrivateKey) {
+      throw new Error("No wallet found")
+    }
+    
+    // Try to decrypt - will throw if password is wrong
+    await decryptData(encryptedPrivateKey, password)
+    
+    // If successful, unlock and store session key (session storage - clears on browser close)
+    await sessionStorage.set("locked", true) // true = unlocked (session exists)
+    await sessionStorage.set("sessionKey", password) // Store for wallet derivation
+    
+    return { success: true }
+  } catch (error) {
+    throw new Error("Invalid password")
+  }
+}
+
+async function verifyPassword(password: string) {
+  try {
+    const encryptedPrivateKey = await storage.get("encryptedPrivateKey")
+    
+    if (!encryptedPrivateKey) {
+      throw new Error("No wallet found")
+    }
+    
+    // Try to decrypt - will throw if password is wrong
+    await decryptData(encryptedPrivateKey, password)
+    
+    // Password is correct
+    return { success: true }
+  } catch (error) {
+    throw new Error("Invalid password")
+  }
+}
+
+async function lockWallet() {
+  await sessionStorage.remove("locked") // Remove session = locked
+  await sessionStorage.remove("sessionKey") // Clear session key on lock
+  return { success: true }
+}
+
+// Check wallet status for popup
+async function checkWalletStatus() {
+  const isOnboarded = await storage.get<boolean>("onboarded")
+  const isUnlocked = await sessionStorage.get<boolean>("locked") // session exists = unlocked
+  const publicKey = await storage.get<string>("publicKey")
+  
+  return {
+    success: true,
+    isOnboarded: !!isOnboarded,
+    isLocked: isUnlocked !== true, // If session doesn't exist or is not true, wallet is locked
+    publicKey: publicKey || null
+  }
+}
+
+// Auto-lock after 15 minutes of inactivity
+let lockTimer: NodeJS.Timeout | null = null
+
+function resetLockTimer() {
+  if (lockTimer) {
+    clearTimeout(lockTimer)
+  }
+  
+  lockTimer = setTimeout(async () => {
+    await lockWallet()
+  }, 15 * 60 * 1000) // 15 minutes
+}
+
+// Reset timer on any activity
+chrome.runtime.onMessage.addListener(() => {
+  resetLockTimer()
+})
+
+// Handle external messages (from injected scripts in web pages)
+chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+  console.log("[Background] External message received:", message.type, "from:", sender.origin)
+  
+  if (message.type === "SET_PENDING_USB_DEVICE") {
+    pendingUsbDevice = {
+      publicKey: message.publicKey,
+      walletIndex: message.walletIndex ?? 0,
+      device: message.device,
+      timestamp: Date.now()
+    }
+    console.log("[Background] Stored pending USB device from external:", pendingUsbDevice)
+    // User will reopen the extension manually to see the confirmation
+    sendResponse({ success: true })
+    return true
+  }
+  
+  // Don't handle other external messages
+  sendResponse({ error: "Unknown message type" })
+  return true
+})
+
+resetLockTimer()
