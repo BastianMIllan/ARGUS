@@ -108,28 +108,45 @@ app.post('/register-user', async (req, res) => {
 // POST /activate
 // Sets the "Home Base" for a user.
 app.post('/activate', async (req, res) => {
-    const { walletPublicKey, location } = req.body;
+    const { walletPublicKey, location, geoRange, usbDevice } = req.body;
     
     if (!walletPublicKey || !location || !location.latitude || !location.longitude) {
         return res.status(400).json({ error: "Missing parameters" });
     }
+
+    // Validate geoRange (default to 0.5km if not provided, min 0.1km, max 5km)
+    const validatedRange = Math.min(Math.max(geoRange || 0.5, 0.1), 5);
 
     try {
         await prisma.user.upsert({
             where: { publicKey: walletPublicKey },
             update: {
                 latitude: location.latitude,
-                longitude: location.longitude
+                longitude: location.longitude,
+                geoRange: validatedRange,
+                // USB Device settings
+                usbEnabled: usbDevice ? true : false,
+                usbVendorId: usbDevice?.vendorId || null,
+                usbProductId: usbDevice?.productId || null,
+                usbSerialNumber: usbDevice?.serialNumber || null,
+                usbDeviceName: usbDevice?.productName || null
             },
             create: {
                 publicKey: walletPublicKey,
                 latitude: location.latitude,
-                longitude: location.longitude
+                longitude: location.longitude,
+                geoRange: validatedRange,
+                // USB Device settings
+                usbEnabled: usbDevice ? true : false,
+                usbVendorId: usbDevice?.vendorId || null,
+                usbProductId: usbDevice?.productId || null,
+                usbSerialNumber: usbDevice?.serialNumber || null,
+                usbDeviceName: usbDevice?.productName || null
             }
         });
 
-        console.log(`[ACTIVATE] User ${walletPublicKey} set home to ${location.latitude}, ${location.longitude}`);
-        res.json({ success: true, message: "Geo-Fence Activated" });
+        console.log(`[ACTIVATE] User ${walletPublicKey} set home to ${location.latitude}, ${location.longitude} with ${validatedRange}km range${usbDevice ? `, USB: ${usbDevice.productName}` : ''}`);
+        res.json({ success: true, message: "Geo-Fence Activated", geoRange: validatedRange, usbEnabled: !!usbDevice });
     } catch (e) {
         console.error("DB Error:", e);
         res.status(500).json({ error: "Database error" });
@@ -174,7 +191,7 @@ app.post('/approve-transfer', async (req, res) => {
 
         console.log(`[APPROVE] Request for Multisig: ${multisigPda}, TxIndex: ${transactionIndex}`);
         
-        // 1. Retrieve Home Location
+        // 1. Retrieve Home Location and Geo Range
         const homeLocation = await prisma.user.findUnique({
             where: { publicKey: walletPublicKey }
         });
@@ -191,13 +208,13 @@ app.post('/approve-transfer', async (req, res) => {
 
         console.log(`[VERIFY] Distance from Home: ${distance.toFixed(3)} km`);
 
-        // 3. Enforce Geo-Fence (e.g., 0.5 km radius)
-        const MAX_DISTANCE_KM = 0.5;
+        // 3. Enforce Geo-Fence using user's configured range
+        const MAX_DISTANCE_KM = homeLocation.geoRange || 0.5;
         
         if (distance > MAX_DISTANCE_KM) {
             console.log(`[DENY] User is ${distance.toFixed(3)}km away (Max: ${MAX_DISTANCE_KM}km)`);
             return res.status(403).json({ 
-                error: `Access Denied. You are ${distance.toFixed(2)}km from home. Move closer to approve.` 
+                error: `Access Denied. You are ${distance.toFixed(2)}km from home. Move within ${MAX_DISTANCE_KM < 1 ? `${(MAX_DISTANCE_KM * 1000).toFixed(0)}m` : `${MAX_DISTANCE_KM.toFixed(1)}km`} to approve.` 
             });
         }
 
@@ -411,6 +428,109 @@ function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon
 function deg2rad(deg: number) {
   return deg * (Math.PI/180)
 }
+
+// GET /security/:publicKey
+// Returns the security settings for a user
+app.get('/security/:publicKey', async (req, res) => {
+    const { publicKey } = req.params;
+    
+    try {
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: {
+                geoRange: true,
+                wifiEnabled: true,
+                wifiBssid: true,
+                bluetoothEnabled: true,
+                bluetoothDeviceId: true,
+                usbEnabled: true,
+                usbVendorId: true,
+                usbProductId: true,
+                usbSerialNumber: true,
+                usbDeviceName: true
+            }
+        });
+
+        if (!user) {
+            return res.status(404).json({ error: "User not found" });
+        }
+
+        res.json({
+            geoEnabled: true, // Always on
+            geoRange: user.geoRange,
+            wifiEnabled: user.wifiEnabled,
+            wifiBssid: user.wifiBssid,
+            bluetoothEnabled: user.bluetoothEnabled,
+            bluetoothDeviceId: user.bluetoothDeviceId,
+            usbEnabled: user.usbEnabled,
+            usbDevice: user.usbEnabled ? {
+                vendorId: user.usbVendorId,
+                productId: user.usbProductId,
+                serialNumber: user.usbSerialNumber,
+                productName: user.usbDeviceName
+            } : null
+        });
+    } catch (e) {
+        console.error("DB Error:", e);
+        res.status(500).json({ error: "Database error" });
+    }
+});
+
+// POST /security/update
+// Updates security layer settings (toggle on/off)
+app.post('/security/update', async (req, res) => {
+    const { walletPublicKey, layer, enabled, deviceData } = req.body;
+    
+    if (!walletPublicKey || !layer) {
+        return res.status(400).json({ error: "Missing parameters" });
+    }
+
+    // Geo cannot be disabled
+    if (layer === 'geo') {
+        return res.status(400).json({ error: "Geo-fence cannot be disabled" });
+    }
+
+    try {
+        let updateData: any = {};
+
+        switch (layer) {
+            case 'wifi':
+                updateData = {
+                    wifiEnabled: enabled,
+                    wifiBssid: enabled && deviceData?.bssid ? deviceData.bssid : null
+                };
+                break;
+            case 'bluetooth':
+                updateData = {
+                    bluetoothEnabled: enabled,
+                    bluetoothDeviceId: enabled && deviceData?.deviceId ? deviceData.deviceId : null
+                };
+                break;
+            case 'usb':
+                updateData = {
+                    usbEnabled: enabled,
+                    usbVendorId: enabled && deviceData?.vendorId ? deviceData.vendorId : null,
+                    usbProductId: enabled && deviceData?.productId ? deviceData.productId : null,
+                    usbSerialNumber: enabled && deviceData?.serialNumber ? deviceData.serialNumber : null,
+                    usbDeviceName: enabled && deviceData?.productName ? deviceData.productName : null
+                };
+                break;
+            default:
+                return res.status(400).json({ error: "Invalid security layer" });
+        }
+
+        await prisma.user.update({
+            where: { publicKey: walletPublicKey },
+            data: updateData
+        });
+
+        console.log(`[SECURITY] Updated ${layer} for ${walletPublicKey}: enabled=${enabled}`);
+        res.json({ success: true, layer, enabled });
+    } catch (e) {
+        console.error("DB Error:", e);
+        res.status(500).json({ error: "Database error" });
+    }
+});
 
 app.listen(PORT, () => {
     console.log(`GeoVault API running on port ${PORT}`);

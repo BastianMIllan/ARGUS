@@ -14,6 +14,21 @@ model User {
   publicKey   String  @id
   latitude    Float
   longitude   Float
+  geoRange    Float   @default(0.5) // Geo-fence range in km
+  
+  // Security layers (geo is always on, others optional)
+  wifiEnabled     Boolean @default(false)
+  wifiBssid       String?
+  
+  bluetoothEnabled Boolean @default(false)
+  bluetoothDeviceId String?
+  
+  usbEnabled      Boolean @default(false)
+  usbVendorId     Int?
+  usbProductId    Int?
+  usbSerialNumber String?
+  usbDeviceName   String?
+  
   multisigPda String?
   vaultPda    String?
   createdAt   DateTime @default(now())
