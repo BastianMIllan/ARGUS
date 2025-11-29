@@ -143,7 +143,7 @@ confirmBtn.addEventListener('click', async () => {
     }
     
     // Save USB device to API
-    const API_BASE = 'https://argus-api-52627276007.us-central1.run.app';
+    const API_BASE = 'https://argus-api-gpcu.onrender.com';
     const updateResponse = await fetch(`${API_BASE}/security/update`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -612,119 +612,514 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             <!DOCTYPE html>
             <html>
             <head>
-                <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>Session Expired</title>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+                <title>ARGUS</title>
+                <link rel="preconnect" href="https://fonts.googleapis.com">
+                <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
                 <style>
-                    body { font-family: -apple-system, sans-serif; background: #0d0d0d; color: white; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
-                    .container { text-align: center; padding: 24px; }
-                    h1 { font-size: 24px; margin-bottom: 12px; color: #ef4444; }
-                    p { color: rgba(255,255,255,0.6); }
+                    * { margin: 0; padding: 0; box-sizing: border-box; }
+                    body { 
+                        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+                        background: #08080a;
+                        color: white;
+                        min-height: 100vh;
+                        min-height: 100dvh;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 24px;
+                        overflow: hidden;
+                    }
+                    body::before {
+                        content: '';
+                        position: fixed;
+                        top: -50%;
+                        left: -50%;
+                        width: 200%;
+                        height: 200%;
+                        background: radial-gradient(circle at 30% 20%, rgba(168, 85, 247, 0.08) 0%, transparent 50%),
+                                    radial-gradient(circle at 70% 80%, rgba(99, 102, 241, 0.06) 0%, transparent 50%);
+                        pointer-events: none;
+                    }
+                    .container {
+                        text-align: center;
+                        max-width: 340px;
+                        width: 100%;
+                        position: relative;
+                        z-index: 1;
+                    }
+                    .icon-wrapper {
+                        width: 72px;
+                        height: 72px;
+                        margin: 0 auto 24px;
+                        position: relative;
+                    }
+                    .icon-bg {
+                        position: absolute;
+                        inset: 0;
+                        background: linear-gradient(135deg, rgba(239, 68, 68, 0.15), rgba(239, 68, 68, 0.05));
+                        border-radius: 20px;
+                        border: 1px solid rgba(239, 68, 68, 0.2);
+                    }
+                    .icon-wrapper svg {
+                        position: relative;
+                        z-index: 1;
+                        width: 100%;
+                        height: 100%;
+                        padding: 18px;
+                    }
+                    h1 {
+                        font-size: 22px;
+                        font-weight: 600;
+                        margin-bottom: 10px;
+                        color: #ef4444;
+                        letter-spacing: -0.02em;
+                    }
+                    p {
+                        font-size: 14px;
+                        color: rgba(255, 255, 255, 0.5);
+                        line-height: 1.6;
+                    }
                 </style>
             </head>
             <body>
                 <div class="container">
+                    <div class="icon-wrapper">
+                        <div class="icon-bg"></div>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="1.5">
+                            <circle cx="12" cy="12" r="10"/>
+                            <path d="M12 8v4M12 16h.01"/>
+                        </svg>
+                    </div>
                     <h1>Session Expired</h1>
-                    <p>Please scan the QR code again.</p>
+                    <p>This verification link has expired.<br>Please scan the QR code again.</p>
                 </div>
             </body>
             </html>
         `);
     }
     
-    // Serve the verification page
+    // Serve the elegant verification page with animated globe
     res.send(`
         <!DOCTYPE html>
         <html>
         <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>ARGUS 2FA Verification</title>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <title>ARGUS - ${session.mode === 'setup' ? 'Register Device' : 'Verify'}</title>
+            <link rel="preconnect" href="https://fonts.googleapis.com">
+            <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
             <style>
                 * { margin: 0; padding: 0; box-sizing: border-box; }
+                
                 body { 
-                    font-family: -apple-system, BlinkMacSystemFont, sans-serif; 
-                    background: linear-gradient(145deg, #0d0d0d 0%, #1a1a2e 100%); 
-                    color: white; 
-                    min-height: 100vh; 
-                    display: flex; 
-                    align-items: center; 
-                    justify-content: center;
-                    padding: 24px;
-                }
-                .container { 
-                    text-align: center; 
-                    max-width: 360px;
-                    width: 100%;
-                }
-                .logo {
-                    width: 80px;
-                    height: 80px;
-                    background: linear-gradient(135deg, #a855f7, #6366f1);
-                    border-radius: 20px;
+                    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+                    background: #05050a;
+                    color: white;
+                    min-height: 100vh;
+                    min-height: 100dvh;
                     display: flex;
+                    flex-direction: column;
                     align-items: center;
-                    justify-content: center;
-                    margin: 0 auto 24px;
+                    justify-content: flex-end;
+                    padding: 0 24px 40px;
+                    overflow: hidden;
+                    position: relative;
                 }
-                h1 { font-size: 24px; margin-bottom: 8px; }
-                p { color: rgba(255,255,255,0.6); margin-bottom: 32px; font-size: 14px; line-height: 1.5; }
+                
+                /* Globe Container */
+                .globe-container {
+                    position: fixed;
+                    top: -10%;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    width: 140vw;
+                    height: 140vw;
+                    max-width: 600px;
+                    max-height: 600px;
+                    pointer-events: none;
+                    z-index: 0;
+                }
+                
+                .globe {
+                    width: 100%;
+                    height: 100%;
+                    position: relative;
+                    animation: rotateGlobe 60s linear infinite;
+                }
+                
+                @keyframes rotateGlobe {
+                    from { transform: rotate(0deg); }
+                    to { transform: rotate(360deg); }
+                }
+                
+                /* Globe outer glow */
+                .globe::before {
+                    content: '';
+                    position: absolute;
+                    inset: -20%;
+                    background: radial-gradient(circle at center, 
+                        rgba(168, 85, 247, 0.15) 0%, 
+                        rgba(99, 102, 241, 0.08) 30%,
+                        transparent 60%);
+                    filter: blur(40px);
+                    animation: globePulse 4s ease-in-out infinite;
+                }
+                
+                @keyframes globePulse {
+                    0%, 100% { opacity: 0.6; transform: scale(1); }
+                    50% { opacity: 1; transform: scale(1.05); }
+                }
+                
+                /* Globe sphere */
+                .globe-sphere {
+                    position: absolute;
+                    inset: 10%;
+                    border-radius: 50%;
+                    background: radial-gradient(circle at 30% 30%, 
+                        rgba(168, 85, 247, 0.08) 0%, 
+                        rgba(15, 15, 25, 0.9) 50%,
+                        rgba(5, 5, 15, 0.95) 100%);
+                    border: 1px solid rgba(168, 85, 247, 0.15);
+                    box-shadow: 
+                        inset 0 0 60px rgba(168, 85, 247, 0.1),
+                        0 0 100px rgba(168, 85, 247, 0.1);
+                    overflow: hidden;
+                }
+                
+                /* Grid lines - latitude */
+                .globe-grid {
+                    position: absolute;
+                    inset: 0;
+                    border-radius: 50%;
+                    overflow: hidden;
+                }
+                
+                .lat-line {
+                    position: absolute;
+                    left: 5%;
+                    right: 5%;
+                    height: 1px;
+                    background: linear-gradient(90deg, 
+                        transparent 0%, 
+                        rgba(168, 85, 247, 0.3) 20%,
+                        rgba(168, 85, 247, 0.5) 50%,
+                        rgba(168, 85, 247, 0.3) 80%,
+                        transparent 100%);
+                }
+                
+                .lat-line:nth-child(1) { top: 20%; }
+                .lat-line:nth-child(2) { top: 35%; }
+                .lat-line:nth-child(3) { top: 50%; }
+                .lat-line:nth-child(4) { top: 65%; }
+                .lat-line:nth-child(5) { top: 80%; }
+                
+                /* Grid lines - longitude (curved appearance) */
+                .long-line {
+                    position: absolute;
+                    top: 5%;
+                    bottom: 5%;
+                    width: 1px;
+                    background: linear-gradient(180deg, 
+                        transparent 0%, 
+                        rgba(99, 102, 241, 0.3) 20%,
+                        rgba(99, 102, 241, 0.5) 50%,
+                        rgba(99, 102, 241, 0.3) 80%,
+                        transparent 100%);
+                }
+                
+                .long-line:nth-child(6) { left: 20%; }
+                .long-line:nth-child(7) { left: 35%; }
+                .long-line:nth-child(8) { left: 50%; }
+                .long-line:nth-child(9) { left: 65%; }
+                .long-line:nth-child(10) { left: 80%; }
+                
+                /* Scanning beam effect */
+                .scan-beam {
+                    position: absolute;
+                    inset: 0;
+                    border-radius: 50%;
+                    overflow: hidden;
+                }
+                
+                .scan-beam::before {
+                    content: '';
+                    position: absolute;
+                    top: 0;
+                    left: -100%;
+                    width: 50%;
+                    height: 100%;
+                    background: linear-gradient(90deg, 
+                        transparent 0%,
+                        rgba(168, 85, 247, 0.1) 50%,
+                        rgba(168, 85, 247, 0.3) 70%,
+                        rgba(168, 85, 247, 0.1) 90%,
+                        transparent 100%);
+                    animation: scanBeam 3s ease-in-out infinite;
+                }
+                
+                @keyframes scanBeam {
+                    0% { left: -50%; }
+                    100% { left: 150%; }
+                }
+                
+                /* Floating dots - representing nodes */
+                .node {
+                    position: absolute;
+                    width: 6px;
+                    height: 6px;
+                    background: #a855f7;
+                    border-radius: 50%;
+                    box-shadow: 0 0 10px #a855f7, 0 0 20px rgba(168, 85, 247, 0.5);
+                    animation: nodeFloat 3s ease-in-out infinite;
+                }
+                
+                .node:nth-child(11) { top: 25%; left: 30%; animation-delay: 0s; }
+                .node:nth-child(12) { top: 40%; left: 60%; animation-delay: 0.5s; }
+                .node:nth-child(13) { top: 60%; left: 25%; animation-delay: 1s; }
+                .node:nth-child(14) { top: 70%; left: 70%; animation-delay: 1.5s; }
+                .node:nth-child(15) { top: 35%; left: 45%; animation-delay: 2s; }
+                
+                @keyframes nodeFloat {
+                    0%, 100% { opacity: 0.4; transform: scale(1); }
+                    50% { opacity: 1; transform: scale(1.5); }
+                }
+                
+                /* Connection lines between nodes */
+                .connection {
+                    position: absolute;
+                    height: 1px;
+                    background: linear-gradient(90deg, transparent, rgba(168, 85, 247, 0.4), transparent);
+                    transform-origin: left center;
+                    animation: connectionPulse 2s ease-in-out infinite;
+                }
+                
+                .connection:nth-child(16) { top: 32%; left: 32%; width: 25%; transform: rotate(20deg); animation-delay: 0s; }
+                .connection:nth-child(17) { top: 48%; left: 28%; width: 20%; transform: rotate(-30deg); animation-delay: 0.7s; }
+                .connection:nth-child(18) { top: 55%; left: 50%; width: 22%; transform: rotate(45deg); animation-delay: 1.4s; }
+                
+                @keyframes connectionPulse {
+                    0%, 100% { opacity: 0.2; }
+                    50% { opacity: 0.8; }
+                }
+                
+                /* Bottom fade overlay */
+                .fade-overlay {
+                    position: fixed;
+                    bottom: 0;
+                    left: 0;
+                    right: 0;
+                    height: 60%;
+                    background: linear-gradient(to top, 
+                        #05050a 0%,
+                        #05050a 20%,
+                        rgba(5, 5, 10, 0.95) 40%,
+                        rgba(5, 5, 10, 0.7) 60%,
+                        transparent 100%);
+                    pointer-events: none;
+                    z-index: 1;
+                }
+                
+                .container {
+                    text-align: center;
+                    max-width: 340px;
+                    width: 100%;
+                    position: relative;
+                    z-index: 10;
+                }
+                
+                .brand {
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 0.2em;
+                    color: rgba(168, 85, 247, 0.6);
+                    margin-bottom: 16px;
+                    text-transform: uppercase;
+                }
+                
+                h1 {
+                    font-size: 28px;
+                    font-weight: 700;
+                    margin-bottom: 10px;
+                    background: linear-gradient(135deg, #fff 0%, rgba(255,255,255,0.85) 100%);
+                    -webkit-background-clip: text;
+                    -webkit-text-fill-color: transparent;
+                    background-clip: text;
+                    letter-spacing: -0.03em;
+                }
+                
+                .subtitle {
+                    font-size: 14px;
+                    color: rgba(255, 255, 255, 0.4);
+                    line-height: 1.6;
+                    margin-bottom: 32px;
+                }
+                
                 .btn {
                     width: 100%;
-                    padding: 16px 24px;
-                    background: linear-gradient(135deg, #a855f7, #6366f1);
+                    padding: 18px 24px;
+                    background: linear-gradient(135deg, #a855f7 0%, #7c3aed 100%);
                     border: none;
-                    border-radius: 12px;
+                    border-radius: 16px;
                     color: white;
+                    font-family: inherit;
                     font-size: 16px;
                     font-weight: 600;
                     cursor: pointer;
-                    margin-bottom: 16px;
+                    position: relative;
+                    overflow: hidden;
+                    transition: all 0.2s ease;
+                    box-shadow: 0 8px 32px rgba(168, 85, 247, 0.4),
+                                0 0 0 1px rgba(168, 85, 247, 0.3),
+                                inset 0 1px 0 rgba(255, 255, 255, 0.15);
+                    -webkit-tap-highlight-color: transparent;
                 }
-                .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-                .btn.success { background: linear-gradient(135deg, #10b981, #059669); }
-                .status { 
-                    padding: 16px;
-                    background: rgba(168, 85, 247, 0.1);
-                    border-radius: 12px;
-                    font-size: 14px;
-                    color: #a855f7;
+                
+                .btn::before {
+                    content: '';
+                    position: absolute;
+                    inset: 0;
+                    background: linear-gradient(135deg, rgba(255,255,255,0.15) 0%, transparent 50%);
+                    pointer-events: none;
+                }
+                
+                .btn:active {
+                    transform: scale(0.97);
+                    box-shadow: 0 4px 16px rgba(168, 85, 247, 0.3),
+                                0 0 0 1px rgba(168, 85, 247, 0.2);
+                }
+                
+                .btn:disabled {
+                    opacity: 0.7;
+                    cursor: not-allowed;
+                    transform: none;
+                }
+                
+                .btn.success {
+                    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+                    box-shadow: 0 8px 32px rgba(16, 185, 129, 0.4),
+                                0 0 0 1px rgba(16, 185, 129, 0.3),
+                                inset 0 1px 0 rgba(255, 255, 255, 0.15);
+                }
+                
+                .btn-content {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 10px;
+                }
+                
+                .status {
                     margin-top: 16px;
-                    display: none;
-                }
-                .status.show { display: block; }
-                .status.success { background: rgba(16, 185, 129, 0.1); color: #10b981; }
-                .status.error { background: rgba(239, 68, 68, 0.1); color: #ef4444; }
-                .info { 
-                    margin-top: 24px;
-                    padding: 16px;
-                    background: rgba(255,255,255,0.05);
+                    padding: 14px 18px;
+                    background: rgba(168, 85, 247, 0.1);
+                    border: 1px solid rgba(168, 85, 247, 0.2);
                     border-radius: 12px;
-                    font-size: 12px;
-                    color: rgba(255,255,255,0.4);
+                    font-size: 13px;
+                    color: rgba(168, 85, 247, 0.9);
+                    display: none;
+                    backdrop-filter: blur(10px);
+                }
+                
+                .status.show { display: block; }
+                
+                .status.success {
+                    background: rgba(16, 185, 129, 0.1);
+                    border-color: rgba(16, 185, 129, 0.2);
+                    color: #10b981;
+                }
+                
+                .status.error {
+                    background: rgba(239, 68, 68, 0.1);
+                    border-color: rgba(239, 68, 68, 0.2);
+                    color: #ef4444;
+                }
+                
+                .spinner {
+                    width: 18px;
+                    height: 18px;
+                    border: 2px solid rgba(255, 255, 255, 0.3);
+                    border-top-color: white;
+                    border-radius: 50%;
+                    animation: spin 0.8s linear infinite;
+                }
+                
+                @keyframes spin {
+                    to { transform: rotate(360deg); }
+                }
+                
+                .checkmark {
+                    width: 20px;
+                    height: 20px;
+                }
+                
+                .footer {
+                    margin-top: 24px;
+                    font-size: 11px;
+                    color: rgba(255, 255, 255, 0.25);
                 }
             </style>
         </head>
         <body>
-            <div class="container">
-                <div class="logo">
-                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                    </svg>
+            <!-- Animated Globe Background -->
+            <div class="globe-container">
+                <div class="globe">
+                    <div class="globe-sphere">
+                        <div class="globe-grid">
+                            <!-- Latitude lines -->
+                            <div class="lat-line"></div>
+                            <div class="lat-line"></div>
+                            <div class="lat-line"></div>
+                            <div class="lat-line"></div>
+                            <div class="lat-line"></div>
+                            <!-- Longitude lines -->
+                            <div class="long-line"></div>
+                            <div class="long-line"></div>
+                            <div class="long-line"></div>
+                            <div class="long-line"></div>
+                            <div class="long-line"></div>
+                            <!-- Nodes -->
+                            <div class="node"></div>
+                            <div class="node"></div>
+                            <div class="node"></div>
+                            <div class="node"></div>
+                            <div class="node"></div>
+                            <!-- Connections -->
+                            <div class="connection"></div>
+                            <div class="connection"></div>
+                            <div class="connection"></div>
+                        </div>
+                        <div class="scan-beam"></div>
+                    </div>
                 </div>
+            </div>
+            
+            <!-- Fade overlay for readability -->
+            <div class="fade-overlay"></div>
+            
+            <!-- Content -->
+            <div class="container">
+                <div class="brand">ARGUS</div>
+                
                 <h1>${session.mode === 'setup' ? 'Register Device' : 'Verify Transaction'}</h1>
-                <p>${session.mode === 'setup' 
-                    ? 'Tap the button below to register this device and your current WiFi network with ARGUS.' 
-                    : 'Tap to verify you are on your registered network.'}</p>
+                <p class="subtitle">${session.mode === 'setup' 
+                    ? 'Link this device to your wallet for location-based security.' 
+                    : 'Confirm you\\'re on your trusted network.'}</p>
                 
                 <button class="btn" id="verifyBtn" onclick="verify()">
-                    ${session.mode === 'setup' ? 'Register Device' : 'Verify Now'}
+                    <span class="btn-content" id="btnContent">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            <path d="M9 12l2 2 4-4"/>
+                        </svg>
+                        ${session.mode === 'setup' ? 'Register Device' : 'Verify Now'}
+                    </span>
                 </button>
                 
                 <div class="status" id="status"></div>
                 
-                <div class="info">
-                    <strong>What happens:</strong><br>
-                    Your device info and WiFi network identifier will be securely sent to verify your identity.
-                </div>
+                <div class="footer">Secured by ARGUS Foundation</div>
             </div>
             
             <script>
@@ -734,37 +1129,29 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 
                 async function verify() {
                     const btn = document.getElementById('verifyBtn');
+                    const btnContent = document.getElementById('btnContent');
                     const status = document.getElementById('status');
                     
                     btn.disabled = true;
-                    btn.textContent = 'Verifying...';
+                    btnContent.innerHTML = '<div class="spinner"></div> Verifying...';
                     status.className = 'status show';
                     status.textContent = 'Collecting device information...';
                     
                     try {
-                        // Collect device info
                         const deviceInfo = {
                             userAgent: navigator.userAgent,
                             platform: navigator.platform,
                             language: navigator.language,
-                            // WiFi BSSID - we'll try to get it via various methods
                             bssid: null,
                             ssid: null
                         };
                         
-                        // Try to get network info (may not work on all devices/browsers)
-                        // Note: Proper BSSID requires native app or special permissions
-                        // For web, we'll use a combination of factors as a fingerprint
-                        
-                        // Generate a pseudo-BSSID based on available info
-                        // In a real app, you'd use native code or ask user to input router name
                         const networkFingerprint = await generateNetworkFingerprint();
                         deviceInfo.bssid = networkFingerprint.bssid;
                         deviceInfo.ssid = networkFingerprint.ssid;
                         
-                        status.textContent = 'Sending to server...';
+                        status.textContent = 'Securing connection...';
                         
-                        // Send to server
                         const response = await fetch('/mobile/confirm/${sessionId}', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
@@ -775,53 +1162,44 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                         
                         if (result.success) {
                             btn.className = 'btn success';
-                            btn.textContent = '✓ Verified!';
+                            btnContent.innerHTML = '<svg class="checkmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20,6 9,17 4,12"/></svg> Verified!';
                             status.className = 'status show success';
                             status.textContent = mode === 'setup' 
-                                ? 'Device registered! You can close this page.'
-                                : 'Verification successful! You can close this page.';
+                                ? '✓ Device registered successfully! You can close this page.'
+                                : '✓ Verification complete! You can close this page.';
                         } else {
                             throw new Error(result.error || 'Verification failed');
                         }
                     } catch (e) {
                         btn.disabled = false;
-                        btn.textContent = 'Try Again';
+                        btnContent.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg> Try Again';
                         status.className = 'status show error';
-                        status.textContent = 'Error: ' + e.message;
+                        status.textContent = e.message;
                     }
                 }
                 
                 async function generateNetworkFingerprint() {
-                    // This is a simplified fingerprint - in production you'd want native app support
-                    // to get actual BSSID
                     let fingerprint = '';
                     
-                    // Try WebRTC to get local IP (indicates network)
                     try {
                         const pc = new RTCPeerConnection({ iceServers: [] });
                         pc.createDataChannel('');
                         const offer = await pc.createOffer();
                         await pc.setLocalDescription(offer);
                         
-                        // Wait for ICE candidates
                         await new Promise(resolve => {
-                            pc.onicecandidate = e => {
-                                if (!e.candidate) resolve();
-                            };
+                            pc.onicecandidate = e => { if (!e.candidate) resolve(); };
                             setTimeout(resolve, 1000);
                         });
                         
                         const sdp = pc.localDescription?.sdp || '';
                         const ipMatch = sdp.match(/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3})/);
-                        if (ipMatch) {
-                            fingerprint = ipMatch[1];
-                        }
+                        if (ipMatch) fingerprint = ipMatch[1];
                         pc.close();
                     } catch (e) {
-                        console.log('WebRTC fingerprint failed:', e);
+                        console.log('WebRTC failed:', e);
                     }
                     
-                    // Combine with other factors for a "pseudo-BSSID"
                     const hash = await crypto.subtle.digest('SHA-256', 
                         new TextEncoder().encode(fingerprint + navigator.userAgent + screen.width + screen.height)
                     );
@@ -830,7 +1208,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     
                     return {
                         bssid: bssid.toUpperCase(),
-                        ssid: fingerprint ? 'Home Network' : 'Unknown Network'
+                        ssid: fingerprint ? 'Home Network' : 'Mobile Network'
                     };
                 }
             </script>
