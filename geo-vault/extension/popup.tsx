@@ -8913,47 +8913,117 @@ function IndexPopup() {
       )}
 
       {/* Balance Section */}
-      <div style={styles.balanceContainer}>
-        {/* Security Status Icons - Above Total Balance */}
+      <div style={{...styles.balanceContainer, position: 'relative'}}>
+        {/* Security Status Icons - Right side vertical */}
         {activeWallet === "vault" && multisigPda && (
           <div style={{
+            position: 'absolute',
+            right: 12,
+            top: '50%',
+            transform: 'translateY(-50%)',
             display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
-            justifyContent: 'center',
-            gap: 12,
-            marginBottom: 10
+            gap: 8,
+            zIndex: 10
           }}>
             {/* Geo Icon */}
-            <div style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center',
-              opacity: securitySettings?.geoEnabled ? 1 : 0.3
-            }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.geoEnabled ? '#10b981' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <div 
+              onClick={() => {
+                setEditingWallet(walletAccounts[activeAccountIndex])
+                setView("edit-wallet")
+              }}
+              style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: securitySettings?.geoEnabled ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                opacity: securitySettings?.geoEnabled ? 0.7 : 0.35
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.transform = 'scale(1.15)'
+                e.currentTarget.style.opacity = securitySettings?.geoEnabled ? '1' : '0.5'
+                e.currentTarget.style.background = securitySettings?.geoEnabled ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.transform = 'scale(1)'
+                e.currentTarget.style.opacity = securitySettings?.geoEnabled ? '0.7' : '0.35'
+                e.currentTarget.style.background = securitySettings?.geoEnabled ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.03)'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.geoEnabled ? '#10b981' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="10" r="3"/>
                 <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/>
               </svg>
             </div>
             {/* Bluetooth Icon */}
-            <div style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center',
-              opacity: securitySettings?.bluetoothEnabled ? 1 : 0.3
-            }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <div 
+              onClick={() => {
+                setEditingWallet(walletAccounts[activeAccountIndex])
+                setView("edit-wallet")
+              }}
+              style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                opacity: securitySettings?.bluetoothEnabled ? 0.7 : 0.35
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.transform = 'scale(1.15)'
+                e.currentTarget.style.opacity = securitySettings?.bluetoothEnabled ? '1' : '0.5'
+                e.currentTarget.style.background = securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255, 255, 255, 0.08)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.transform = 'scale(1)'
+                e.currentTarget.style.opacity = securitySettings?.bluetoothEnabled ? '0.7' : '0.35'
+                e.currentTarget.style.background = securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.1)' : 'rgba(255, 255, 255, 0.03)'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
               </svg>
             </div>
             {/* WiFi/Mobile Icon */}
-            <div style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center',
-              opacity: securitySettings?.wifiEnabled ? 1 : 0.3
-            }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.wifiEnabled ? '#f59e0b' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <div 
+              onClick={() => {
+                setEditingWallet(walletAccounts[activeAccountIndex])
+                setView("edit-wallet")
+              }}
+              style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: securitySettings?.wifiEnabled ? 'rgba(245, 158, 11, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                opacity: securitySettings?.wifiEnabled ? 0.7 : 0.35
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.transform = 'scale(1.15)'
+                e.currentTarget.style.opacity = securitySettings?.wifiEnabled ? '1' : '0.5'
+                e.currentTarget.style.background = securitySettings?.wifiEnabled ? 'rgba(245, 158, 11, 0.2)' : 'rgba(255, 255, 255, 0.08)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.transform = 'scale(1)'
+                e.currentTarget.style.opacity = securitySettings?.wifiEnabled ? '0.7' : '0.35'
+                e.currentTarget.style.background = securitySettings?.wifiEnabled ? 'rgba(245, 158, 11, 0.1)' : 'rgba(255, 255, 255, 0.03)'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.wifiEnabled ? '#f59e0b' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
                 <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
                 <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
@@ -8961,13 +9031,35 @@ function IndexPopup() {
               </svg>
             </div>
             {/* USB Icon */}
-            <div style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center',
-              opacity: securitySettings?.usbEnabled ? 1 : 0.3
-            }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.usbEnabled ? '#a855f7' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <div 
+              onClick={() => {
+                setEditingWallet(walletAccounts[activeAccountIndex])
+                setView("edit-wallet")
+              }}
+              style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: securitySettings?.usbEnabled ? 'rgba(168, 85, 247, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                opacity: securitySettings?.usbEnabled ? 0.7 : 0.35
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.transform = 'scale(1.15)'
+                e.currentTarget.style.opacity = securitySettings?.usbEnabled ? '1' : '0.5'
+                e.currentTarget.style.background = securitySettings?.usbEnabled ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255, 255, 255, 0.08)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.transform = 'scale(1)'
+                e.currentTarget.style.opacity = securitySettings?.usbEnabled ? '0.7' : '0.35'
+                e.currentTarget.style.background = securitySettings?.usbEnabled ? 'rgba(168, 85, 247, 0.1)' : 'rgba(255, 255, 255, 0.03)'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.usbEnabled ? '#a855f7' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 18v-6"/>
                 <path d="M8 18v-1"/>
                 <path d="M16 18v-1"/>

@@ -50,6 +50,27 @@ app.get('/config', (req, res) => {
     });
 });
 
+// GET /assets/logo.png
+// Serves the ARGUS logo for mobile verification page
+app.get('/assets/logo.png', (req, res) => {
+    // Serve a simple embedded ARGUS logo (SVG converted to data URL won't work, so using redirect to hosted logo)
+    // For now, we'll serve a simple colored circle with A as the logo
+    const svgLogo = `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <defs>
+                <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" style="stop-color:#10b981;stop-opacity:1" />
+                    <stop offset="100%" style="stop-color:#059669;stop-opacity:1" />
+                </linearGradient>
+            </defs>
+            <circle cx="50" cy="50" r="45" fill="url(#grad)"/>
+            <text x="50" y="68" font-family="Arial, sans-serif" font-size="50" font-weight="bold" fill="white" text-anchor="middle">A</text>
+        </svg>
+    `;
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.send(svgLogo.trim());
+});
+
 // GET /vault/:publicKey
 // Checks if a user already has a registered vault (For Recovery)
 app.get('/vault/:publicKey', async (req, res) => {
@@ -801,7 +822,8 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     width: 56px;
                     height: 56px;
                     margin-bottom: 16px;
-                    opacity: 0.95;
+                    border-radius: 12px;
+                    object-fit: contain;
                 }
                 
                 .brand {
@@ -923,20 +945,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             
             <div class="container">
                 <!-- ARGUS Logo -->
-                <svg class="logo" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="50" cy="50" r="45" stroke="#10b981" stroke-width="2" fill="none" opacity="0.3"/>
-                    <circle cx="50" cy="50" r="35" stroke="#10b981" stroke-width="1.5" fill="none" opacity="0.5"/>
-                    <circle cx="50" cy="50" r="25" stroke="#10b981" stroke-width="1" fill="none" opacity="0.7"/>
-                    <circle cx="50" cy="50" r="8" fill="#10b981"/>
-                    <path d="M50 5 L50 20" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
-                    <path d="M50 80 L50 95" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
-                    <path d="M5 50 L20 50" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
-                    <path d="M80 50 L95 50" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
-                    <path d="M22 22 L32 32" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
-                    <path d="M68 68 L78 78" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
-                    <path d="M22 78 L32 68" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
-                    <path d="M68 32 L78 22" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
-                </svg>
+                <img class="logo" src="/assets/logo.png" alt="ARGUS" />
                 
                 <div class="brand">ARGUS</div>
                 
@@ -961,11 +970,19 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             
             <script>
                 // Initialize COBE Globe - EXACT same config as extension
+                // COBE UMD exposes createGlobe on window.COBE
                 (function() {
-                    const canvas = document.getElementById('globe-canvas');
-                    let phi = 0;
+                    var canvas = document.getElementById('globe-canvas');
+                    if (!canvas || typeof COBE === 'undefined') {
+                        console.error('COBE not loaded or canvas not found');
+                        return;
+                    }
                     
-                    const globe = createGlobe(canvas, {
+                    var phi = 0;
+                    var width = canvas.offsetWidth * 2;
+                    var height = canvas.offsetWidth * 2;
+                    
+                    var globe = COBE.createGlobe(canvas, {
                         devicePixelRatio: 2,
                         width: canvas.offsetWidth * 2,
                         height: canvas.offsetWidth * 2,
@@ -1008,19 +1025,19 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     
                     // Handle resize
                     window.addEventListener('resize', function() {
-                        const size = canvas.offsetWidth * 2;
+                        var size = canvas.offsetWidth * 2;
                         globe.resize(size, size);
                     });
                 })();
                 
-                const sessionId = '${sessionId}';
-                const mode = '${session.mode}';
-                const expectedBssid = '${session.expectedBssid || ""}';
+                var sessionId = '${sessionId}';
+                var mode = '${session.mode}';
+                var expectedBssid = '${session.expectedBssid || ""}';
                 
                 async function verify() {
-                    const btn = document.getElementById('verifyBtn');
-                    const btnContent = document.getElementById('btnContent');
-                    const status = document.getElementById('status');
+                    var btn = document.getElementById('verifyBtn');
+                    var btnContent = document.getElementById('btnContent');
+                    var status = document.getElementById('status');
                     
                     btn.disabled = true;
                     btnContent.innerHTML = '<div class="spinner"></div> Verifying...';
