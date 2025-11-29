@@ -760,7 +760,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     width: auto;
                     height: auto;
                     z-index: 0;
-                    opacity: 0.35;
+                    opacity: 0.7;
                     pointer-events: none;
                     object-fit: cover;
                 }
@@ -791,10 +791,10 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 }
                 
                 .logo {
-                    width: 104px;
-                    height: 104px;
-                    margin-bottom: 24px;
-                    border-radius: 20px;
+                    width: 150px;
+                    height: 150px;
+                    margin-bottom: 4px;
+                    border-radius: 22px;
                     object-fit: contain;
                 }
                 
