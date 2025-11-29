@@ -175,3 +175,49 @@ export const changeServerPassword = async (publicKey: string, oldPassword: strin
     const data = await res.json();
     return { success: data.success, error: data.error };
 };
+
+// ==========================================
+// Currency Exchange Rates
+// ==========================================
+
+export interface ExchangeRates {
+    USD: number;
+    EUR: number;
+    GBP: number;
+    JPY: number;
+    CNY: number;
+    KRW: number;
+    CAD: number;
+    AUD: number;
+    CHF: number;
+    MXN: number;
+    BRL: number;
+    INR: number;
+}
+
+export const getExchangeRates = async (): Promise<ExchangeRates> => {
+    const res = await fetch(`${API_URL}/exchange-rates`);
+    
+    if (!res.ok) {
+        throw new Error("Failed to fetch exchange rates");
+    }
+    
+    const data = await res.json();
+    return data.rates;
+};
+
+// Currency symbols and names mapping
+export const CURRENCY_INFO: Record<string, { symbol: string; name: string; code: string }> = {
+    'United States Dollar': { symbol: '$', name: 'US Dollar', code: 'USD' },
+    'Euro': { symbol: '€', name: 'Euro', code: 'EUR' },
+    'British Pound': { symbol: '£', name: 'British Pound', code: 'GBP' },
+    'Japanese Yen': { symbol: '¥', name: 'Japanese Yen', code: 'JPY' },
+    'Chinese Yuan': { symbol: '¥', name: 'Chinese Yuan', code: 'CNY' },
+    'Korean Won': { symbol: '₩', name: 'Korean Won', code: 'KRW' },
+    'Canadian Dollar': { symbol: 'C$', name: 'Canadian Dollar', code: 'CAD' },
+    'Australian Dollar': { symbol: 'A$', name: 'Australian Dollar', code: 'AUD' },
+    'Swiss Franc': { symbol: 'CHF', name: 'Swiss Franc', code: 'CHF' },
+    'Mexican Peso': { symbol: 'MX$', name: 'Mexican Peso', code: 'MXN' },
+    'Brazilian Real': { symbol: 'R$', name: 'Brazilian Real', code: 'BRL' },
+    'Indian Rupee': { symbol: '₹', name: 'Indian Rupee', code: 'INR' }
+};

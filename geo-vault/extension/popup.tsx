@@ -4,7 +4,7 @@ import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
 import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
-import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer } from "./utils/api"
+import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
@@ -15,6 +15,7 @@ import PlanetAvatar from "./components/PlanetAvatar"
 import SecretParticles from "./components/SecretParticles"
 import Globe from "./components/Globe"
 import { subscribeToAccountChanges, unsubscribeFromAccountChanges, subscribeToLogs } from "./utils/subscriptions"
+import { t, LANGUAGE_FROM_NAME, type Language } from "./utils/i18n"
 
 // WebUSB type declarations
 interface USBDevice {
@@ -478,6 +479,15 @@ function IndexPopup() {
   const [changePasswordError, setChangePasswordError] = useState("")
   const [isChangingPassword, setIsChangingPassword] = useState(false)
   const [changePasswordSuccess, setChangePasswordSuccess] = useState(false)
+  // Preferences state (persisted)
+  const [showPreferences, setShowPreferences] = useState<false | 'language' | 'currency'>(false)
+  const [preferredLanguage, setPreferredLanguage] = useStorage("preferredLanguage", "English")
+  const [preferredCurrency, setPreferredCurrency] = useStorage("preferredCurrency", "United States Dollar")
+  // Exchange rates cache
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRates | null>(null)
+  // Get current language code for translations
+  const lang: Language = LANGUAGE_FROM_NAME[preferredLanguage] || 'en'
+  
   // Editing wallet's vault data (for showing vault address & security in edit-wallet view)
   const [editingWalletVault, setEditingWalletVault] = useState<{ multisigPda: string; vaultPda: string } | null>(null)
   const [loadingEditingWalletVault, setLoadingEditingWalletVault] = useState(false)
@@ -551,6 +561,24 @@ function IndexPopup() {
   const walletDropdownMenuRef = useRef<HTMLDivElement>(null)
   const geoToggleRef = useRef<HTMLDivElement>(null)
   const sidebarRef = useRef<HTMLDivElement>(null)
+
+  // Currency conversion helper function
+  const formatCurrency = (usdValue: number): string => {
+    const currencyInfo = CURRENCY_INFO[preferredCurrency]
+    if (!currencyInfo || preferredCurrency === 'United States Dollar') {
+      return `$${usdValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    }
+    
+    const rate = exchangeRates?.[currencyInfo.code as keyof ExchangeRates] || 1
+    const convertedValue = usdValue * rate
+    
+    // Format based on currency
+    if (['JPY', 'KRW'].includes(currencyInfo.code)) {
+      // No decimals for Yen and Won
+      return `${currencyInfo.symbol}${Math.round(convertedValue).toLocaleString()}`
+    }
+    return `${currencyInfo.symbol}${convertedValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  }
 
   // Load wallet accounts from storage
   const [storedAccounts, setStoredAccounts] = useStorage<WalletAccount[]>("wallet_accounts")
@@ -1266,6 +1294,14 @@ function IndexPopup() {
         // Fetch SOL Price
         const price = await getSolanaPrice()
         setSolPrice(price)
+
+        // Fetch Exchange Rates for currency conversion
+        try {
+          const rates = await getExchangeRates()
+          setExchangeRates(rates)
+        } catch (e) {
+          console.error("Error fetching exchange rates:", e)
+        }
 
         // Fetch Tokens (Default to wallet, override if vault exists below)
         if (activeWallet === "master") {
@@ -2649,7 +2685,7 @@ function IndexPopup() {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
               </svg>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Security</span>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('security', lang)}</span>
             </div>
 
             {/* Seed Phrase Card */}
@@ -2666,9 +2702,9 @@ function IndexPopup() {
                     <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
                     <path d="M7 11V7a5 5 0 0110 0v4"/>
                   </svg>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Recovery Phrase</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>{t('recoveryPhrase', lang)}</span>
                 </div>
-                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>12 WORDS</span>
+                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>12 {t('words', lang).toUpperCase()}</span>
               </div>
 
               {showSeedPhrase && seedPhrase ? (
@@ -3231,6 +3267,228 @@ function IndexPopup() {
             </div>
           </div>
 
+          {/* Manage Accounts Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M23 21v-2a4 4 0 00-3-3.87"/>
+                <path d="M16 3.13a4 4 0 010 7.75"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Accounts</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              <button
+                onClick={() => setView("wallet-manager")}
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 12,
+                  color: '#fff',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: 'rgba(59, 130, 246, 0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+                      <rect x="2" y="5" width="20" height="14" rx="2"/>
+                      <path d="M2 10h20"/>
+                    </svg>
+                  </div>
+                  <span>Manage Accounts</span>
+                </div>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {/* Preferences Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Preferences</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              overflow: 'hidden'
+            }}>
+              {/* Language Option */}
+              <button
+                onClick={() => setShowPreferences(showPreferences === 'language' ? false : 'language')}
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'transparent',
+                  border: 'none',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                  color: '#fff',
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <span style={{ color: 'rgba(255, 255, 255, 0.7)' }}>Display Language</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 13 }}>{preferredLanguage}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </div>
+              </button>
+
+              {/* Language Dropdown */}
+              {showPreferences === 'language' && (
+                <div style={{ background: 'rgba(0, 0, 0, 0.2)', borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
+                  {['English', 'Español', '中文', '日本語', '한국어', 'Français', 'Deutsch', 'Português'].map((langName) => (
+                    <button
+                      key={langName}
+                      onClick={() => {
+                        setPreferredLanguage(langName)
+                        setShowPreferences(false)
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '12px 16px',
+                        background: preferredLanguage === langName ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
+                        border: 'none',
+                        color: preferredLanguage === langName ? '#10b981' : 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 13,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        textAlign: 'left'
+                      }}
+                    >
+                      {langName}
+                      {preferredLanguage === langName && (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Currency Option */}
+              <button
+                onClick={() => setShowPreferences(showPreferences === 'currency' ? false : 'currency')}
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#fff',
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <span style={{ color: 'rgba(255, 255, 255, 0.7)' }}>Currency</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 13 }}>{preferredCurrency}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </div>
+              </button>
+
+              {/* Currency Dropdown */}
+              {showPreferences === 'currency' && (
+                <div style={{ background: 'rgba(0, 0, 0, 0.2)' }}>
+                  {[
+                    'United States Dollar',
+                    'Euro',
+                    'British Pound',
+                    'Japanese Yen',
+                    'Chinese Yuan',
+                    'Korean Won',
+                    'Canadian Dollar',
+                    'Australian Dollar',
+                    'Swiss Franc',
+                    'Mexican Peso'
+                  ].map((currency) => (
+                    <button
+                      key={currency}
+                      onClick={() => {
+                        setPreferredCurrency(currency)
+                        setShowPreferences(false)
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '12px 16px',
+                        background: preferredCurrency === currency ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
+                        border: 'none',
+                        color: preferredCurrency === currency ? '#10b981' : 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 13,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        textAlign: 'left'
+                      }}
+                    >
+                      {currency}
+                      {preferredCurrency === currency && (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Network Section */}
           <div style={{ marginBottom: 24 }}>
             <div style={{
@@ -3345,64 +3603,6 @@ function IndexPopup() {
                   {multisigPda ? "Active" : "Inactive"}
                 </span>
               </div>
-
-              <button 
-                style={{
-                  width: '100%',
-                  padding: '12px 16px',
-                  background: 'rgba(255, 255, 255, 0.05)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                  borderRadius: 10,
-                  color: 'rgba(255, 255, 255, 0.7)',
-                  fontSize: 12,
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                  transition: 'all 0.2s',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8
-                }}
-                onClick={() => {
-                  setConfirmModal({
-                    show: true,
-                    title: 'Reset Vault',
-                    message: 'This will create a fresh multisig. Any funds in the old vault will be lost if you don\'t have both keys!',
-                    confirmText: 'Reset Vault',
-                    danger: true,
-                    onConfirm: async () => {
-                      setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                      setIsLoading(true);
-                      setStatus("Creating fresh vault...");
-                      try {
-                        const config = await getServerConfig();
-                        const serverKey = new PublicKey(config.serverPublicKey);
-                        const { multisigPda: mPda, vaultPda: vPda } = await createSquad(connection, wallet!, serverKey);
-                        
-                        setMultisigPda(mPda.toBase58());
-                        setVaultPda(vPda.toBase58());
-                        
-                        await registerVault(wallet!.publicKey.toBase58(), mPda.toBase58(), vPda.toBase58());
-                        
-                        setStatus("Fresh vault created!");
-                        
-                        setTimeout(() => {
-                          window.location.reload();
-                        }, 1500);
-                      } catch (e: any) {
-                        setStatus("Failed: " + e.message);
-                        setIsLoading(false);
-                      }
-                    }
-                  })
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M23 4v6h-6"/>
-                  <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/>
-                </svg>
-                Reset Vault
-              </button>
             </div>
           </div>
 
@@ -4703,7 +4903,7 @@ function IndexPopup() {
 
             {/* Price - Large and centered */}
             <div style={{ fontSize: 36, fontWeight: 700, color: '#fff', marginBottom: 8 }}>
-              ${(tokenDetailData?.price ?? selectedToken.price ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+              {formatCurrency(tokenDetailData?.price ?? selectedToken.price ?? 0)}
             </div>
             {priceChange !== undefined && (
               <div style={{
@@ -4738,7 +4938,7 @@ function IndexPopup() {
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>Value</div>
                 <div style={{ fontSize: 18, fontWeight: 600, color: '#fff' }}>
-                  ${selectedToken.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {formatCurrency(selectedToken.value)}
                 </div>
               </div>
             </div>
@@ -7269,29 +7469,13 @@ function IndexPopup() {
             )}
           </div>
 
-          {/* WiFi Signature Rule - Coming Soon */}
+          {/* 2FA Mobile Rule (WiFi/Mobile verification) */}
           <div style={{
             background: '#1a1a1f',
             borderRadius: 16,
-            border: '1px solid rgba(255, 255, 255, 0.06)',
-            opacity: 0.5,
-            position: 'relative'
+            border: vaultRules.wifiEnabled ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid rgba(255, 255, 255, 0.06)',
+            overflow: 'hidden'
           }}>
-            <div style={{
-              position: 'absolute',
-              top: 6,
-              right: 6,
-              background: 'rgba(255, 255, 255, 0.1)',
-              padding: '2px 5px',
-              borderRadius: 4,
-              fontSize: 8,
-              color: 'rgba(255, 255, 255, 0.5)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.02em'
-            }}>
-              Soon
-            </div>
-            
             <div style={{
               display: 'flex',
               alignItems: 'center',
@@ -7303,69 +7487,59 @@ function IndexPopup() {
                   width: 40,
                   height: 40,
                   borderRadius: 10,
-                  background: 'rgba(255, 255, 255, 0.05)',
+                  background: vaultRules.wifiEnabled ? 'rgba(59, 130, 246, 0.15)' : 'rgba(255, 255, 255, 0.05)',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center'
+                  justifyContent: 'center',
+                  transition: 'all 0.2s ease'
                 }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
-                    <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
-                    <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
-                    <circle cx="12" cy="20" r="1"/>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={vaultRules.wifiEnabled ? '#3b82f6' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
+                    <line x1="12" y1="18" x2="12.01" y2="18"/>
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>WiFi Signature</div>
-                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Network-based verification</div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>2FA Mobile</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Mobile app verification</div>
                 </div>
               </div>
               
-              {/* Disabled Toggle */}
-              <div style={{
-                width: 48,
-                height: 28,
-                borderRadius: 14,
-                background: 'rgba(255, 255, 255, 0.1)',
-                position: 'relative',
-                cursor: 'not-allowed'
-              }}>
+              {/* Toggle */}
+              <button
+                onClick={() => setVaultRules(prev => ({ ...prev, wifiEnabled: !prev.wifiEnabled }))}
+                style={{
+                  width: 48,
+                  height: 28,
+                  borderRadius: 14,
+                  background: vaultRules.wifiEnabled ? '#3b82f6' : 'rgba(255, 255, 255, 0.1)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  position: 'relative',
+                  transition: 'background 0.2s ease'
+                }}
+              >
                 <div style={{
                   position: 'absolute',
                   top: 2,
-                  left: 2,
+                  left: vaultRules.wifiEnabled ? 22 : 2,
                   width: 24,
                   height: 24,
                   borderRadius: 12,
-                  background: 'rgba(255, 255, 255, 0.5)'
+                  background: '#fff',
+                  transition: 'left 0.2s ease',
+                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
                 }} />
-              </div>
+              </button>
             </div>
           </div>
 
-          {/* Bluetooth Signature Rule - Coming Soon */}
+          {/* Bluetooth Signature Rule */}
           <div style={{
             background: '#1a1a1f',
             borderRadius: 16,
-            border: '1px solid rgba(255, 255, 255, 0.06)',
-            opacity: 0.5,
-            position: 'relative'
+            border: vaultRules.bluetoothEnabled ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid rgba(255, 255, 255, 0.06)',
+            overflow: 'hidden'
           }}>
-            <div style={{
-              position: 'absolute',
-              top: 6,
-              right: 6,
-              background: 'rgba(255, 255, 255, 0.1)',
-              padding: '2px 5px',
-              borderRadius: 4,
-              fontSize: 8,
-              color: 'rgba(255, 255, 255, 0.5)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.02em'
-            }}>
-              Soon
-            </div>
-            
             <div style={{
               display: 'flex',
               alignItems: 'center',
@@ -7377,40 +7551,48 @@ function IndexPopup() {
                   width: 40,
                   height: 40,
                   borderRadius: 10,
-                  background: 'rgba(255, 255, 255, 0.05)',
+                  background: vaultRules.bluetoothEnabled ? 'rgba(59, 130, 246, 0.15)' : 'rgba(255, 255, 255, 0.05)',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center'
+                  justifyContent: 'center',
+                  transition: 'all 0.2s ease'
                 }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={vaultRules.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Bluetooth Signature</div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Bluetooth Device</div>
                   <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Device pairing verification</div>
                 </div>
               </div>
               
-              {/* Disabled Toggle */}
-              <div style={{
-                width: 48,
-                height: 28,
-                borderRadius: 14,
-                background: 'rgba(255, 255, 255, 0.1)',
-                position: 'relative',
-                cursor: 'not-allowed'
-              }}>
+              {/* Toggle */}
+              <button
+                onClick={() => setVaultRules(prev => ({ ...prev, bluetoothEnabled: !prev.bluetoothEnabled }))}
+                style={{
+                  width: 48,
+                  height: 28,
+                  borderRadius: 14,
+                  background: vaultRules.bluetoothEnabled ? '#3b82f6' : 'rgba(255, 255, 255, 0.1)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  position: 'relative',
+                  transition: 'background 0.2s ease'
+                }}
+              >
                 <div style={{
                   position: 'absolute',
                   top: 2,
-                  left: 2,
+                  left: vaultRules.bluetoothEnabled ? 22 : 2,
                   width: 24,
                   height: 24,
                   borderRadius: 12,
-                  background: 'rgba(255, 255, 255, 0.5)'
+                  background: '#fff',
+                  transition: 'left 0.2s ease',
+                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
                 }} />
-              </div>
+              </button>
             </div>
           </div>
 
@@ -7529,7 +7711,7 @@ function IndexPopup() {
               <line x1="12" y1="16" x2="12.01" y2="16"/>
             </svg>
             <p style={{ margin: 0, fontSize: 12, color: 'rgba(251, 191, 36, 0.9)', lineHeight: 1.5 }}>
-              <strong>Geo-location is permanent</strong> and cannot be disabled. Other layers (USB, WiFi, Bluetooth) can be toggled in account settings.
+              <strong>Geo-location is permanent</strong> and cannot be disabled. Other security layers can be enabled or disabled anytime in wallet settings.
             </p>
           </div>
         </div>
@@ -9385,12 +9567,12 @@ function IndexPopup() {
             <span style={{ fontSize: 10, color: '#3b82f6', fontWeight: 500 }}>Watch Only</span>
           </div>
         )}
-        <div style={styles.balanceLabel}>Total Balance</div>
+        <div style={styles.balanceLabel}>{t('totalBalance', lang)}</div>
         <div style={styles.balanceValue}>
-          ${(((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)) + tokens.reduce((sum, token) => sum + (token.value || 0), 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {formatCurrency(((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)) + tokens.reduce((sum, token) => sum + (token.value || 0), 0))}
         </div>
         <div style={styles.balanceChange}>
-          +${((((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)) + tokens.reduce((sum, token) => sum + (token.value || 0), 0)) * 0.01).toFixed(2)} +1.00%
+          +{formatCurrency((((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)) + tokens.reduce((sum, token) => sum + (token.value || 0), 0)) * 0.01)} +1.00%
         </div>
       </div>
 
@@ -9661,7 +9843,7 @@ function IndexPopup() {
                         </div>
                     </div>
                     <div style={{...styles.tokenValue, position: 'relative', zIndex: 1}}>
-                        <div style={styles.tokenValueText}>${token.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                        <div style={styles.tokenValueText}>{formatCurrency(token.value)}</div>
                         <div style={styles.tokenChange}>{token.change24h ? `${token.change24h >= 0 ? '+' : ''}${token.change24h.toFixed(2)}%` : '0.00%'}</div>
                     </div>
                 </div>

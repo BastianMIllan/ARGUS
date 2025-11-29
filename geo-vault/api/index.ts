@@ -42,6 +42,69 @@ import { withAccelerate } from '@prisma/extension-accelerate';
 
 const prisma = new PrismaClient().$extends(withAccelerate());
 
+// --- Currency Exchange Rate Cache ---
+interface ExchangeRates {
+    USD: number;
+    EUR: number;
+    GBP: number;
+    JPY: number;
+    CNY: number;
+    KRW: number;
+    CAD: number;
+    AUD: number;
+    CHF: number;
+    MXN: number;
+    BRL: number;
+    INR: number;
+}
+
+let cachedRates: ExchangeRates | null = null;
+let ratesCacheTime: number = 0;
+const RATES_CACHE_DURATION = 60 * 60 * 1000; // 1 hour in milliseconds
+
+async function fetchExchangeRates(): Promise<ExchangeRates> {
+    // Check if cache is still valid
+    if (cachedRates && Date.now() - ratesCacheTime < RATES_CACHE_DURATION) {
+        return cachedRates;
+    }
+    
+    try {
+        // Using exchangerate-api.com free tier (no API key needed for basic)
+        const response = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
+        const data = await response.json();
+        
+        cachedRates = {
+            USD: 1,
+            EUR: data.rates.EUR || 0.92,
+            GBP: data.rates.GBP || 0.79,
+            JPY: data.rates.JPY || 149.50,
+            CNY: data.rates.CNY || 7.24,
+            KRW: data.rates.KRW || 1320,
+            CAD: data.rates.CAD || 1.36,
+            AUD: data.rates.AUD || 1.53,
+            CHF: data.rates.CHF || 0.88,
+            MXN: data.rates.MXN || 17.15,
+            BRL: data.rates.BRL || 4.97,
+            INR: data.rates.INR || 83.12
+        };
+        ratesCacheTime = Date.now();
+        console.log('[CURRENCY] Exchange rates updated');
+        return cachedRates;
+    } catch (error) {
+        console.error('[CURRENCY] Failed to fetch rates:', error);
+        // Return fallback rates if API fails
+        if (cachedRates) return cachedRates;
+        return {
+            USD: 1, EUR: 0.92, GBP: 0.79, JPY: 149.50, CNY: 7.24,
+            KRW: 1320, CAD: 1.36, AUD: 1.53, CHF: 0.88, MXN: 17.15,
+            BRL: 4.97, INR: 83.12
+        };
+    }
+}
+
+// Pre-fetch rates on server start
+fetchExchangeRates();
+
 // --- Endpoints ---
 
 // GET /config
@@ -50,6 +113,23 @@ app.get('/config', (req, res) => {
     res.json({
         serverPublicKey: SERVER_KEYPAIR.publicKey.toBase58()
     });
+});
+
+// GET /exchange-rates
+// Returns cached exchange rates (USD base)
+app.get('/exchange-rates', async (req, res) => {
+    try {
+        const rates = await fetchExchangeRates();
+        res.json({
+            base: 'USD',
+            rates,
+            cachedAt: ratesCacheTime,
+            nextUpdate: ratesCacheTime + RATES_CACHE_DURATION
+        });
+    } catch (error) {
+        console.error('[CURRENCY] Error:', error);
+        res.status(500).json({ error: 'Failed to fetch exchange rates' });
+    }
 });
 
 // GET /assets/logo.png
