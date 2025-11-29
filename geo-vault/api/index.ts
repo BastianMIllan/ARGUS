@@ -945,7 +945,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             
             <div class="container">
                 <!-- ARGUS Logo -->
-                <img class="logo" src="/assets/logo.png" alt="ARGUS" />
+                <img class="logo" src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeig5u6fttg63dicccooqvz4ttwi2xkxi3z5sbjzosh7tgenatsyrii" alt="ARGUS" />
                 
                 <div class="brand">ARGUS</div>
                 
