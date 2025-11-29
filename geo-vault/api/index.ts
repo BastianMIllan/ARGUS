@@ -715,7 +715,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 
                 body { 
                     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-                    background: #05050a;
+                    background: #08080a;
                     color: white;
                     min-height: 100vh;
                     min-height: 100dvh;
@@ -723,199 +723,199 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     flex-direction: column;
                     align-items: center;
                     justify-content: flex-end;
-                    padding: 0 24px 40px;
+                    padding: 0 24px 48px;
                     overflow: hidden;
                     position: relative;
                 }
                 
-                /* Globe Container */
-                .globe-container {
+                /* Globe Container - Matching COBE style */
+                .globe-wrapper {
                     position: fixed;
-                    top: -10%;
+                    top: 0;
                     left: 50%;
                     transform: translateX(-50%);
-                    width: 140vw;
-                    height: 140vw;
-                    max-width: 600px;
-                    max-height: 600px;
+                    width: 100%;
+                    height: 70vh;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
                     pointer-events: none;
                     z-index: 0;
                 }
                 
                 .globe {
-                    width: 100%;
-                    height: 100%;
+                    width: 85vw;
+                    height: 85vw;
+                    max-width: 420px;
+                    max-height: 420px;
                     position: relative;
-                    animation: rotateGlobe 60s linear infinite;
+                    border-radius: 50%;
+                    background: radial-gradient(circle at 30% 30%, 
+                        rgba(16, 185, 129, 0.03) 0%,
+                        #0a0a0c 40%,
+                        #08080a 100%);
+                    box-shadow: 
+                        inset 0 0 80px rgba(16, 185, 129, 0.08),
+                        0 0 120px rgba(16, 185, 129, 0.15),
+                        0 0 60px rgba(16, 185, 129, 0.1);
+                    animation: globeFloat 8s ease-in-out infinite;
                 }
                 
-                @keyframes rotateGlobe {
-                    from { transform: rotate(0deg); }
-                    to { transform: rotate(360deg); }
+                @keyframes globeFloat {
+                    0%, 100% { transform: translateY(0); }
+                    50% { transform: translateY(-8px); }
                 }
                 
-                /* Globe outer glow */
+                /* Globe surface gradient */
                 .globe::before {
                     content: '';
                     position: absolute;
-                    inset: -20%;
-                    background: radial-gradient(circle at center, 
-                        rgba(168, 85, 247, 0.15) 0%, 
-                        rgba(99, 102, 241, 0.08) 30%,
-                        transparent 60%);
-                    filter: blur(40px);
-                    animation: globePulse 4s ease-in-out infinite;
-                }
-                
-                @keyframes globePulse {
-                    0%, 100% { opacity: 0.6; transform: scale(1); }
-                    50% { opacity: 1; transform: scale(1.05); }
-                }
-                
-                /* Globe sphere */
-                .globe-sphere {
-                    position: absolute;
-                    inset: 10%;
+                    inset: 0;
                     border-radius: 50%;
-                    background: radial-gradient(circle at 30% 30%, 
-                        rgba(168, 85, 247, 0.08) 0%, 
-                        rgba(15, 15, 25, 0.9) 50%,
-                        rgba(5, 5, 15, 0.95) 100%);
-                    border: 1px solid rgba(168, 85, 247, 0.15);
-                    box-shadow: 
-                        inset 0 0 60px rgba(168, 85, 247, 0.1),
-                        0 0 100px rgba(168, 85, 247, 0.1);
-                    overflow: hidden;
+                    background: radial-gradient(circle at 25% 25%, 
+                        rgba(16, 185, 129, 0.12) 0%,
+                        transparent 50%);
+                    animation: globeShine 6s ease-in-out infinite;
                 }
                 
-                /* Grid lines - latitude */
+                @keyframes globeShine {
+                    0%, 100% { opacity: 0.6; }
+                    50% { opacity: 1; }
+                }
+                
+                /* Globe border glow */
+                .globe::after {
+                    content: '';
+                    position: absolute;
+                    inset: -2px;
+                    border-radius: 50%;
+                    border: 1px solid rgba(16, 185, 129, 0.2);
+                    background: transparent;
+                }
+                
+                /* Grid overlay */
                 .globe-grid {
                     position: absolute;
                     inset: 0;
                     border-radius: 50%;
                     overflow: hidden;
+                    animation: gridRotate 60s linear infinite;
                 }
                 
-                .lat-line {
+                @keyframes gridRotate {
+                    from { transform: rotate(0deg); }
+                    to { transform: rotate(360deg); }
+                }
+                
+                /* Latitude lines */
+                .lat {
                     position: absolute;
-                    left: 5%;
-                    right: 5%;
+                    left: 8%;
+                    right: 8%;
                     height: 1px;
                     background: linear-gradient(90deg, 
                         transparent 0%, 
-                        rgba(168, 85, 247, 0.3) 20%,
-                        rgba(168, 85, 247, 0.5) 50%,
-                        rgba(168, 85, 247, 0.3) 80%,
+                        rgba(16, 185, 129, 0.15) 15%,
+                        rgba(16, 185, 129, 0.25) 50%,
+                        rgba(16, 185, 129, 0.15) 85%,
                         transparent 100%);
                 }
+                .lat:nth-child(1) { top: 15%; width: 50%; left: 25%; }
+                .lat:nth-child(2) { top: 30%; width: 75%; left: 12.5%; }
+                .lat:nth-child(3) { top: 45%; width: 90%; left: 5%; }
+                .lat:nth-child(4) { top: 55%; width: 90%; left: 5%; }
+                .lat:nth-child(5) { top: 70%; width: 75%; left: 12.5%; }
+                .lat:nth-child(6) { top: 85%; width: 50%; left: 25%; }
                 
-                .lat-line:nth-child(1) { top: 20%; }
-                .lat-line:nth-child(2) { top: 35%; }
-                .lat-line:nth-child(3) { top: 50%; }
-                .lat-line:nth-child(4) { top: 65%; }
-                .lat-line:nth-child(5) { top: 80%; }
-                
-                /* Grid lines - longitude (curved appearance) */
-                .long-line {
+                /* Longitude curves */
+                .lng {
                     position: absolute;
                     top: 5%;
                     bottom: 5%;
                     width: 1px;
                     background: linear-gradient(180deg, 
                         transparent 0%, 
-                        rgba(99, 102, 241, 0.3) 20%,
-                        rgba(99, 102, 241, 0.5) 50%,
-                        rgba(99, 102, 241, 0.3) 80%,
+                        rgba(16, 185, 129, 0.15) 15%,
+                        rgba(16, 185, 129, 0.25) 50%,
+                        rgba(16, 185, 129, 0.15) 85%,
                         transparent 100%);
                 }
+                .lng:nth-child(7) { left: 25%; height: 60%; top: 20%; }
+                .lng:nth-child(8) { left: 40%; height: 80%; top: 10%; }
+                .lng:nth-child(9) { left: 50%; height: 90%; top: 5%; }
+                .lng:nth-child(10) { left: 60%; height: 80%; top: 10%; }
+                .lng:nth-child(11) { left: 75%; height: 60%; top: 20%; }
                 
-                .long-line:nth-child(6) { left: 20%; }
-                .long-line:nth-child(7) { left: 35%; }
-                .long-line:nth-child(8) { left: 50%; }
-                .long-line:nth-child(9) { left: 65%; }
-                .long-line:nth-child(10) { left: 80%; }
-                
-                /* Scanning beam effect */
-                .scan-beam {
-                    position: absolute;
-                    inset: 0;
-                    border-radius: 50%;
-                    overflow: hidden;
-                }
-                
-                .scan-beam::before {
-                    content: '';
-                    position: absolute;
-                    top: 0;
-                    left: -100%;
-                    width: 50%;
-                    height: 100%;
-                    background: linear-gradient(90deg, 
-                        transparent 0%,
-                        rgba(168, 85, 247, 0.1) 50%,
-                        rgba(168, 85, 247, 0.3) 70%,
-                        rgba(168, 85, 247, 0.1) 90%,
-                        transparent 100%);
-                    animation: scanBeam 3s ease-in-out infinite;
-                }
-                
-                @keyframes scanBeam {
-                    0% { left: -50%; }
-                    100% { left: 150%; }
-                }
-                
-                /* Floating dots - representing nodes */
-                .node {
+                /* City markers - like COBE */
+                .marker {
                     position: absolute;
                     width: 6px;
                     height: 6px;
-                    background: #a855f7;
+                    background: #10b981;
                     border-radius: 50%;
-                    box-shadow: 0 0 10px #a855f7, 0 0 20px rgba(168, 85, 247, 0.5);
-                    animation: nodeFloat 3s ease-in-out infinite;
+                    box-shadow: 0 0 12px #10b981, 0 0 24px rgba(16, 185, 129, 0.6);
+                    animation: markerPulse 2s ease-in-out infinite;
                 }
                 
-                .node:nth-child(11) { top: 25%; left: 30%; animation-delay: 0s; }
-                .node:nth-child(12) { top: 40%; left: 60%; animation-delay: 0.5s; }
-                .node:nth-child(13) { top: 60%; left: 25%; animation-delay: 1s; }
-                .node:nth-child(14) { top: 70%; left: 70%; animation-delay: 1.5s; }
-                .node:nth-child(15) { top: 35%; left: 45%; animation-delay: 2s; }
+                .marker:nth-child(12) { top: 28%; left: 35%; animation-delay: 0s; }
+                .marker:nth-child(13) { top: 42%; left: 58%; animation-delay: 0.4s; }
+                .marker:nth-child(14) { top: 55%; left: 30%; animation-delay: 0.8s; }
+                .marker:nth-child(15) { top: 38%; left: 70%; animation-delay: 1.2s; }
+                .marker:nth-child(16) { top: 65%; left: 55%; animation-delay: 1.6s; }
+                .marker:nth-child(17) { top: 48%; left: 42%; animation-delay: 2s; }
                 
-                @keyframes nodeFloat {
-                    0%, 100% { opacity: 0.4; transform: scale(1); }
-                    50% { opacity: 1; transform: scale(1.5); }
+                @keyframes markerPulse {
+                    0%, 100% { opacity: 0.5; transform: scale(1); }
+                    50% { opacity: 1; transform: scale(1.3); }
                 }
                 
-                /* Connection lines between nodes */
-                .connection {
+                /* Connection arcs */
+                .arc {
                     position: absolute;
-                    height: 1px;
-                    background: linear-gradient(90deg, transparent, rgba(168, 85, 247, 0.4), transparent);
-                    transform-origin: left center;
-                    animation: connectionPulse 2s ease-in-out infinite;
+                    border: 1px solid transparent;
+                    border-top-color: rgba(16, 185, 129, 0.3);
+                    border-radius: 50%;
+                    animation: arcPulse 3s ease-in-out infinite;
                 }
                 
-                .connection:nth-child(16) { top: 32%; left: 32%; width: 25%; transform: rotate(20deg); animation-delay: 0s; }
-                .connection:nth-child(17) { top: 48%; left: 28%; width: 20%; transform: rotate(-30deg); animation-delay: 0.7s; }
-                .connection:nth-child(18) { top: 55%; left: 50%; width: 22%; transform: rotate(45deg); animation-delay: 1.4s; }
+                .arc:nth-child(18) { width: 80px; height: 40px; top: 35%; left: 32%; transform: rotate(-20deg); animation-delay: 0s; }
+                .arc:nth-child(19) { width: 100px; height: 50px; top: 45%; left: 40%; transform: rotate(15deg); animation-delay: 1s; }
+                .arc:nth-child(20) { width: 60px; height: 30px; top: 55%; left: 35%; transform: rotate(-10deg); animation-delay: 2s; }
                 
-                @keyframes connectionPulse {
+                @keyframes arcPulse {
                     0%, 100% { opacity: 0.2; }
-                    50% { opacity: 0.8; }
+                    50% { opacity: 0.6; }
                 }
                 
-                /* Bottom fade overlay */
+                /* Outer glow ring */
+                .glow-ring {
+                    position: absolute;
+                    inset: -30px;
+                    border-radius: 50%;
+                    background: radial-gradient(circle, 
+                        rgba(16, 185, 129, 0.1) 0%,
+                        rgba(16, 185, 129, 0.05) 40%,
+                        transparent 70%);
+                    animation: glowPulse 4s ease-in-out infinite;
+                }
+                
+                @keyframes glowPulse {
+                    0%, 100% { opacity: 0.5; transform: scale(1); }
+                    50% { opacity: 1; transform: scale(1.05); }
+                }
+                
+                /* Bottom gradient fade */
                 .fade-overlay {
                     position: fixed;
                     bottom: 0;
                     left: 0;
                     right: 0;
-                    height: 60%;
+                    height: 55%;
                     background: linear-gradient(to top, 
-                        #05050a 0%,
-                        #05050a 20%,
-                        rgba(5, 5, 10, 0.95) 40%,
-                        rgba(5, 5, 10, 0.7) 60%,
+                        #08080a 0%,
+                        #08080a 30%,
+                        rgba(8, 8, 10, 0.95) 50%,
+                        rgba(8, 8, 10, 0.7) 70%,
                         transparent 100%);
                     pointer-events: none;
                     z-index: 1;
@@ -923,55 +923,51 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 
                 .container {
                     text-align: center;
-                    max-width: 340px;
+                    max-width: 320px;
                     width: 100%;
                     position: relative;
                     z-index: 10;
                 }
                 
                 .brand {
-                    font-size: 10px;
-                    font-weight: 700;
-                    letter-spacing: 0.2em;
-                    color: rgba(168, 85, 247, 0.6);
-                    margin-bottom: 16px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    letter-spacing: 0.15em;
+                    color: rgba(16, 185, 129, 0.7);
+                    margin-bottom: 12px;
                     text-transform: uppercase;
                 }
                 
                 h1 {
-                    font-size: 28px;
+                    font-size: 26px;
                     font-weight: 700;
-                    margin-bottom: 10px;
-                    background: linear-gradient(135deg, #fff 0%, rgba(255,255,255,0.85) 100%);
-                    -webkit-background-clip: text;
-                    -webkit-text-fill-color: transparent;
-                    background-clip: text;
-                    letter-spacing: -0.03em;
+                    margin-bottom: 8px;
+                    color: #fff;
+                    letter-spacing: -0.02em;
                 }
                 
                 .subtitle {
                     font-size: 14px;
-                    color: rgba(255, 255, 255, 0.4);
-                    line-height: 1.6;
-                    margin-bottom: 32px;
+                    color: rgba(255, 255, 255, 0.45);
+                    line-height: 1.5;
+                    margin-bottom: 28px;
                 }
                 
                 .btn {
                     width: 100%;
-                    padding: 18px 24px;
-                    background: linear-gradient(135deg, #a855f7 0%, #7c3aed 100%);
+                    padding: 16px 24px;
+                    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
                     border: none;
-                    border-radius: 16px;
+                    border-radius: 14px;
                     color: white;
                     font-family: inherit;
-                    font-size: 16px;
+                    font-size: 15px;
                     font-weight: 600;
                     cursor: pointer;
                     position: relative;
                     overflow: hidden;
                     transition: all 0.2s ease;
-                    box-shadow: 0 8px 32px rgba(168, 85, 247, 0.4),
-                                0 0 0 1px rgba(168, 85, 247, 0.3),
+                    box-shadow: 0 6px 24px rgba(16, 185, 129, 0.35),
                                 inset 0 1px 0 rgba(255, 255, 255, 0.15);
                     -webkit-tap-highlight-color: transparent;
                 }
@@ -980,27 +976,19 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     content: '';
                     position: absolute;
                     inset: 0;
-                    background: linear-gradient(135deg, rgba(255,255,255,0.15) 0%, transparent 50%);
+                    background: linear-gradient(135deg, rgba(255,255,255,0.12) 0%, transparent 50%);
                     pointer-events: none;
                 }
                 
                 .btn:active {
-                    transform: scale(0.97);
-                    box-shadow: 0 4px 16px rgba(168, 85, 247, 0.3),
-                                0 0 0 1px rgba(168, 85, 247, 0.2);
+                    transform: scale(0.98);
+                    box-shadow: 0 3px 12px rgba(16, 185, 129, 0.25);
                 }
                 
                 .btn:disabled {
                     opacity: 0.7;
                     cursor: not-allowed;
                     transform: none;
-                }
-                
-                .btn.success {
-                    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-                    box-shadow: 0 8px 32px rgba(16, 185, 129, 0.4),
-                                0 0 0 1px rgba(16, 185, 129, 0.3),
-                                inset 0 1px 0 rgba(255, 255, 255, 0.15);
                 }
                 
                 .btn-content {
@@ -1011,94 +999,80 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 }
                 
                 .status {
-                    margin-top: 16px;
-                    padding: 14px 18px;
-                    background: rgba(168, 85, 247, 0.1);
-                    border: 1px solid rgba(168, 85, 247, 0.2);
-                    border-radius: 12px;
+                    margin-top: 14px;
+                    padding: 12px 16px;
+                    background: rgba(16, 185, 129, 0.08);
+                    border: 1px solid rgba(16, 185, 129, 0.15);
+                    border-radius: 10px;
                     font-size: 13px;
-                    color: rgba(168, 85, 247, 0.9);
+                    color: rgba(16, 185, 129, 0.9);
                     display: none;
-                    backdrop-filter: blur(10px);
                 }
                 
                 .status.show { display: block; }
                 
-                .status.success {
-                    background: rgba(16, 185, 129, 0.1);
-                    border-color: rgba(16, 185, 129, 0.2);
-                    color: #10b981;
-                }
-                
                 .status.error {
-                    background: rgba(239, 68, 68, 0.1);
-                    border-color: rgba(239, 68, 68, 0.2);
+                    background: rgba(239, 68, 68, 0.08);
+                    border-color: rgba(239, 68, 68, 0.15);
                     color: #ef4444;
                 }
                 
                 .spinner {
-                    width: 18px;
-                    height: 18px;
+                    width: 16px;
+                    height: 16px;
                     border: 2px solid rgba(255, 255, 255, 0.3);
                     border-top-color: white;
                     border-radius: 50%;
-                    animation: spin 0.8s linear infinite;
+                    animation: spin 0.7s linear infinite;
                 }
                 
                 @keyframes spin {
                     to { transform: rotate(360deg); }
                 }
                 
-                .checkmark {
-                    width: 20px;
-                    height: 20px;
-                }
-                
                 .footer {
-                    margin-top: 24px;
+                    margin-top: 20px;
                     font-size: 11px;
-                    color: rgba(255, 255, 255, 0.25);
+                    color: rgba(255, 255, 255, 0.2);
                 }
             </style>
         </head>
         <body>
-            <!-- Animated Globe Background -->
-            <div class="globe-container">
+            <!-- Globe Background -->
+            <div class="globe-wrapper">
                 <div class="globe">
-                    <div class="globe-sphere">
-                        <div class="globe-grid">
-                            <!-- Latitude lines -->
-                            <div class="lat-line"></div>
-                            <div class="lat-line"></div>
-                            <div class="lat-line"></div>
-                            <div class="lat-line"></div>
-                            <div class="lat-line"></div>
-                            <!-- Longitude lines -->
-                            <div class="long-line"></div>
-                            <div class="long-line"></div>
-                            <div class="long-line"></div>
-                            <div class="long-line"></div>
-                            <div class="long-line"></div>
-                            <!-- Nodes -->
-                            <div class="node"></div>
-                            <div class="node"></div>
-                            <div class="node"></div>
-                            <div class="node"></div>
-                            <div class="node"></div>
-                            <!-- Connections -->
-                            <div class="connection"></div>
-                            <div class="connection"></div>
-                            <div class="connection"></div>
-                        </div>
-                        <div class="scan-beam"></div>
+                    <div class="glow-ring"></div>
+                    <div class="globe-grid">
+                        <!-- Latitude lines -->
+                        <div class="lat"></div>
+                        <div class="lat"></div>
+                        <div class="lat"></div>
+                        <div class="lat"></div>
+                        <div class="lat"></div>
+                        <div class="lat"></div>
+                        <!-- Longitude lines -->
+                        <div class="lng"></div>
+                        <div class="lng"></div>
+                        <div class="lng"></div>
+                        <div class="lng"></div>
+                        <div class="lng"></div>
+                        <!-- City markers -->
+                        <div class="marker"></div>
+                        <div class="marker"></div>
+                        <div class="marker"></div>
+                        <div class="marker"></div>
+                        <div class="marker"></div>
+                        <div class="marker"></div>
+                        <!-- Connection arcs -->
+                        <div class="arc"></div>
+                        <div class="arc"></div>
+                        <div class="arc"></div>
                     </div>
                 </div>
             </div>
             
-            <!-- Fade overlay for readability -->
             <div class="fade-overlay"></div>
             
-            <!-- Content -->
             <div class="container">
                 <div class="brand">ARGUS</div>
                 
@@ -1109,9 +1083,8 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 
                 <button class="btn" id="verifyBtn" onclick="verify()">
                     <span class="btn-content" id="btnContent">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                            <path d="M9 12l2 2 4-4"/>
                         </svg>
                         ${session.mode === 'setup' ? 'Register Device' : 'Verify Now'}
                     </span>
@@ -1161,12 +1134,12 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                         const result = await response.json();
                         
                         if (result.success) {
-                            btn.className = 'btn success';
-                            btnContent.innerHTML = '<svg class="checkmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20,6 9,17 4,12"/></svg> Verified!';
-                            status.className = 'status show success';
+                            btn.className = 'btn';
+                            btnContent.innerHTML = 'Verified!';
+                            status.className = 'status show';
                             status.textContent = mode === 'setup' 
-                                ? '✓ Device registered successfully! You can close this page.'
-                                : '✓ Verification complete! You can close this page.';
+                                ? 'Device registered successfully! You can close this page.'
+                                : 'Verification complete! You can close this page.';
                         } else {
                             throw new Error(result.error || 'Verification failed');
                         }

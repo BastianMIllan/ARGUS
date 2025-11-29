@@ -8946,9 +8946,9 @@ function IndexPopup() {
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'center',
-              opacity: 1
+              opacity: securitySettings?.geoEnabled ? 1 : 0.3
             }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.geoEnabled ? '#10b981' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="10" r="3"/>
                 <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/>
               </svg>
@@ -8958,20 +8958,20 @@ function IndexPopup() {
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'center',
-              opacity: 0.3
+              opacity: securitySettings?.bluetoothEnabled ? 1 : 0.3
             }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
               </svg>
             </div>
-            {/* WiFi Icon */}
+            {/* WiFi/Mobile Icon */}
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'center',
-              opacity: 0.3
+              opacity: securitySettings?.wifiEnabled ? 1 : 0.3
             }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.wifiEnabled ? '#f59e0b' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
                 <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
                 <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
