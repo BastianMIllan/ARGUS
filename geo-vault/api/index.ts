@@ -700,7 +700,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
         `);
     }
     
-    // Serve the elegant verification page with animated globe
+    // Serve the elegant verification page with REAL COBE globe
     res.send(`
         <!DOCTYPE html>
         <html>
@@ -710,6 +710,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             <title>ARGUS - ${session.mode === 'setup' ? 'Register Device' : 'Verify'}</title>
             <link rel="preconnect" href="https://fonts.googleapis.com">
             <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+            <script src="https://unpkg.com/cobe@0.6.3/dist/cobe.umd.js"></script>
             <style>
                 * { margin: 0; padding: 0; box-sizing: border-box; }
                 
@@ -722,201 +723,65 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     display: flex;
                     flex-direction: column;
                     align-items: center;
-                    justify-content: flex-end;
-                    padding: 0 24px 48px;
-                    overflow: hidden;
-                    position: relative;
-                }
-                
-                /* Globe Container - Matching COBE style */
-                .globe-wrapper {
-                    position: fixed;
-                    top: 0;
-                    left: 50%;
-                    transform: translateX(-50%);
-                    width: 100%;
-                    height: 70vh;
-                    display: flex;
-                    align-items: center;
                     justify-content: center;
-                    pointer-events: none;
-                    z-index: 0;
-                }
-                
-                .globe {
-                    width: 85vw;
-                    height: 85vw;
-                    max-width: 420px;
-                    max-height: 420px;
-                    position: relative;
-                    border-radius: 50%;
-                    background: radial-gradient(circle at 30% 30%, 
-                        rgba(16, 185, 129, 0.03) 0%,
-                        #0a0a0c 40%,
-                        #08080a 100%);
-                    box-shadow: 
-                        inset 0 0 80px rgba(16, 185, 129, 0.08),
-                        0 0 120px rgba(16, 185, 129, 0.15),
-                        0 0 60px rgba(16, 185, 129, 0.1);
-                    animation: globeFloat 8s ease-in-out infinite;
-                }
-                
-                @keyframes globeFloat {
-                    0%, 100% { transform: translateY(0); }
-                    50% { transform: translateY(-8px); }
-                }
-                
-                /* Globe surface gradient */
-                .globe::before {
-                    content: '';
-                    position: absolute;
-                    inset: 0;
-                    border-radius: 50%;
-                    background: radial-gradient(circle at 25% 25%, 
-                        rgba(16, 185, 129, 0.12) 0%,
-                        transparent 50%);
-                    animation: globeShine 6s ease-in-out infinite;
-                }
-                
-                @keyframes globeShine {
-                    0%, 100% { opacity: 0.6; }
-                    50% { opacity: 1; }
-                }
-                
-                /* Globe border glow */
-                .globe::after {
-                    content: '';
-                    position: absolute;
-                    inset: -2px;
-                    border-radius: 50%;
-                    border: 1px solid rgba(16, 185, 129, 0.2);
-                    background: transparent;
-                }
-                
-                /* Grid overlay */
-                .globe-grid {
-                    position: absolute;
-                    inset: 0;
-                    border-radius: 50%;
+                    padding: 24px;
                     overflow: hidden;
-                    animation: gridRotate 60s linear infinite;
+                    position: relative;
                 }
                 
-                @keyframes gridRotate {
-                    from { transform: rotate(0deg); }
-                    to { transform: rotate(360deg); }
+                /* Globe Canvas Container */
+                .globe-container {
+                    position: fixed;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    width: 100vw;
+                    height: 100vw;
+                    max-width: 500px;
+                    max-height: 500px;
+                    z-index: 0;
+                    pointer-events: none;
                 }
                 
-                /* Latitude lines */
-                .lat {
+                #globe-canvas {
+                    width: 100%;
+                    height: 100%;
+                    opacity: 0;
+                    transition: opacity 0.8s ease;
+                }
+                
+                #globe-canvas.loaded {
+                    opacity: 1;
+                }
+                
+                /* Glow effect behind globe */
+                .globe-glow {
                     position: absolute;
-                    left: 8%;
-                    right: 8%;
-                    height: 1px;
-                    background: linear-gradient(90deg, 
-                        transparent 0%, 
-                        rgba(16, 185, 129, 0.15) 15%,
-                        rgba(16, 185, 129, 0.25) 50%,
-                        rgba(16, 185, 129, 0.15) 85%,
-                        transparent 100%);
-                }
-                .lat:nth-child(1) { top: 15%; width: 50%; left: 25%; }
-                .lat:nth-child(2) { top: 30%; width: 75%; left: 12.5%; }
-                .lat:nth-child(3) { top: 45%; width: 90%; left: 5%; }
-                .lat:nth-child(4) { top: 55%; width: 90%; left: 5%; }
-                .lat:nth-child(5) { top: 70%; width: 75%; left: 12.5%; }
-                .lat:nth-child(6) { top: 85%; width: 50%; left: 25%; }
-                
-                /* Longitude curves */
-                .lng {
-                    position: absolute;
-                    top: 5%;
-                    bottom: 5%;
-                    width: 1px;
-                    background: linear-gradient(180deg, 
-                        transparent 0%, 
-                        rgba(16, 185, 129, 0.15) 15%,
-                        rgba(16, 185, 129, 0.25) 50%,
-                        rgba(16, 185, 129, 0.15) 85%,
-                        transparent 100%);
-                }
-                .lng:nth-child(7) { left: 25%; height: 60%; top: 20%; }
-                .lng:nth-child(8) { left: 40%; height: 80%; top: 10%; }
-                .lng:nth-child(9) { left: 50%; height: 90%; top: 5%; }
-                .lng:nth-child(10) { left: 60%; height: 80%; top: 10%; }
-                .lng:nth-child(11) { left: 75%; height: 60%; top: 20%; }
-                
-                /* City markers - like COBE */
-                .marker {
-                    position: absolute;
-                    width: 6px;
-                    height: 6px;
-                    background: #10b981;
-                    border-radius: 50%;
-                    box-shadow: 0 0 12px #10b981, 0 0 24px rgba(16, 185, 129, 0.6);
-                    animation: markerPulse 2s ease-in-out infinite;
-                }
-                
-                .marker:nth-child(12) { top: 28%; left: 35%; animation-delay: 0s; }
-                .marker:nth-child(13) { top: 42%; left: 58%; animation-delay: 0.4s; }
-                .marker:nth-child(14) { top: 55%; left: 30%; animation-delay: 0.8s; }
-                .marker:nth-child(15) { top: 38%; left: 70%; animation-delay: 1.2s; }
-                .marker:nth-child(16) { top: 65%; left: 55%; animation-delay: 1.6s; }
-                .marker:nth-child(17) { top: 48%; left: 42%; animation-delay: 2s; }
-                
-                @keyframes markerPulse {
-                    0%, 100% { opacity: 0.5; transform: scale(1); }
-                    50% { opacity: 1; transform: scale(1.3); }
-                }
-                
-                /* Connection arcs */
-                .arc {
-                    position: absolute;
-                    border: 1px solid transparent;
-                    border-top-color: rgba(16, 185, 129, 0.3);
-                    border-radius: 50%;
-                    animation: arcPulse 3s ease-in-out infinite;
-                }
-                
-                .arc:nth-child(18) { width: 80px; height: 40px; top: 35%; left: 32%; transform: rotate(-20deg); animation-delay: 0s; }
-                .arc:nth-child(19) { width: 100px; height: 50px; top: 45%; left: 40%; transform: rotate(15deg); animation-delay: 1s; }
-                .arc:nth-child(20) { width: 60px; height: 30px; top: 55%; left: 35%; transform: rotate(-10deg); animation-delay: 2s; }
-                
-                @keyframes arcPulse {
-                    0%, 100% { opacity: 0.2; }
-                    50% { opacity: 0.6; }
-                }
-                
-                /* Outer glow ring */
-                .glow-ring {
-                    position: absolute;
-                    inset: -30px;
+                    inset: -15%;
                     border-radius: 50%;
                     background: radial-gradient(circle, 
-                        rgba(16, 185, 129, 0.1) 0%,
+                        rgba(16, 185, 129, 0.12) 0%,
                         rgba(16, 185, 129, 0.05) 40%,
-                        transparent 70%);
+                        transparent 65%);
+                    pointer-events: none;
                     animation: glowPulse 4s ease-in-out infinite;
                 }
                 
                 @keyframes glowPulse {
-                    0%, 100% { opacity: 0.5; transform: scale(1); }
-                    50% { opacity: 1; transform: scale(1.05); }
+                    0%, 100% { opacity: 0.6; transform: scale(1); }
+                    50% { opacity: 1; transform: scale(1.03); }
                 }
                 
-                /* Bottom gradient fade */
+                /* Bottom gradient fade - now radial from center */
                 .fade-overlay {
                     position: fixed;
-                    bottom: 0;
-                    left: 0;
-                    right: 0;
-                    height: 55%;
-                    background: linear-gradient(to top, 
-                        #08080a 0%,
-                        #08080a 30%,
-                        rgba(8, 8, 10, 0.95) 50%,
-                        rgba(8, 8, 10, 0.7) 70%,
-                        transparent 100%);
+                    inset: 0;
+                    background: radial-gradient(circle at 50% 50%, 
+                        transparent 0%,
+                        transparent 15%,
+                        rgba(8, 8, 10, 0.4) 30%,
+                        rgba(8, 8, 10, 0.85) 50%,
+                        #08080a 70%);
                     pointer-events: none;
                     z-index: 1;
                 }
@@ -927,6 +792,16 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     width: 100%;
                     position: relative;
                     z-index: 10;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                }
+                
+                .logo {
+                    width: 56px;
+                    height: 56px;
+                    margin-bottom: 16px;
+                    opacity: 0.95;
                 }
                 
                 .brand {
@@ -1038,42 +913,31 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             </style>
         </head>
         <body>
-            <!-- Globe Background -->
-            <div class="globe-wrapper">
-                <div class="globe">
-                    <div class="glow-ring"></div>
-                    <div class="globe-grid">
-                        <!-- Latitude lines -->
-                        <div class="lat"></div>
-                        <div class="lat"></div>
-                        <div class="lat"></div>
-                        <div class="lat"></div>
-                        <div class="lat"></div>
-                        <div class="lat"></div>
-                        <!-- Longitude lines -->
-                        <div class="lng"></div>
-                        <div class="lng"></div>
-                        <div class="lng"></div>
-                        <div class="lng"></div>
-                        <div class="lng"></div>
-                        <!-- City markers -->
-                        <div class="marker"></div>
-                        <div class="marker"></div>
-                        <div class="marker"></div>
-                        <div class="marker"></div>
-                        <div class="marker"></div>
-                        <div class="marker"></div>
-                        <!-- Connection arcs -->
-                        <div class="arc"></div>
-                        <div class="arc"></div>
-                        <div class="arc"></div>
-                    </div>
-                </div>
+            <!-- Real COBE Globe -->
+            <div class="globe-container">
+                <div class="globe-glow"></div>
+                <canvas id="globe-canvas"></canvas>
             </div>
             
             <div class="fade-overlay"></div>
             
             <div class="container">
+                <!-- ARGUS Logo -->
+                <svg class="logo" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <circle cx="50" cy="50" r="45" stroke="#10b981" stroke-width="2" fill="none" opacity="0.3"/>
+                    <circle cx="50" cy="50" r="35" stroke="#10b981" stroke-width="1.5" fill="none" opacity="0.5"/>
+                    <circle cx="50" cy="50" r="25" stroke="#10b981" stroke-width="1" fill="none" opacity="0.7"/>
+                    <circle cx="50" cy="50" r="8" fill="#10b981"/>
+                    <path d="M50 5 L50 20" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+                    <path d="M50 80 L50 95" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+                    <path d="M5 50 L20 50" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+                    <path d="M80 50 L95 50" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+                    <path d="M22 22 L32 32" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+                    <path d="M68 68 L78 78" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+                    <path d="M22 78 L32 68" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+                    <path d="M68 32 L78 22" stroke="#10b981" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+                </svg>
+                
                 <div class="brand">ARGUS</div>
                 
                 <h1>${session.mode === 'setup' ? 'Register Device' : 'Verify Transaction'}</h1>
@@ -1096,6 +960,59 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             </div>
             
             <script>
+                // Initialize COBE Globe - EXACT same config as extension
+                (function() {
+                    const canvas = document.getElementById('globe-canvas');
+                    let phi = 0;
+                    
+                    const globe = createGlobe(canvas, {
+                        devicePixelRatio: 2,
+                        width: canvas.offsetWidth * 2,
+                        height: canvas.offsetWidth * 2,
+                        phi: 0,
+                        theta: 0.3,
+                        dark: 1,
+                        diffuse: 0.4,
+                        mapSamples: 16000,
+                        mapBrightness: 6,
+                        baseColor: [0.07, 0.07, 0.09],
+                        markerColor: [0.063, 0.725, 0.506], // #10b981 green
+                        glowColor: [0.1, 0.1, 0.12],
+                        markers: [
+                            { location: [14.5995, 120.9842], size: 0.03 },
+                            { location: [19.076, 72.8777], size: 0.1 },
+                            { location: [23.8103, 90.4125], size: 0.05 },
+                            { location: [30.0444, 31.2357], size: 0.07 },
+                            { location: [39.9042, 116.4074], size: 0.08 },
+                            { location: [-23.5505, -46.6333], size: 0.1 },
+                            { location: [19.4326, -99.1332], size: 0.1 },
+                            { location: [40.7128, -74.006], size: 0.1 },
+                            { location: [34.6937, 135.5022], size: 0.05 },
+                            { location: [41.0082, 28.9784], size: 0.06 },
+                            { location: [51.5074, -0.1278], size: 0.08 },
+                            { location: [48.8566, 2.3522], size: 0.07 },
+                            { location: [35.6762, 139.6503], size: 0.08 },
+                            { location: [-33.8688, 151.2093], size: 0.06 },
+                            { location: [55.7558, 37.6173], size: 0.07 }
+                        ],
+                        onRender: function(state) {
+                            state.phi = phi;
+                            phi += 0.005;
+                        }
+                    });
+                    
+                    // Fade in after load
+                    setTimeout(function() {
+                        canvas.classList.add('loaded');
+                    }, 100);
+                    
+                    // Handle resize
+                    window.addEventListener('resize', function() {
+                        const size = canvas.offsetWidth * 2;
+                        globe.resize(size, size);
+                    });
+                })();
+                
                 const sessionId = '${sessionId}';
                 const mode = '${session.mode}';
                 const expectedBssid = '${session.expectedBssid || ""}';
@@ -1145,7 +1062,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                         }
                     } catch (e) {
                         btn.disabled = false;
-                        btnContent.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg> Try Again';
+                        btnContent.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Try Again';
                         status.className = 'status show error';
                         status.textContent = e.message;
                     }

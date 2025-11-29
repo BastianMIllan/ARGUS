@@ -4964,8 +4964,8 @@ function IndexPopup() {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                background: 'rgba(0, 0, 0, 0.85)',
-                backdropFilter: 'blur(8px)',
+                background: 'rgba(0, 0, 0, 0.9)',
+                backdropFilter: 'blur(12px)',
                 zIndex: 9999,
                 display: 'flex',
                 alignItems: 'center',
@@ -4978,66 +4978,50 @@ function IndexPopup() {
             >
               <div 
                 style={{
-                  background: 'linear-gradient(145deg, #1a1a2e 0%, #16162a 100%)',
-                  borderRadius: 20,
-                  padding: 24,
-                  width: 320,
+                  background: 'linear-gradient(180deg, #111114 0%, #0c0c0e 100%)',
+                  borderRadius: 16,
+                  padding: '28px 24px 24px',
+                  width: 300,
                   textAlign: 'center',
-                  border: '1px solid rgba(168, 85, 247, 0.2)',
-                  boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 40px rgba(168, 85, 247, 0.1)',
+                  border: '1px solid rgba(255, 255, 255, 0.06)',
+                  boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
                   animation: 'modalSlideIn 0.3s ease-out'
                 }}
                 onClick={e => e.stopPropagation()}
               >
-                {/* Header */}
-                <div style={{
-                  width: 56,
-                  height: 56,
-                  borderRadius: 16,
-                  background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.2), rgba(168, 85, 247, 0.1))',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  margin: '0 auto 16px'
-                }}>
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
-                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
-                    <path d="M12 18h.01"/>
-                  </svg>
-                </div>
-                
                 <h3 style={{ 
-                  fontSize: 18, 
+                  fontSize: 17, 
                   fontWeight: 600, 
                   color: '#fff', 
-                  margin: '0 0 8px' 
+                  margin: '0 0 6px',
+                  letterSpacing: '-0.01em'
                 }}>
                   {mobileQRModal.mode === 'setup' ? 'Setup 2FA Mobile' : 'Verify with Phone'}
                 </h3>
                 
                 <p style={{ 
-                  fontSize: 13, 
-                  color: 'rgba(255, 255, 255, 0.5)', 
+                  fontSize: 12, 
+                  color: 'rgba(255, 255, 255, 0.4)', 
                   margin: '0 0 20px',
                   lineHeight: 1.5
                 }}>
                   {mobileQRModal.mode === 'setup' 
-                    ? 'Scan this QR code with your phone to register your device and WiFi network'
-                    : 'Scan to verify you\'re on the same network'}
+                    ? 'Scan this QR code with your phone to register your device'
+                    : 'Scan to verify your network'}
                 </p>
                 
                 {/* QR Code */}
                 {mobileQRModal.qrData && mobileQRModal.status === 'pending' && (
                   <div style={{
                     background: '#fff',
-                    borderRadius: 12,
-                    padding: 16,
+                    borderRadius: 10,
+                    padding: 12,
                     display: 'inline-block',
                     marginBottom: 16
                   }}>
                     <QRCodeSVG 
                       value={mobileQRModal.qrData} 
-                      size={180}
+                      size={140}
                       level="M"
                     />
                   </div>
@@ -5045,42 +5029,39 @@ function IndexPopup() {
                 
                 {/* Status */}
                 <div style={{
-                  padding: '12px 16px',
+                  padding: '10px 14px',
                   background: mobileQRModal.status === 'verified' 
                     ? 'rgba(16, 185, 129, 0.1)' 
                     : mobileQRModal.status === 'failed'
                     ? 'rgba(239, 68, 68, 0.1)'
-                    : 'rgba(168, 85, 247, 0.1)',
-                  borderRadius: 10,
-                  marginBottom: 16
+                    : 'rgba(16, 185, 129, 0.06)',
+                  border: `1px solid ${mobileQRModal.status === 'verified' 
+                    ? 'rgba(16, 185, 129, 0.2)' 
+                    : mobileQRModal.status === 'failed'
+                    ? 'rgba(239, 68, 68, 0.2)'
+                    : 'rgba(16, 185, 129, 0.1)'}`,
+                  borderRadius: 8,
+                  marginBottom: 14
                 }}>
                   {mobileQRModal.status === 'pending' && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                       <div style={{
-                        width: 8,
-                        height: 8,
+                        width: 6,
+                        height: 6,
                         borderRadius: '50%',
-                        background: '#a855f7',
+                        background: '#10b981',
                         animation: 'pulse 1.5s infinite'
                       }}/>
-                      <span style={{ fontSize: 12, color: '#a855f7' }}>Waiting for phone scan...</span>
+                      <span style={{ fontSize: 12, color: 'rgba(16, 185, 129, 0.9)' }}>Waiting for phone scan...</span>
                     </div>
                   )}
                   {mobileQRModal.status === 'verified' && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
-                        <polyline points="20,6 9,17 4,12"/>
-                      </svg>
                       <span style={{ fontSize: 12, color: '#10b981' }}>Device verified!</span>
                     </div>
                   )}
                   {mobileQRModal.status === 'failed' && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
-                        <circle cx="12" cy="12" r="10"/>
-                        <line x1="15" y1="9" x2="9" y2="15"/>
-                        <line x1="9" y1="9" x2="15" y2="15"/>
-                      </svg>
                       <span style={{ fontSize: 12, color: '#ef4444' }}>Verification failed</span>
                     </div>
                   )}
@@ -5093,14 +5074,15 @@ function IndexPopup() {
                   }}
                   style={{
                     width: '100%',
-                    padding: '12px',
-                    background: 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                    borderRadius: 10,
-                    color: 'rgba(255, 255, 255, 0.6)',
+                    padding: '11px',
+                    background: 'transparent',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    borderRadius: 8,
+                    color: 'rgba(255, 255, 255, 0.5)',
                     fontSize: 13,
                     fontWeight: 500,
-                    cursor: 'pointer'
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
                   }}
                 >
                   Cancel
