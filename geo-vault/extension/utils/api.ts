@@ -122,3 +122,44 @@ export const updateSecurityLayer = async (
     if (!res.ok) throw new Error(data.error || "Failed to update security settings");
     return data;
 };
+
+// ==========================================
+// Server-Side Password Authentication
+// ==========================================
+
+// Set password for a wallet (called on wallet creation)
+export const setServerPassword = async (publicKey: string, password: string) => {
+    const res = await fetch(`${API_URL}/auth/set-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ publicKey, password })
+    });
+    
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to set password");
+    return data;
+};
+
+// Verify password against server (called when disabling layers or importing)
+export const verifyServerPassword = async (publicKey: string, password: string) => {
+    const res = await fetch(`${API_URL}/auth/verify-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ publicKey, password })
+    });
+    
+    const data = await res.json();
+    // Don't throw on 401 - just return the result
+    return { success: data.success, hasPassword: data.hasPassword, error: data.error };
+};
+
+// Check if wallet has a password set on server
+export const checkServerPassword = async (publicKey: string) => {
+    const res = await fetch(`${API_URL}/auth/check/${publicKey}`);
+    
+    if (!res.ok) {
+        return { hasPassword: false, exists: false };
+    }
+    
+    return await res.json();
+};

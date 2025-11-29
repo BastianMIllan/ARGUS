@@ -686,8 +686,9 @@ function IndexPopup() {
                   }
                   try {
                     const verifyResponse = await chrome.runtime.sendMessage({
-                      type: "VERIFY_PASSWORD",
-                      password: password
+                      type: "VERIFY_SERVER_PASSWORD",
+                      password: password,
+                      publicKey: pendingBt.publicKey
                     })
                     if (verifyResponse.success) {
                       setUpdatingSecurityLayer('bluetooth')
@@ -760,7 +761,7 @@ function IndexPopup() {
                   type: 'enabled', 
                   deviceType: 'biometric' 
                 })
-                setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'biometric' }), 3500)
               }, 1000)
             }
           } else if (result.status === 'failed') {
@@ -895,8 +896,9 @@ function IndexPopup() {
                 }
                 try {
                   const verifyResponse = await chrome.runtime.sendMessage({
-                    type: "VERIFY_PASSWORD",
-                    password: password
+                    type: "VERIFY_SERVER_PASSWORD",
+                    password: password,
+                    publicKey: pendingUsb.publicKey
                   })
                   if (verifyResponse.success) {
                     setUpdatingSecurityLayer('usb')
@@ -950,8 +952,9 @@ function IndexPopup() {
                 }
                 try {
                   const verifyResponse = await chrome.runtime.sendMessage({
-                    type: "VERIFY_PASSWORD",
-                    password: password
+                    type: "VERIFY_SERVER_PASSWORD",
+                    password: password,
+                    publicKey: pendingBt.publicKey
                   })
                   if (verifyResponse.success) {
                     setUpdatingSecurityLayer('bluetooth')
@@ -2746,7 +2749,7 @@ function IndexPopup() {
                             return
                           }
                           try {
-                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_PASSWORD', password })
+                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: selectedWallet })
                             if (response && response.success) {
                               fetchSeedPhrase()
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
@@ -2893,8 +2896,9 @@ function IndexPopup() {
                           }
                           try {
                             const response = await chrome.runtime.sendMessage({
-                              type: "VERIFY_PASSWORD",
-                              password: password
+                              type: "VERIFY_SERVER_PASSWORD",
+                              password: password,
+                              publicKey: selectedWallet
                             })
                             if (response.success) {
                               setShowPrivateKey(true)
@@ -4969,6 +4973,8 @@ function IndexPopup() {
                     ? (successModal.type === 'enabled' ? '2FA Mobile Enabled' : '2FA Mobile Disabled')
                     : successModal.deviceType === 'bluetooth' 
                     ? (successModal.type === 'enabled' ? 'Bluetooth Enabled' : 'Bluetooth Disabled')
+                    : successModal.deviceType === 'biometric'
+                    ? (successModal.type === 'enabled' ? 'Biometric Enabled' : 'Biometric Disabled')
                     : (successModal.type === 'enabled' ? 'USB Key Enabled' : 'USB Key Disabled')
                   }
                 </h3>
@@ -4984,7 +4990,7 @@ function IndexPopup() {
                   {successModal.type === 'enabled' ? (
                     <><span style={{ color: successModal.type === 'enabled' ? '#10b981' : '#ef4444', fontWeight: 500 }}>{successModal.deviceName}</span> is now required for transactions</>
                   ) : (
-                    <>{successModal.deviceType === 'mobile' ? '2FA Mobile' : successModal.deviceType === 'bluetooth' ? 'Bluetooth' : 'USB'} verification has been removed from your vault</>
+                    <>{successModal.deviceType === 'mobile' ? '2FA Mobile' : successModal.deviceType === 'bluetooth' ? 'Bluetooth' : successModal.deviceType === 'biometric' ? 'Biometric' : 'USB'} verification has been removed from your vault</>
                   )}
                 </p>
 
@@ -5493,11 +5499,11 @@ function IndexPopup() {
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 13, color: securitySettings?.wifiEnabled ? '#a855f7' : 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>2FA Mobile</div>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>2FA Mobile</div>
                   <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
                     {securitySettings?.wifiEnabled && securitySettings?.wifiDevice 
                       ? `${securitySettings.wifiDevice.ssid || 'WiFi'} verified`
-                      : 'Phone + WiFi verification'}
+                      : 'Mobile ID + WiFi BSSID'}
                   </div>
                 </div>
               </div>
@@ -5523,8 +5529,9 @@ function IndexPopup() {
                         }
                         try {
                           const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_PASSWORD",
-                            password: password
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('wifi')
@@ -5634,8 +5641,9 @@ function IndexPopup() {
                         }
                         try {
                           const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_PASSWORD",
-                            password: password
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('bluetooth')
@@ -5794,8 +5802,9 @@ function IndexPopup() {
                         }
                         try {
                           const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_PASSWORD",
-                            password: password
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('usb')
@@ -5951,10 +5960,10 @@ function IndexPopup() {
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 13, color: securitySettings?.biometricEnabled ? '#ec4899' : 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>Biometric</div>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Biometric</div>
                   <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
                     {securitySettings?.biometricEnabled 
-                      ? 'FaceID / TouchID active'
+                      ? 'FaceID / TouchID'
                       : 'FaceID / TouchID'}
                   </div>
                 </div>
@@ -5981,8 +5990,9 @@ function IndexPopup() {
                         }
                         try {
                           const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_PASSWORD",
-                            password: password
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('biometric')
@@ -6135,8 +6145,9 @@ function IndexPopup() {
                         }
                         try {
                           const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_PASSWORD",
-                            password: password
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setShowEditPrivateKey(true)
@@ -6290,8 +6301,9 @@ function IndexPopup() {
                         }
                         try {
                           const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_PASSWORD",
-                            password: password
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             // Get the seed phrase
@@ -9078,198 +9090,6 @@ function IndexPopup() {
 
       {/* Balance Section */}
       <div style={{...styles.balanceContainer, position: 'relative'}}>
-        {/* Security Status Icons - Right side vertical */}
-        {activeWallet === "vault" && multisigPda && (
-          <div style={{
-            position: 'absolute',
-            right: 12,
-            top: '50%',
-            transform: 'translateY(-50%)',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 8,
-            zIndex: 10
-          }}>
-            {/* Geo Icon */}
-            <div 
-              onClick={() => {
-                setEditingWallet(walletAccounts[activeAccountIndex])
-                setView("edit-wallet")
-              }}
-              style={{ 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                width: 28,
-                height: 28,
-                borderRadius: 8,
-                background: securitySettings?.geoEnabled ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.03)',
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                opacity: securitySettings?.geoEnabled ? 0.7 : 0.35
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'scale(1.15)'
-                e.currentTarget.style.opacity = securitySettings?.geoEnabled ? '1' : '0.5'
-                e.currentTarget.style.background = securitySettings?.geoEnabled ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.transform = 'scale(1)'
-                e.currentTarget.style.opacity = securitySettings?.geoEnabled ? '0.7' : '0.35'
-                e.currentTarget.style.background = securitySettings?.geoEnabled ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.03)'
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.geoEnabled ? '#10b981' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="10" r="3"/>
-                <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/>
-              </svg>
-            </div>
-            {/* Bluetooth Icon */}
-            <div 
-              onClick={() => {
-                setEditingWallet(walletAccounts[activeAccountIndex])
-                setView("edit-wallet")
-              }}
-              style={{ 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                width: 28,
-                height: 28,
-                borderRadius: 8,
-                background: securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.1)' : 'rgba(255, 255, 255, 0.03)',
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                opacity: securitySettings?.bluetoothEnabled ? 0.7 : 0.35
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'scale(1.15)'
-                e.currentTarget.style.opacity = securitySettings?.bluetoothEnabled ? '1' : '0.5'
-                e.currentTarget.style.background = securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255, 255, 255, 0.08)'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.transform = 'scale(1)'
-                e.currentTarget.style.opacity = securitySettings?.bluetoothEnabled ? '0.7' : '0.35'
-                e.currentTarget.style.background = securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.1)' : 'rgba(255, 255, 255, 0.03)'
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
-              </svg>
-            </div>
-            {/* WiFi/Mobile Icon */}
-            <div 
-              onClick={() => {
-                setEditingWallet(walletAccounts[activeAccountIndex])
-                setView("edit-wallet")
-              }}
-              style={{ 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                width: 28,
-                height: 28,
-                borderRadius: 8,
-                background: securitySettings?.wifiEnabled ? 'rgba(245, 158, 11, 0.1)' : 'rgba(255, 255, 255, 0.03)',
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                opacity: securitySettings?.wifiEnabled ? 0.7 : 0.35
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'scale(1.15)'
-                e.currentTarget.style.opacity = securitySettings?.wifiEnabled ? '1' : '0.5'
-                e.currentTarget.style.background = securitySettings?.wifiEnabled ? 'rgba(245, 158, 11, 0.2)' : 'rgba(255, 255, 255, 0.08)'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.transform = 'scale(1)'
-                e.currentTarget.style.opacity = securitySettings?.wifiEnabled ? '0.7' : '0.35'
-                e.currentTarget.style.background = securitySettings?.wifiEnabled ? 'rgba(245, 158, 11, 0.1)' : 'rgba(255, 255, 255, 0.03)'
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.wifiEnabled ? '#f59e0b' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
-                <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
-                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
-                <circle cx="12" cy="20" r="1"/>
-              </svg>
-            </div>
-            {/* USB Icon */}
-            <div 
-              onClick={() => {
-                setEditingWallet(walletAccounts[activeAccountIndex])
-                setView("edit-wallet")
-              }}
-              style={{ 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                width: 28,
-                height: 28,
-                borderRadius: 8,
-                background: securitySettings?.usbEnabled ? 'rgba(168, 85, 247, 0.1)' : 'rgba(255, 255, 255, 0.03)',
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                opacity: securitySettings?.usbEnabled ? 0.7 : 0.35
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'scale(1.15)'
-                e.currentTarget.style.opacity = securitySettings?.usbEnabled ? '1' : '0.5'
-                e.currentTarget.style.background = securitySettings?.usbEnabled ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255, 255, 255, 0.08)'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.transform = 'scale(1)'
-                e.currentTarget.style.opacity = securitySettings?.usbEnabled ? '0.7' : '0.35'
-                e.currentTarget.style.background = securitySettings?.usbEnabled ? 'rgba(168, 85, 247, 0.1)' : 'rgba(255, 255, 255, 0.03)'
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.usbEnabled ? '#a855f7' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 18v-6"/>
-                <path d="M8 18v-1"/>
-                <path d="M16 18v-1"/>
-                <rect x="6" y="18" width="12" height="4" rx="1"/>
-                <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
-                <path d="M12 2v6"/>
-              </svg>
-            </div>
-            {/* Biometric Icon (Happy Face) */}
-            <div 
-              onClick={() => {
-                setEditingWallet(walletAccounts[activeAccountIndex])
-                setView("edit-wallet")
-              }}
-              style={{ 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                width: 28,
-                height: 28,
-                borderRadius: 8,
-                background: securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.1)' : 'rgba(255, 255, 255, 0.03)',
-                cursor: 'pointer',
-                transition: 'all 0.2s ease',
-                opacity: securitySettings?.biometricEnabled ? 0.7 : 0.35
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'scale(1.15)'
-                e.currentTarget.style.opacity = securitySettings?.biometricEnabled ? '1' : '0.5'
-                e.currentTarget.style.background = securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.2)' : 'rgba(255, 255, 255, 0.08)'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.transform = 'scale(1)'
-                e.currentTarget.style.opacity = securitySettings?.biometricEnabled ? '0.7' : '0.35'
-                e.currentTarget.style.background = securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.1)' : 'rgba(255, 255, 255, 0.03)'
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.biometricEnabled ? '#ec4899' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10"/>
-                <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
-                <line x1="9" y1="9" x2="9.01" y2="9"/>
-                <line x1="15" y1="9" x2="15.01" y2="9"/>
-              </svg>
-            </div>
-          </div>
-        )}
         {/* Watch Only Badge - Above Total Balance label */}
         {walletAccounts[activeAccountIndex]?.isWatchOnly && (
           <div style={{
@@ -9298,6 +9118,146 @@ function IndexPopup() {
           +${((((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)) + tokens.reduce((sum, token) => sum + (token.value || 0), 0)) * 0.01).toFixed(2)} +1.00%
         </div>
       </div>
+
+      {/* Security Status Icons - Horizontal row above action buttons */}
+      {activeWallet === "vault" && multisigPda && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 8,
+          marginBottom: 14,
+          paddingTop: 2
+        }}>
+          {/* Geo Icon */}
+          <div 
+            onClick={() => {
+              setEditingWallet(walletAccounts[activeAccountIndex])
+              setView("edit-wallet")
+            }}
+            style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              width: 28,
+              height: 28,
+              borderRadius: 8,
+              background: securitySettings?.geoEnabled ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              border: securitySettings?.geoEnabled ? '1px solid rgba(16, 185, 129, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.geoEnabled ? '#10b981' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="10" r="3"/>
+              <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/>
+            </svg>
+          </div>
+          {/* Bluetooth Icon */}
+          <div 
+            onClick={() => {
+              setEditingWallet(walletAccounts[activeAccountIndex])
+              setView("edit-wallet")
+            }}
+            style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              width: 28,
+              height: 28,
+              borderRadius: 8,
+              background: securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              border: securitySettings?.bluetoothEnabled ? '1px solid rgba(59, 130, 246, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+            </svg>
+          </div>
+          {/* WiFi/Mobile Icon */}
+          <div 
+            onClick={() => {
+              setEditingWallet(walletAccounts[activeAccountIndex])
+              setView("edit-wallet")
+            }}
+            style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              width: 28,
+              height: 28,
+              borderRadius: 8,
+              background: securitySettings?.wifiEnabled ? 'rgba(245, 158, 11, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              border: securitySettings?.wifiEnabled ? '1px solid rgba(245, 158, 11, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.wifiEnabled ? '#f59e0b' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+              <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+              <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+              <circle cx="12" cy="20" r="1"/>
+            </svg>
+          </div>
+          {/* USB Icon */}
+          <div 
+            onClick={() => {
+              setEditingWallet(walletAccounts[activeAccountIndex])
+              setView("edit-wallet")
+            }}
+            style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              width: 28,
+              height: 28,
+              borderRadius: 8,
+              background: securitySettings?.usbEnabled ? 'rgba(168, 85, 247, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              border: securitySettings?.usbEnabled ? '1px solid rgba(168, 85, 247, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.usbEnabled ? '#a855f7' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 18v-6"/>
+              <path d="M8 18v-1"/>
+              <path d="M16 18v-1"/>
+              <rect x="6" y="18" width="12" height="4" rx="1"/>
+              <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
+              <path d="M12 2v6"/>
+            </svg>
+          </div>
+          {/* Biometric Icon (Happy Face) */}
+          <div 
+            onClick={() => {
+              setEditingWallet(walletAccounts[activeAccountIndex])
+              setView("edit-wallet")
+            }}
+            style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              width: 28,
+              height: 28,
+              borderRadius: 8,
+              background: securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              border: securitySettings?.biometricEnabled ? '1px solid rgba(236, 72, 153, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.biometricEnabled ? '#ec4899' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
+              <line x1="9" y1="9" x2="9.01" y2="9"/>
+              <line x1="15" y1="9" x2="15.01" y2="9"/>
+            </svg>
+          </div>
+        </div>
+      )}
 
       {/* Action Buttons - Hidden for watch-only wallets */}
       {!walletAccounts[activeAccountIndex]?.isWatchOnly && (

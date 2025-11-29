@@ -6,6 +6,48 @@ import nacl from "tweetnacl"
 
 const storage = new Storage()
 const RPC_URL = "https://api.mainnet-beta.solana.com"
+const API_URL = "https://argus-api-gpcu.onrender.com"
+
+// Server-side password functions
+async function setServerPassword(publicKey: string, password: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_URL}/auth/set-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publicKey, password })
+    })
+    return res.ok
+  } catch (e) {
+    console.error("Failed to set server password:", e)
+    return false
+  }
+}
+
+async function checkServerPassword(publicKey: string): Promise<{ hasPassword: boolean; exists: boolean }> {
+  try {
+    const res = await fetch(`${API_URL}/auth/check/${publicKey}`)
+    if (!res.ok) return { hasPassword: false, exists: false }
+    return await res.json()
+  } catch (e) {
+    console.error("Failed to check server password:", e)
+    return { hasPassword: false, exists: false }
+  }
+}
+
+async function verifyServerPassword(publicKey: string, password: string): Promise<{ success: boolean; hasPassword: boolean }> {
+  try {
+    const res = await fetch(`${API_URL}/auth/verify-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publicKey, password })
+    })
+    const data = await res.json()
+    return { success: data.success, hasPassword: data.hasPassword ?? false }
+  } catch (e) {
+    console.error("Failed to verify server password:", e)
+    return { success: false, hasPassword: false }
+  }
+}
 
 // Session storage helper - clears when browser closes
 const sessionStorage = {
@@ -168,6 +210,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((error) => {
         sendResponse({ success: false, error: error.message })
       })
+    return true
+  }
+
+  // Verify password against SERVER (for security layer operations)
+  if (message.type === "VERIFY_SERVER_PASSWORD") {
+    (async () => {
+      try {
+        const { publicKey, password } = message
+        if (!publicKey || !password) {
+          sendResponse({ success: false, error: "Missing publicKey or password" })
+          return
+        }
+        
+        // First verify locally (to confirm user knows their local password)
+        const localResult = await verifyPassword(password)
+        if (!localResult.success) {
+          sendResponse({ success: false, error: "Incorrect password" })
+          return
+        }
+        
+        // Then verify against server
+        const serverResult = await verifyServerPassword(publicKey, password)
+        if (!serverResult.success && serverResult.hasPassword) {
+          sendResponse({ success: false, error: "This wallet is protected by a different password. Use the original vault password." })
+          return
+        }
+        
+        sendResponse({ success: true })
+      } catch (error: any) {
+        sendResponse({ success: false, error: error.message || "Verification failed" })
+      }
+    })()
     return true
   }
 
@@ -794,6 +868,21 @@ async function importWallet(seedPhrase: string | null, privateKey: string | null
       throw new Error("No seed phrase or private key provided")
     }
     
+    const publicKey = keypair.publicKey.toBase58()
+    
+    // Check if this wallet already has a password set on server (vault protection)
+    const serverCheck = await checkServerPassword(publicKey)
+    if (serverCheck.hasPassword) {
+      // Wallet has existing password - verify it matches
+      const verifyResult = await verifyServerPassword(publicKey, password)
+      if (!verifyResult.success) {
+        throw new Error("This wallet is protected. Please enter the original password used when creating the vault.")
+      }
+    } else {
+      // New wallet or no password - set password on server
+      await setServerPassword(publicKey, password)
+    }
+    
     // Encrypt and store
     const encryptedPrivateKey = await encryptData(
       Buffer.from(keypair.secretKey).toString("base64"),
@@ -809,14 +898,14 @@ async function importWallet(seedPhrase: string | null, privateKey: string | null
     await storage.set("geo_vault_secret", bs58.encode(keypair.secretKey))
     
     await storage.set("encryptedPrivateKey", encryptedPrivateKey)
-    await storage.set("publicKey", keypair.publicKey.toBase58())
+    await storage.set("publicKey", publicKey)
     await storage.set("onboarded", true)
     await sessionStorage.set("locked", true) // Session exists = unlocked
     await sessionStorage.set("sessionKey", password) // Store session key for seed phrase access
     
     return {
       success: true,
-      publicKey: keypair.publicKey.toBase58()
+      publicKey
     }
   } catch (error) {
     console.error("Import wallet error:", error)
@@ -966,6 +1055,9 @@ async function completeOnboarding(username: string, password: string, publicKey:
     await storage.set("onboarded", true)
     await sessionStorage.set("locked", true) // Session exists = unlocked
     await sessionStorage.set("sessionKey", password) // Store session key for seed phrase access
+    
+    // Also set password on server (for security layer protection)
+    await setServerPassword(publicKey, password)
     
     return { success: true }
   } catch (error) {

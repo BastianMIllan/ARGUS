@@ -36,6 +36,9 @@ model User {
   biometricCredentialId String?  // WebAuthn credential ID
   biometricPublicKey  String?   // WebAuthn public key for verification
   
+  // Password hash for server-side verification (prevents attackers from bypassing layers)
+  passwordHash        String?   // bcrypt hash of wallet password
+  
   multisigPda String?
   vaultPda    String?
   createdAt   DateTime @default(now())

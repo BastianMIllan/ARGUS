@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import crypto from 'crypto';
+import bcrypt from 'bcrypt';
 import { Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction, sendAndConfirmTransaction } from '@solana/web3.js';
 import * as multisig from "@sqds/multisig";
 import bs58 from 'bs58';
@@ -1609,6 +1610,101 @@ app.post('/biometric/cancel/:sessionId', (req, res) => {
     const { sessionId } = req.params;
     biometricSessions.delete(sessionId);
     res.json({ success: true });
+});
+
+// ==========================================
+// Server-Side Password Authentication
+// Prevents attackers from bypassing security layers by importing private key
+// ==========================================
+
+const SALT_ROUNDS = 12;
+
+// POST /auth/set-password - Set or update password hash for a wallet
+app.post('/auth/set-password', async (req, res) => {
+    const { publicKey, password } = req.body;
+    
+    if (!publicKey || !password) {
+        return res.status(400).json({ error: "Missing publicKey or password" });
+    }
+    
+    if (password.length < 6) {
+        return res.status(400).json({ error: "Password must be at least 6 characters" });
+    }
+    
+    try {
+        const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
+        
+        await prisma.user.upsert({
+            where: { publicKey },
+            update: { passwordHash },
+            create: {
+                publicKey,
+                latitude: 0,
+                longitude: 0,
+                passwordHash
+            }
+        });
+        
+        console.log(`[AUTH] Password set for ${publicKey}`);
+        res.json({ success: true });
+    } catch (e) {
+        console.error("Auth Error:", e);
+        res.status(500).json({ error: "Failed to set password" });
+    }
+});
+
+// POST /auth/verify-password - Verify password against server hash
+app.post('/auth/verify-password', async (req, res) => {
+    const { publicKey, password } = req.body;
+    
+    if (!publicKey || !password) {
+        return res.status(400).json({ error: "Missing publicKey or password" });
+    }
+    
+    try {
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: { passwordHash: true }
+        });
+        
+        if (!user || !user.passwordHash) {
+            // No password set - this is a new wallet or legacy wallet
+            return res.json({ success: true, hasPassword: false });
+        }
+        
+        const isValid = await bcrypt.compare(password, user.passwordHash);
+        
+        if (isValid) {
+            console.log(`[AUTH] Password verified for ${publicKey}`);
+            res.json({ success: true, hasPassword: true });
+        } else {
+            console.log(`[AUTH] Invalid password attempt for ${publicKey}`);
+            res.status(401).json({ error: "Invalid password", success: false });
+        }
+    } catch (e) {
+        console.error("Auth Error:", e);
+        res.status(500).json({ error: "Failed to verify password" });
+    }
+});
+
+// GET /auth/check/:publicKey - Check if wallet has a password set
+app.get('/auth/check/:publicKey', async (req, res) => {
+    const { publicKey } = req.params;
+    
+    try {
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: { passwordHash: true }
+        });
+        
+        res.json({ 
+            hasPassword: !!(user && user.passwordHash),
+            exists: !!user
+        });
+    } catch (e) {
+        console.error("Auth Error:", e);
+        res.status(500).json({ error: "Failed to check password status" });
+    }
 });
 
 app.listen(PORT, () => {
