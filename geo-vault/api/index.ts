@@ -1105,7 +1105,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 <h1>${session.mode === 'setup' ? 'Register Device' : 'Verify Transaction'}</h1>
                 <p class="subtitle">${session.mode === 'setup' 
                     ? 'Link this device to your wallet for location-based security.' 
-                    : 'Confirm you\\'re on your trusted network.'}</p>
+                    : 'Confirm you are on your trusted network.'}</p>
                 
                 <button class="btn" id="verifyBtn" onclick="verify()">
                     <span class="btn-content" id="btnContent">
@@ -1125,7 +1125,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             <script>
                 const sessionId = '${sessionId}';
                 const mode = '${session.mode}';
-                const expectedBssid = '${session.expectedBssid || ''}';
+                const expectedBssid = '${session.expectedBssid || ""}';
                 
                 async function verify() {
                     const btn = document.getElementById('verifyBtn');
@@ -1193,7 +1193,8 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                         });
                         
                         const sdp = pc.localDescription?.sdp || '';
-                        const ipMatch = sdp.match(/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3})/);
+                        const ipRegex = /([0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3})/;
+                        const ipMatch = sdp.match(ipRegex);
                         if (ipMatch) fingerprint = ipMatch[1];
                         pc.close();
                     } catch (e) {
@@ -1204,10 +1205,10 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                         new TextEncoder().encode(fingerprint + navigator.userAgent + screen.width + screen.height)
                     );
                     const hashArray = Array.from(new Uint8Array(hash));
-                    const bssid = hashArray.slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join(':');
+                    const bssidVal = hashArray.slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join(':');
                     
                     return {
-                        bssid: bssid.toUpperCase(),
+                        bssid: bssidVal.toUpperCase(),
                         ssid: fingerprint ? 'Home Network' : 'Mobile Network'
                     };
                 }
