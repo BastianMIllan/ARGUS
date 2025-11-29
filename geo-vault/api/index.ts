@@ -871,7 +871,7 @@ app.post('/mobile/confirm/:sessionId', (req, res) => {
     session.status = 'verified';
     session.device = { userAgent, bssid, ssid };
     
-    console.log(\`[2FA Mobile] Session ${sessionId} verified. BSSID: ${bssid}, SSID: ${ssid}\`);
+    console.log(`[2FA Mobile] Session ${sessionId} verified. BSSID: ${bssid}, SSID: ${ssid}`);
     res.json({ success: true });
 });
 
@@ -883,5 +883,5 @@ app.post('/mobile/cancel/:sessionId', (req, res) => {
 });
 
 app.listen(PORT, () => {
-    console.log(\`GeoVault API running on port ${PORT}\`);
+    console.log(`GeoVault API running on port ${PORT}`);
 });
