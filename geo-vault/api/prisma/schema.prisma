@@ -19,9 +19,11 @@ model User {
   // Security layers (geo is always on, others optional)
   wifiEnabled     Boolean @default(false)
   wifiBssid       String?
+  wifiSsid        String?
   
   bluetoothEnabled Boolean @default(false)
   bluetoothDeviceId String?
+  bluetoothDeviceName String?
   
   usbEnabled      Boolean @default(false)
   usbVendorId     Int?

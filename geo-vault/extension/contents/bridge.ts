@@ -9,6 +9,41 @@ export const config: PlasmoCSConfig = {
 // Forward messages from inpage to background
 window.addEventListener('message', async (event) => {
   if (event.source !== window) return
+  
+  // Handle Bluetooth device selection from injected script
+  if (event.data?.type === 'ARGUS_BLUETOOTH_DEVICE_SELECTED') {
+    console.log('[Bridge] Bluetooth device selected, forwarding to background:', event.data.device)
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'SET_PENDING_BLUETOOTH_DEVICE',
+        publicKey: event.data.publicKey,
+        walletIndex: event.data.walletIndex,
+        device: event.data.device
+      })
+      console.log('[Bridge] Bluetooth device forwarded successfully')
+    } catch (e) {
+      console.error('[Bridge] Failed to forward Bluetooth device:', e)
+    }
+    return
+  }
+  
+  // Handle USB device selection from injected script (same pattern)
+  if (event.data?.type === 'ARGUS_USB_DEVICE_SELECTED') {
+    console.log('[Bridge] USB device selected, forwarding to background:', event.data.device)
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'SET_PENDING_USB_DEVICE',
+        publicKey: event.data.publicKey,
+        walletIndex: event.data.walletIndex,
+        device: event.data.device
+      })
+      console.log('[Bridge] USB device forwarded successfully')
+    } catch (e) {
+      console.error('[Bridge] Failed to forward USB device:', e)
+    }
+    return
+  }
+  
   if (!event.data || event.data.target !== 'geoargus-content') return
 
   const { type, data, requestId } = event.data

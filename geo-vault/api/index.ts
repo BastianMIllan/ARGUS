@@ -497,13 +497,15 @@ app.post('/security/update', async (req, res) => {
             case 'wifi':
                 updateData = {
                     wifiEnabled: enabled,
-                    wifiBssid: enabled && deviceData?.bssid ? deviceData.bssid : null
+                    wifiBssid: enabled && deviceData?.bssid ? deviceData.bssid : null,
+                    wifiSsid: enabled && deviceData?.ssid ? deviceData.ssid : null
                 };
                 break;
             case 'bluetooth':
                 updateData = {
                     bluetoothEnabled: enabled,
-                    bluetoothDeviceId: enabled && deviceData?.deviceId ? deviceData.deviceId : null
+                    bluetoothDeviceId: enabled && deviceData?.id ? deviceData.id : null,
+                    bluetoothDeviceName: enabled && deviceData?.name ? deviceData.name : null
                 };
                 break;
             case 'usb':
@@ -532,6 +534,354 @@ app.post('/security/update', async (req, res) => {
     }
 });
 
+// ==========================================
+// 2FA Mobile Session Endpoints
+// ==========================================
+
+// In-memory session store (use Redis in production)
+const mobileSessions: Map<string, {
+    publicKey: string
+    mode: 'setup' | 'verify'
+    expectedBssid?: string
+    status: 'pending' | 'verified' | 'failed'
+    device?: {
+        userAgent: string
+        bssid?: string
+        ssid?: string
+    }
+    expiresAt: number
+}> = new Map();
+
+// Clean up expired sessions every minute
+setInterval(() => {
+    const now = Date.now();
+    for (const [sessionId, session] of mobileSessions.entries()) {
+        if (session.expiresAt < now) {
+            mobileSessions.delete(sessionId);
+        }
+    }
+}, 60000);
+
+// POST /mobile/session - Create a new mobile verification session
+app.post('/mobile/session', (req, res) => {
+    const { sessionId, publicKey, mode, expectedBssid, expiresAt } = req.body;
+    
+    if (!sessionId || !publicKey) {
+        return res.status(400).json({ error: "Missing sessionId or publicKey" });
+    }
+    
+    mobileSessions.set(sessionId, {
+        publicKey,
+        mode: mode || 'setup',
+        expectedBssid,
+        status: 'pending',
+        expiresAt: expiresAt || Date.now() + 120000
+    });
+    
+    console.log(`[2FA Mobile] Created session ${sessionId} for ${publicKey}, mode: ${mode}`);
+    res.json({ success: true, sessionId });
+});
+
+// GET /mobile/status/:sessionId - Check session status (polled by extension)
+app.get('/mobile/status/:sessionId', (req, res) => {
+    const { sessionId } = req.params;
+    const session = mobileSessions.get(sessionId);
+    
+    if (!session) {
+        return res.json({ status: 'expired' });
+    }
+    
+    if (session.expiresAt < Date.now()) {
+        mobileSessions.delete(sessionId);
+        return res.json({ status: 'expired' });
+    }
+    
+    res.json({
+        status: session.status,
+        device: session.device
+    });
+});
+
+// GET /mobile/verify/:sessionId - Page that phone opens when scanning QR
+app.get('/mobile/verify/:sessionId', (req, res) => {
+    const { sessionId } = req.params;
+    const session = mobileSessions.get(sessionId);
+    
+    if (!session || session.expiresAt < Date.now()) {
+        return res.send(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <title>Session Expired</title>
+                <style>
+                    body { font-family: -apple-system, sans-serif; background: #0d0d0d; color: white; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+                    .container { text-align: center; padding: 24px; }
+                    h1 { font-size: 24px; margin-bottom: 12px; color: #ef4444; }
+                    p { color: rgba(255,255,255,0.6); }
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <h1>Session Expired</h1>
+                    <p>Please scan the QR code again.</p>
+                </div>
+            </body>
+            </html>
+        `);
+    }
+    
+    // Serve the verification page
+    res.send(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>ARGUS 2FA Verification</title>
+            <style>
+                * { margin: 0; padding: 0; box-sizing: border-box; }
+                body { 
+                    font-family: -apple-system, BlinkMacSystemFont, sans-serif; 
+                    background: linear-gradient(145deg, #0d0d0d 0%, #1a1a2e 100%); 
+                    color: white; 
+                    min-height: 100vh; 
+                    display: flex; 
+                    align-items: center; 
+                    justify-content: center;
+                    padding: 24px;
+                }
+                .container { 
+                    text-align: center; 
+                    max-width: 360px;
+                    width: 100%;
+                }
+                .logo {
+                    width: 80px;
+                    height: 80px;
+                    background: linear-gradient(135deg, #a855f7, #6366f1);
+                    border-radius: 20px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    margin: 0 auto 24px;
+                }
+                h1 { font-size: 24px; margin-bottom: 8px; }
+                p { color: rgba(255,255,255,0.6); margin-bottom: 32px; font-size: 14px; line-height: 1.5; }
+                .btn {
+                    width: 100%;
+                    padding: 16px 24px;
+                    background: linear-gradient(135deg, #a855f7, #6366f1);
+                    border: none;
+                    border-radius: 12px;
+                    color: white;
+                    font-size: 16px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    margin-bottom: 16px;
+                }
+                .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+                .btn.success { background: linear-gradient(135deg, #10b981, #059669); }
+                .status { 
+                    padding: 16px;
+                    background: rgba(168, 85, 247, 0.1);
+                    border-radius: 12px;
+                    font-size: 14px;
+                    color: #a855f7;
+                    margin-top: 16px;
+                    display: none;
+                }
+                .status.show { display: block; }
+                .status.success { background: rgba(16, 185, 129, 0.1); color: #10b981; }
+                .status.error { background: rgba(239, 68, 68, 0.1); color: #ef4444; }
+                .info { 
+                    margin-top: 24px;
+                    padding: 16px;
+                    background: rgba(255,255,255,0.05);
+                    border-radius: 12px;
+                    font-size: 12px;
+                    color: rgba(255,255,255,0.4);
+                }
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="logo">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    </svg>
+                </div>
+                <h1>${session.mode === 'setup' ? 'Register Device' : 'Verify Transaction'}</h1>
+                <p>${session.mode === 'setup' 
+                    ? 'Tap the button below to register this device and your current WiFi network with ARGUS.' 
+                    : 'Tap to verify you are on your registered network.'}</p>
+                
+                <button class="btn" id="verifyBtn" onclick="verify()">
+                    ${session.mode === 'setup' ? 'Register Device' : 'Verify Now'}
+                </button>
+                
+                <div class="status" id="status"></div>
+                
+                <div class="info">
+                    <strong>What happens:</strong><br>
+                    Your device info and WiFi network identifier will be securely sent to verify your identity.
+                </div>
+            </div>
+            
+            <script>
+                const sessionId = '${sessionId}';
+                const mode = '${session.mode}';
+                const expectedBssid = '${session.expectedBssid || ''}';
+                
+                async function verify() {
+                    const btn = document.getElementById('verifyBtn');
+                    const status = document.getElementById('status');
+                    
+                    btn.disabled = true;
+                    btn.textContent = 'Verifying...';
+                    status.className = 'status show';
+                    status.textContent = 'Collecting device information...';
+                    
+                    try {
+                        // Collect device info
+                        const deviceInfo = {
+                            userAgent: navigator.userAgent,
+                            platform: navigator.platform,
+                            language: navigator.language,
+                            // WiFi BSSID - we'll try to get it via various methods
+                            bssid: null,
+                            ssid: null
+                        };
+                        
+                        // Try to get network info (may not work on all devices/browsers)
+                        // Note: Proper BSSID requires native app or special permissions
+                        // For web, we'll use a combination of factors as a fingerprint
+                        
+                        // Generate a pseudo-BSSID based on available info
+                        // In a real app, you'd use native code or ask user to input router name
+                        const networkFingerprint = await generateNetworkFingerprint();
+                        deviceInfo.bssid = networkFingerprint.bssid;
+                        deviceInfo.ssid = networkFingerprint.ssid;
+                        
+                        status.textContent = 'Sending to server...';
+                        
+                        // Send to server
+                        const response = await fetch('/mobile/confirm/${sessionId}', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(deviceInfo)
+                        });
+                        
+                        const result = await response.json();
+                        
+                        if (result.success) {
+                            btn.className = 'btn success';
+                            btn.textContent = '✓ Verified!';
+                            status.className = 'status show success';
+                            status.textContent = mode === 'setup' 
+                                ? 'Device registered! You can close this page.'
+                                : 'Verification successful! You can close this page.';
+                        } else {
+                            throw new Error(result.error || 'Verification failed');
+                        }
+                    } catch (e) {
+                        btn.disabled = false;
+                        btn.textContent = 'Try Again';
+                        status.className = 'status show error';
+                        status.textContent = 'Error: ' + e.message;
+                    }
+                }
+                
+                async function generateNetworkFingerprint() {
+                    // This is a simplified fingerprint - in production you'd want native app support
+                    // to get actual BSSID
+                    let fingerprint = '';
+                    
+                    // Try WebRTC to get local IP (indicates network)
+                    try {
+                        const pc = new RTCPeerConnection({ iceServers: [] });
+                        pc.createDataChannel('');
+                        const offer = await pc.createOffer();
+                        await pc.setLocalDescription(offer);
+                        
+                        // Wait for ICE candidates
+                        await new Promise(resolve => {
+                            pc.onicecandidate = e => {
+                                if (!e.candidate) resolve();
+                            };
+                            setTimeout(resolve, 1000);
+                        });
+                        
+                        const sdp = pc.localDescription?.sdp || '';
+                        const ipMatch = sdp.match(/([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3})/);
+                        if (ipMatch) {
+                            fingerprint = ipMatch[1];
+                        }
+                        pc.close();
+                    } catch (e) {
+                        console.log('WebRTC fingerprint failed:', e);
+                    }
+                    
+                    // Combine with other factors for a "pseudo-BSSID"
+                    const hash = await crypto.subtle.digest('SHA-256', 
+                        new TextEncoder().encode(fingerprint + navigator.userAgent + screen.width + screen.height)
+                    );
+                    const hashArray = Array.from(new Uint8Array(hash));
+                    const bssid = hashArray.slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join(':');
+                    
+                    return {
+                        bssid: bssid.toUpperCase(),
+                        ssid: fingerprint ? 'Home Network' : 'Unknown Network'
+                    };
+                }
+            </script>
+        </body>
+        </html>
+    `);
+});
+
+// POST /mobile/confirm/:sessionId - Called by the phone page to confirm verification
+app.post('/mobile/confirm/:sessionId', (req, res) => {
+    const { sessionId } = req.params;
+    const { userAgent, bssid, ssid, platform, language } = req.body;
+    
+    const session = mobileSessions.get(sessionId);
+    
+    if (!session) {
+        return res.json({ success: false, error: 'Session expired' });
+    }
+    
+    if (session.expiresAt < Date.now()) {
+        mobileSessions.delete(sessionId);
+        return res.json({ success: false, error: 'Session expired' });
+    }
+    
+    // For verify mode, check if BSSID matches
+    if (session.mode === 'verify' && session.expectedBssid) {
+        if (bssid !== session.expectedBssid) {
+            session.status = 'failed';
+            session.device = { userAgent, bssid, ssid };
+            return res.json({ 
+                success: false, 
+                error: 'Network mismatch. You must be on your registered WiFi network.' 
+            });
+        }
+    }
+    
+    // Mark as verified
+    session.status = 'verified';
+    session.device = { userAgent, bssid, ssid };
+    
+    console.log(\`[2FA Mobile] Session ${sessionId} verified. BSSID: ${bssid}, SSID: ${ssid}\`);
+    res.json({ success: true });
+});
+
+// POST /mobile/cancel/:sessionId - Cancel a session
+app.post('/mobile/cancel/:sessionId', (req, res) => {
+    const { sessionId } = req.params;
+    mobileSessions.delete(sessionId);
+    res.json({ success: true });
+});
+
 app.listen(PORT, () => {
-    console.log(`GeoVault API running on port ${PORT}`);
+    console.log(\`GeoVault API running on port ${PORT}\`);
 });

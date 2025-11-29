@@ -56,7 +56,18 @@ interface PendingUsbDevice {
   timestamp: number
 }
 
+interface PendingBluetoothDevice {
+  publicKey: string
+  walletIndex: number
+  device: {
+    id: string
+    name: string
+  }
+  timestamp: number
+}
+
 let pendingUsbDevice: PendingUsbDevice | null = null
+let pendingBluetoothDevice: PendingBluetoothDevice | null = null
 
 // Listen for extension installation
 chrome.runtime.onInstalled.addListener(async (details) => {
@@ -187,6 +198,70 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "CLEAR_PENDING_USB_DEVICE") {
     pendingUsbDevice = null
+    sendResponse({ success: true })
+    return true
+  }
+
+  // Bluetooth Device Selection handlers (from content script bridge)
+  if (message.type === "SET_PENDING_BLUETOOTH_DEVICE") {
+    pendingBluetoothDevice = {
+      publicKey: message.publicKey,
+      walletIndex: message.walletIndex ?? 0,
+      device: message.device,
+      timestamp: Date.now()
+    }
+    console.log("[Background] Stored pending Bluetooth device:", pendingBluetoothDevice)
+    sendResponse({ success: true })
+    return true
+  }
+
+  // Bluetooth Device handlers - relay messages between tabs and popup
+  if (message.type === "BLUETOOTH_DEVICE_CONFIGURED") {
+    // Broadcast to all extension views (popup will pick it up when reopened)
+    console.log("[Background] Bluetooth device configured:", message.device)
+    // Store in session for popup to check when reopened
+    chrome.storage.session.set({
+      pendingBluetoothDevice: {
+        publicKey: message.publicKey,
+        device: message.device,
+        timestamp: Date.now()
+      }
+    })
+    sendResponse({ success: true })
+    return true
+  }
+
+  if (message.type === "BLUETOOTH_VERIFIED") {
+    // Relay verification result to popup
+    console.log("[Background] Bluetooth verification result:", message.success)
+    // Broadcast to all extension views
+    chrome.runtime.sendMessage({
+      type: "BLUETOOTH_VERIFIED",
+      publicKey: message.publicKey,
+      device: message.device,
+      success: message.success,
+      error: message.error
+    }).catch(() => {
+      // Popup might not be open, that's fine
+    })
+    sendResponse({ success: true })
+    return true
+  }
+
+  if (message.type === "GET_PENDING_BLUETOOTH_DEVICE") {
+    console.log("[Background] GET_PENDING_BLUETOOTH_DEVICE called, pendingBluetoothDevice:", pendingBluetoothDevice)
+    if (pendingBluetoothDevice && (Date.now() - pendingBluetoothDevice.timestamp) < 60000) {
+      sendResponse({ success: true, data: pendingBluetoothDevice })
+      // Clear it after reading
+      pendingBluetoothDevice = null
+    } else {
+      sendResponse({ success: false })
+    }
+    return true
+  }
+
+  if (message.type === "CLEAR_PENDING_BLUETOOTH_DEVICE") {
+    pendingBluetoothDevice = null
     sendResponse({ success: true })
     return true
   }
@@ -1075,6 +1150,19 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
     }
     console.log("[Background] Stored pending USB device from external:", pendingUsbDevice)
     // User will reopen the extension manually to see the confirmation
+    sendResponse({ success: true })
+    return true
+  }
+
+  if (message.type === "SET_PENDING_BLUETOOTH_DEVICE") {
+    // Store pending Bluetooth device in memory (same as USB)
+    pendingBluetoothDevice = {
+      publicKey: message.publicKey,
+      walletIndex: message.walletIndex ?? 0,
+      device: message.device,
+      timestamp: Date.now()
+    }
+    console.log("[Background] Stored pending Bluetooth device from external:", pendingBluetoothDevice)
     sendResponse({ success: true })
     return true
   }

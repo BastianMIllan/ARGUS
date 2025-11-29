@@ -63,6 +63,7 @@
         "resources": [
           "tabs/approval/*",
           "tabs/usb-setup/*",
+          "tabs/bluetooth-setup/*",
           "tabs/onboarding/*",
           "assets/*"
         ],

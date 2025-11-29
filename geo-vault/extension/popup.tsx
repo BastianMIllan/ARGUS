@@ -478,7 +478,9 @@ function IndexPopup() {
     geoEnabled: boolean
     geoRange: number
     wifiEnabled: boolean
+    wifiDevice: { bssid: string; ssid: string; userAgent: string } | null  // 2FA Mobile with WiFi
     bluetoothEnabled: boolean
+    bluetoothDevice: { id: string; name: string } | null
     usbEnabled: boolean
     usbDevice: { vendorId: number; productId: number; serialNumber: string; productName: string } | null
   } | null>(null)
@@ -488,14 +490,49 @@ function IndexPopup() {
   const [vaultRules, setVaultRules] = useState({
     geoEnabled: true,
     geoRange: 0.5, // km
-    wifiEnabled: false, // Coming soon
-    bluetoothEnabled: false, // Coming soon
+    wifiEnabled: false,
+    wifiDevice: null as { bssid: string; ssid: string; userAgent: string } | null,
+    bluetoothEnabled: false,
+    bluetoothDevice: null as { id: string; name: string } | null,
     usbEnabled: false,
     usbDevice: null as { vendorId: number; productId: number; serialNumber: string; productName: string } | null
   })
   const [showUsbPicker, setShowUsbPicker] = useState(false)
   const [availableUsbDevices, setAvailableUsbDevices] = useState<USBDevice[]>([])
   const [confirmModal, setConfirmModal] = useState<{ show: boolean; title: string; message: string; onConfirm: (password?: string) => void; confirmText?: string; danger?: boolean; requirePassword?: boolean; iconType?: 'shield' | 'usb' | 'warning'; highlightText?: string }>({ show: false, title: '', message: '', onConfirm: () => {} })
+  const [successModal, setSuccessModal] = useState<{ show: boolean; deviceName: string; type: 'enabled' | 'disabled'; deviceType?: 'usb' | 'bluetooth' | 'mobile' }>({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' })
+  const [usbErrorModal, setUsbErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
+  const [bluetoothErrorModal, setBluetoothErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
+  // 2FA Mobile QR Modal
+  const [mobileQRModal, setMobileQRModal] = useState<{
+    show: boolean
+    mode: 'setup' | 'verify'
+    sessionId: string | null
+    qrData: string | null
+    status: 'pending' | 'verified' | 'failed' | 'expired'
+    publicKey: string | null
+  }>({
+    show: false,
+    mode: 'setup',
+    sessionId: null,
+    qrData: null,
+    status: 'pending',
+    publicKey: null
+  })
+  // Transaction Verification Modal with animated beams
+  const [txVerificationModal, setTxVerificationModal] = useState<{
+    show: boolean;
+    enabledLayers: { geo: boolean; usb: boolean; wifi: boolean; bluetooth: boolean };
+    completedLayers: { geo: boolean; usb: boolean; wifi: boolean; bluetooth: boolean };
+    currentLayer: 'geo' | 'usb' | 'wifi' | 'bluetooth' | 'proposal' | 'approval' | 'execute' | 'done' | null;
+    error: string | null;
+  }>({
+    show: false,
+    enabledLayers: { geo: true, usb: false, wifi: false, bluetooth: false },
+    completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
+    currentLayer: null,
+    error: null
+  })
   const [confirmPassword, setConfirmPassword] = useState("")
   const [confirmPasswordError, setConfirmPasswordError] = useState("")
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -606,8 +643,147 @@ function IndexPopup() {
       }).catch(err => {
         console.log('[USB] Error checking for pending USB:', err)
       })
+
+      // Also check for pending Bluetooth device on popup open
+      chrome.runtime.sendMessage({ type: 'GET_PENDING_BLUETOOTH_DEVICE' }).then(response => {
+        if (response?.success && response?.data) {
+          const pendingBt = response.data
+          console.log('[Bluetooth] Found pending Bluetooth device on popup open:', pendingBt)
+          
+          // Find the wallet that matches this public key
+          const walletToEdit = walletAccounts.find(w => w.publicKey === pendingBt.publicKey)
+          
+          if (walletToEdit) {
+            console.log('[Bluetooth] Navigating to edit-wallet for:', walletToEdit.name)
+            
+            // Set up the editing wallet and navigate to edit-wallet view
+            setEditingWallet(walletToEdit)
+            setEditWalletName(walletToEdit.name)
+            setShowEditPrivateKey(false)
+            setView('edit-wallet')
+            
+            // Show password confirmation modal directly
+            setTimeout(() => {
+              setConfirmPassword("")
+              setConfirmPasswordError("")
+              setConfirmModal({
+                show: true,
+                title: 'Enable Bluetooth',
+                message: 'Enter your password to enable this Bluetooth device as a security layer.',
+                highlightText: pendingBt.device.name,
+                iconType: 'shield',
+                confirmText: 'Enable',
+                danger: false,
+                requirePassword: true,
+                onConfirm: async (password?: string) => {
+                  if (!password) {
+                    setConfirmPasswordError("Password is required")
+                    return
+                  }
+                  try {
+                    const verifyResponse = await chrome.runtime.sendMessage({
+                      type: "VERIFY_PASSWORD",
+                      password: password
+                    })
+                    if (verifyResponse.success) {
+                      setUpdatingSecurityLayer('bluetooth')
+                      await updateSecurityLayer(pendingBt.publicKey, 'bluetooth', true, pendingBt.device)
+                      setSecuritySettings(prev => prev ? { ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device } : null)
+                      setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                      setSuccessModal({ show: true, deviceName: pendingBt.device.name || 'Bluetooth Device', type: 'enabled', deviceType: 'bluetooth' })
+                      setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                    } else {
+                      setConfirmPasswordError("Incorrect password")
+                    }
+                  } catch (error: any) {
+                    setConfirmPasswordError(error.message || "Failed to update")
+                  } finally {
+                    setUpdatingSecurityLayer(null)
+                  }
+                }
+              })
+            }, 100)
+          } else {
+            console.log('[Bluetooth] Could not find wallet with publicKey:', pendingBt.publicKey)
+          }
+        }
+      }).catch(err => {
+        console.log('[Bluetooth] Error checking for pending Bluetooth:', err)
+      })
     }
   }, [walletAccounts, view])
+
+  // Poll for 2FA Mobile session status when QR modal is open
+  useEffect(() => {
+    if (!mobileQRModal.show || !mobileQRModal.sessionId || mobileQRModal.status !== 'pending') {
+      return
+    }
+    
+    let isCancelled = false
+    const pollInterval = setInterval(async () => {
+      if (isCancelled) return
+      
+      try {
+        const { checkMobileSession } = await import('./utils/qr-verify')
+        const result = await checkMobileSession(mobileQRModal.sessionId!)
+        
+        if (isCancelled) return
+        
+        if (result.status === 'verified' && result.device) {
+          setMobileQRModal(prev => ({ ...prev, status: 'verified' }))
+          
+          // Save the device to security settings
+          if (mobileQRModal.publicKey) {
+            setUpdatingSecurityLayer('wifi')
+            await updateSecurityLayer(mobileQRModal.publicKey, 'wifi', true, {
+              bssid: result.device.bssid || 'unknown',
+              ssid: result.device.ssid || 'WiFi Network',
+              userAgent: result.device.userAgent
+            })
+            setSecuritySettings(prev => prev ? { 
+              ...prev, 
+              wifiEnabled: true, 
+              wifiDevice: {
+                bssid: result.device!.bssid || 'unknown',
+                ssid: result.device!.ssid || 'WiFi Network',
+                userAgent: result.device!.userAgent
+              }
+            } : null)
+            setUpdatingSecurityLayer(null)
+            
+            // Show success and close modal
+            setTimeout(() => {
+              setMobileQRModal(prev => ({ ...prev, show: false }))
+              setSuccessModal({ 
+                show: true, 
+                deviceName: result.device!.ssid || '2FA Mobile', 
+                type: 'enabled', 
+                deviceType: 'mobile' 
+              })
+              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+            }, 1000)
+          }
+        } else if (result.status === 'failed') {
+          setMobileQRModal(prev => ({ ...prev, status: 'failed' }))
+        }
+      } catch (e) {
+        console.error('Error polling mobile session:', e)
+      }
+    }, 2000) // Poll every 2 seconds
+    
+    // Timeout after 2 minutes
+    const timeout = setTimeout(() => {
+      if (!isCancelled) {
+        setMobileQRModal(prev => prev.status === 'pending' ? { ...prev, status: 'expired' } : prev)
+      }
+    }, 120000)
+    
+    return () => {
+      isCancelled = true
+      clearInterval(pollInterval)
+      clearTimeout(timeout)
+    }
+  }, [mobileQRModal.show, mobileQRModal.sessionId, mobileQRModal.status, mobileQRModal.publicKey])
 
   // Load vault data and security settings when entering edit-wallet view
   useEffect(() => {
@@ -682,8 +858,10 @@ function IndexPopup() {
                     await updateSecurityLayer(pendingUsb.publicKey, 'usb', true, pendingUsb.device)
                     setSecuritySettings(prev => prev ? { ...prev, usbEnabled: true, usbDevice: pendingUsb.device } : null)
                     setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                    setStatus("USB key enabled!")
-                    setTimeout(() => setStatus(""), 2000)
+                    // Show beautiful success modal
+                    setSuccessModal({ show: true, deviceName: pendingUsb.device.productName || 'USB Device', type: 'enabled', deviceType: 'usb' })
+                    // Auto-close after 3 seconds
+                    setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
                   } else {
                     setConfirmPasswordError("Incorrect password")
                   }
@@ -698,6 +876,60 @@ function IndexPopup() {
         }
       }).catch(err => {
         console.log('No pending USB device:', err)
+      })
+
+      // Check for pending Bluetooth device setup (from when popup closed during Bluetooth picker)
+      chrome.runtime.sendMessage({ type: 'GET_PENDING_BLUETOOTH_DEVICE' }).then(response => {
+        if (response?.success && response?.data) {
+          const pendingBt = response.data
+          // Only process if it's for the same wallet
+          if (pendingBt.publicKey === editingWallet.publicKey) {
+            console.log('[Bluetooth] Found pending Bluetooth device:', pendingBt.device)
+            
+            // Show password confirmation modal (like USB)
+            setConfirmPassword("")
+            setConfirmPasswordError("")
+            setConfirmModal({
+              show: true,
+              title: 'Enable Bluetooth',
+              message: 'Enter your password to enable this Bluetooth device as a security layer.',
+              highlightText: pendingBt.device.name,
+              iconType: 'shield',
+              confirmText: 'Enable',
+              danger: false,
+              requirePassword: true,
+              onConfirm: async (password?: string) => {
+                if (!password) {
+                  setConfirmPasswordError("Password is required")
+                  return
+                }
+                try {
+                  const verifyResponse = await chrome.runtime.sendMessage({
+                    type: "VERIFY_PASSWORD",
+                    password: password
+                  })
+                  if (verifyResponse.success) {
+                    setUpdatingSecurityLayer('bluetooth')
+                    await updateSecurityLayer(pendingBt.publicKey, 'bluetooth', true, pendingBt.device)
+                    setSecuritySettings(prev => prev ? { ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device } : null)
+                    setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                    // Show success modal
+                    setSuccessModal({ show: true, deviceName: pendingBt.device.name || 'Bluetooth Device', type: 'enabled', deviceType: 'bluetooth' })
+                    setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                  } else {
+                    setConfirmPasswordError("Incorrect password")
+                  }
+                } catch (error: any) {
+                  setConfirmPasswordError(error.message || "Failed to update")
+                } finally {
+                  setUpdatingSecurityLayer(null)
+                }
+              }
+            })
+          }
+        }
+      }).catch(err => {
+        console.log('No pending Bluetooth device:', err)
       })
     }
   }, [view, editingWallet])
@@ -1280,6 +1512,7 @@ function IndexPopup() {
       geoRange: 0.5,
       wifiEnabled: false,
       bluetoothEnabled: false,
+      bluetoothDevice: null,
       usbEnabled: false,
       usbDevice: null
     })
@@ -1293,6 +1526,7 @@ function IndexPopup() {
         geoRange: 0.5,
         wifiEnabled: false,
         bluetoothEnabled: false,
+        bluetoothDevice: null,
         usbEnabled: false,
         usbDevice: null
       })
@@ -1328,6 +1562,34 @@ function IndexPopup() {
     }
   }
 
+  // Verify USB device is connected (for transaction approval)
+  const verifyUsbDevice = async (settings: typeof securitySettings): Promise<boolean> => {
+    if (!settings?.usbEnabled || !settings?.usbDevice) return true // USB not required
+    
+    try {
+      // Get all connected USB devices the browser has permission for
+      const devices = await navigator.usb.getDevices()
+      
+      // Check if the registered device is connected
+      const requiredDevice = {
+        vendorId: settings.usbDevice.vendorId,
+        productId: settings.usbDevice.productId,
+        serialNumber: settings.usbDevice.serialNumber
+      }
+      
+      const isConnected = devices.some(device => 
+        device.vendorId === requiredDevice.vendorId &&
+        device.productId === requiredDevice.productId &&
+        (requiredDevice.serialNumber ? device.serialNumber === requiredDevice.serialNumber : true)
+      )
+      
+      return isConnected
+    } catch (e) {
+      console.error('USB verification failed:', e)
+      return false
+    }
+  }
+
   const handleTransfer = async () => {
     if (!wallet) return
     setIsLoading(true)
@@ -1339,6 +1601,101 @@ function IndexPopup() {
           setStatus("Transfer Complete!")
       } else {
           if (!multisigPda || !vaultPda) throw new Error("Vault not initialized")
+
+          // === SECURITY LAYER VERIFICATION ===
+          // All checks happen BEFORE creating proposal (to avoid wasting gas)
+          
+          // Layer 1: Geo-Location (MANDATORY - always on, cannot be disabled)
+          setStatus("Verifying Geo-Location...")
+          const location = await getBrowserLocation()
+          console.log("[Security] ✓ Location acquired:", location.latitude.toFixed(4), location.longitude.toFixed(4))
+          
+          // Layer 2: USB Key (optional, if enabled)
+          if (securitySettings?.usbEnabled && securitySettings?.usbDevice) {
+            setStatus("Verifying USB security key...")
+            const usbConnected = await verifyUsbDevice(securitySettings)
+            if (!usbConnected) {
+              setIsLoading(false)
+              setStatus("")
+              setUsbErrorModal({ 
+                show: true, 
+                deviceName: securitySettings.usbDevice.productName || 'USB Device' 
+              })
+              return
+            }
+            console.log("[Security] ✓ USB key verified")
+          }
+          
+          // Layer 3: Bluetooth (optional, if enabled)
+          if (securitySettings?.bluetoothEnabled && securitySettings?.bluetoothDevice) {
+            setStatus("Verifying Bluetooth device...")
+            try {
+              const expectedDeviceName = securitySettings.bluetoothDevice.name
+              const expectedDeviceId = securitySettings.bluetoothDevice.id
+              
+              // Get the current active tab
+              const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+              
+              if (!tab?.id || tab.url?.startsWith('chrome://') || tab.url?.startsWith('chrome-extension://') || tab.url?.startsWith('about:')) {
+                throw new Error("Please navigate to a regular webpage to verify Bluetooth")
+              }
+              
+              // Inject script that requests Bluetooth device selection
+              const results = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: async (expectedName: string, expectedId: string) => {
+                  try {
+                    if (!navigator.bluetooth) {
+                      return { success: false, error: 'Bluetooth not supported' }
+                    }
+                    
+                    const device = await navigator.bluetooth.requestDevice({
+                      acceptAllDevices: true
+                    })
+                    
+                    // Check if selected device matches
+                    const nameMatch = device.name === expectedName
+                    const idMatch = device.id === expectedId
+                    
+                    if (nameMatch || idMatch) {
+                      return { success: true, deviceName: device.name }
+                    } else {
+                      return { success: false, error: `Wrong device. Expected "${expectedName}" but got "${device.name}"` }
+                    }
+                  } catch (e: any) {
+                    if (e.name === 'NotFoundError') {
+                      return { success: false, error: 'cancelled' }
+                    }
+                    return { success: false, error: e.message }
+                  }
+                },
+                args: [expectedDeviceName, expectedDeviceId]
+              })
+              
+              const result = results[0]?.result
+              
+              if (!result || !result.success) {
+                if (result?.error === 'cancelled') {
+                  setIsLoading(false)
+                  setStatus("")
+                  return // User cancelled, don't show error modal
+                }
+                throw new Error(result?.error || "Bluetooth verification failed")
+              }
+              
+              console.log("[Security] ✓ Bluetooth device verified:", result.deviceName)
+            } catch (error: any) {
+              setIsLoading(false)
+              setStatus("")
+              setBluetoothErrorModal({ 
+                show: true, 
+                deviceName: securitySettings.bluetoothDevice.name || 'Bluetooth Device' 
+              })
+              return
+            }
+          }
+
+          // [Future layers: WiFi would go here]
 
           const multisigKey = new PublicKey(multisigPda)
           const vaultKey = new PublicKey(vaultPda)
@@ -1357,12 +1714,10 @@ function IndexPopup() {
           console.log("⏱️ Waiting 2 seconds for RPC to sync proposal...")
           await new Promise(resolve => setTimeout(resolve, 2000))
 
-          setStatus("2/3: Verifying Location & GPS Approval...")
-          // Get Real Location
-          const location = await getBrowserLocation()
-          
-          // Server approves (only signature needed with threshold=1)
+          // Server validates geo-fence and approves if within range
+          setStatus("2/3: Server Approval...")
           await requestServerApproval(multisigPda, wallet.publicKey.toBase58(), txIndex.toString(), location)
+          console.log("[Security] ✓ Server approved (geo-fence verified)")
           
           setStatus("3/3: Executing Transaction...")
           await executeProposal(connection, wallet, multisigKey, txIndex)
@@ -1698,6 +2053,481 @@ function IndexPopup() {
                 >
                   {confirmModal.confirmText || 'Confirm'}
                 </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Transaction Verification Modal with Animated Beams */}
+        {txVerificationModal.show && (
+          <>
+            <style>
+              {`
+                @keyframes txModalFadeIn {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
+                @keyframes txModalScaleIn {
+                  from { opacity: 0; transform: scale(0.9); }
+                  to { opacity: 1; transform: scale(1); }
+                }
+                @keyframes beamFlow {
+                  0% { stroke-dashoffset: 100; opacity: 0.3; }
+                  50% { opacity: 1; }
+                  100% { stroke-dashoffset: 0; opacity: 0.3; }
+                }
+                @keyframes beamFlowReverse {
+                  0% { stroke-dashoffset: 0; opacity: 0.3; }
+                  50% { opacity: 1; }
+                  100% { stroke-dashoffset: -100; opacity: 0.3; }
+                }
+                @keyframes beamPulse {
+                  0%, 100% { opacity: 0.2; }
+                  50% { opacity: 0.8; }
+                }
+                @keyframes nodeGlow {
+                  0%, 100% { box-shadow: 0 0 0 rgba(16, 185, 129, 0); }
+                  50% { box-shadow: 0 0 20px rgba(16, 185, 129, 0.5); }
+                }
+                @keyframes checkPop {
+                  0% { transform: scale(0); }
+                  50% { transform: scale(1.2); }
+                  100% { transform: scale(1); }
+                }
+                @keyframes spinPulse {
+                  0% { transform: rotate(0deg); }
+                  100% { transform: rotate(360deg); }
+                }
+                @keyframes successBurst {
+                  0% { transform: scale(0.8); opacity: 0; }
+                  50% { transform: scale(1.1); opacity: 1; }
+                  100% { transform: scale(1); opacity: 1; }
+                }
+              `}
+            </style>
+            <div style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.92)',
+              backdropFilter: 'blur(20px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 9999,
+              animation: 'txModalFadeIn 0.3s ease-out forwards'
+            }}>
+              <div style={{
+                background: 'linear-gradient(180deg, #0d1117 0%, #0a0f14 100%)',
+                borderRadius: 24,
+                padding: '28px 24px',
+                width: '92%',
+                maxWidth: 340,
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                animation: 'txModalScaleIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+              }}>
+                {/* Title */}
+                <div style={{ textAlign: 'center', marginBottom: 24 }}>
+                  <h3 style={{
+                    fontSize: 16,
+                    fontWeight: 600,
+                    color: '#fff',
+                    margin: '0 0 4px 0'
+                  }}>
+                    {txVerificationModal.currentLayer === 'done' ? 'Transaction Complete' : 'Verifying Transaction'}
+                  </h3>
+                  <p style={{
+                    fontSize: 12,
+                    color: 'rgba(255, 255, 255, 0.4)',
+                    margin: 0
+                  }}>
+                    {txVerificationModal.currentLayer === 'done' 
+                      ? 'All security checks passed'
+                      : 'Authenticating security layers'}
+                  </p>
+                </div>
+
+                {/* Animated Beam Visualization */}
+                <div style={{
+                  position: 'relative',
+                  height: 200,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: 20
+                }}>
+                  {/* SVG for beams */}
+                  <svg
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                      overflow: 'visible'
+                    }}
+                    viewBox="0 0 300 200"
+                    preserveAspectRatio="xMidYMid meet"
+                  >
+                    <defs>
+                      <linearGradient id="beamGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#10b981" stopOpacity="0" />
+                        <stop offset="50%" stopColor="#10b981" stopOpacity="1" />
+                        <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
+                      </linearGradient>
+                      <linearGradient id="beamGradientGray" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#6b7280" stopOpacity="0" />
+                        <stop offset="50%" stopColor="#6b7280" stopOpacity="0.3" />
+                        <stop offset="100%" stopColor="#6b7280" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+
+                    {/* Left side beams (Geo & USB) */}
+                    {/* Geo beam - top left to center */}
+                    {txVerificationModal.enabledLayers.geo && (
+                      <path
+                        d={`M 45 55 Q 100 55 150 100`}
+                        fill="none"
+                        stroke={txVerificationModal.completedLayers.geo ? '#10b981' : (txVerificationModal.currentLayer === 'geo' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
+                        strokeWidth="2"
+                        strokeDasharray={txVerificationModal.currentLayer === 'geo' ? "10 5" : "none"}
+                        style={{
+                          animation: txVerificationModal.currentLayer === 'geo' ? 'beamFlow 1.5s linear infinite' : 'none',
+                          filter: txVerificationModal.completedLayers.geo ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
+                        }}
+                      />
+                    )}
+                    
+                    {/* USB beam - bottom left to center */}
+                    {txVerificationModal.enabledLayers.usb && (
+                      <path
+                        d={`M 45 145 Q 100 145 150 100`}
+                        fill="none"
+                        stroke={txVerificationModal.completedLayers.usb ? '#10b981' : (txVerificationModal.currentLayer === 'usb' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
+                        strokeWidth="2"
+                        strokeDasharray={txVerificationModal.currentLayer === 'usb' ? "10 5" : "none"}
+                        style={{
+                          animation: txVerificationModal.currentLayer === 'usb' ? 'beamFlow 1.5s linear infinite' : 'none',
+                          filter: txVerificationModal.completedLayers.usb ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
+                        }}
+                      />
+                    )}
+
+                    {/* Right side beams (WiFi & Bluetooth) */}
+                    {/* WiFi beam - center to top right */}
+                    {txVerificationModal.enabledLayers.wifi && (
+                      <path
+                        d={`M 150 100 Q 200 55 255 55`}
+                        fill="none"
+                        stroke={txVerificationModal.completedLayers.wifi ? '#10b981' : (txVerificationModal.currentLayer === 'wifi' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
+                        strokeWidth="2"
+                        strokeDasharray={txVerificationModal.currentLayer === 'wifi' ? "10 5" : "none"}
+                        style={{
+                          animation: txVerificationModal.currentLayer === 'wifi' ? 'beamFlowReverse 1.5s linear infinite' : 'none',
+                          filter: txVerificationModal.completedLayers.wifi ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
+                        }}
+                      />
+                    )}
+
+                    {/* Bluetooth beam - center to bottom right */}
+                    {txVerificationModal.enabledLayers.bluetooth && (
+                      <path
+                        d={`M 150 100 Q 200 145 255 145`}
+                        fill="none"
+                        stroke={txVerificationModal.completedLayers.bluetooth ? '#10b981' : (txVerificationModal.currentLayer === 'bluetooth' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
+                        strokeWidth="2"
+                        strokeDasharray={txVerificationModal.currentLayer === 'bluetooth' ? "10 5" : "none"}
+                        style={{
+                          animation: txVerificationModal.currentLayer === 'bluetooth' ? 'beamFlowReverse 1.5s linear infinite' : 'none',
+                          filter: txVerificationModal.completedLayers.bluetooth ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
+                        }}
+                      />
+                    )}
+                  </svg>
+
+                  {/* Node circles */}
+                  {/* Top Left - Geo */}
+                  {txVerificationModal.enabledLayers.geo && (
+                    <div style={{
+                      position: 'absolute',
+                      left: 15,
+                      top: 30,
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      background: txVerificationModal.completedLayers.geo 
+                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
+                        : 'rgba(255, 255, 255, 0.03)',
+                      border: `2px solid ${txVerificationModal.completedLayers.geo ? '#10b981' : (txVerificationModal.currentLayer === 'geo' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      animation: txVerificationModal.currentLayer === 'geo' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
+                      transition: 'all 0.3s ease'
+                    }}>
+                      {txVerificationModal.completedLayers.geo ? (
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'geo' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
+                          <circle cx="12" cy="10" r="3"/>
+                          <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 10-16 0c0 3 2.7 6.9 8 11.7z"/>
+                        </svg>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Bottom Left - USB */}
+                  {txVerificationModal.enabledLayers.usb && (
+                    <div style={{
+                      position: 'absolute',
+                      left: 15,
+                      bottom: 30,
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      background: txVerificationModal.completedLayers.usb 
+                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
+                        : 'rgba(255, 255, 255, 0.03)',
+                      border: `2px solid ${txVerificationModal.completedLayers.usb ? '#10b981' : (txVerificationModal.currentLayer === 'usb' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      animation: txVerificationModal.currentLayer === 'usb' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
+                      transition: 'all 0.3s ease'
+                    }}>
+                      {txVerificationModal.completedLayers.usb ? (
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'usb' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
+                          <path d="M12 18v-6"/>
+                          <path d="M8 18v-1"/>
+                          <path d="M16 18v-1"/>
+                          <rect x="6" y="18" width="12" height="4" rx="1"/>
+                          <circle cx="12" cy="8" r="2"/>
+                          <path d="M12 2v4"/>
+                        </svg>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Center - ARGUS Logo */}
+                  <div style={{
+                    width: 64,
+                    height: 64,
+                    borderRadius: '50%',
+                    background: txVerificationModal.currentLayer === 'done'
+                      ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.3) 0%, rgba(16, 185, 129, 0.1) 100%)'
+                      : 'linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 100%)',
+                    border: `2px solid ${txVerificationModal.currentLayer === 'done' ? '#10b981' : 'rgba(255, 255, 255, 0.15)'}`,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: txVerificationModal.currentLayer === 'done' 
+                      ? '0 0 40px rgba(16, 185, 129, 0.4)' 
+                      : '0 8px 32px rgba(0, 0, 0, 0.4)',
+                    position: 'relative',
+                    zIndex: 10,
+                    animation: txVerificationModal.currentLayer === 'done' ? 'successBurst 0.5s ease-out' : 'none',
+                    transition: 'all 0.3s ease'
+                  }}>
+                    {txVerificationModal.currentLayer === 'done' ? (
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                    ) : ['proposal', 'approval', 'execute'].includes(txVerificationModal.currentLayer || '') ? (
+                      <div style={{ animation: 'spinPulse 1s linear infinite' }}>
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <path d="M21 12a9 9 0 11-6.219-8.56"/>
+                        </svg>
+                      </div>
+                    ) : (
+                      <img 
+                        src={chrome.runtime.getURL("assets/arguslogo.png")}
+                        style={{ width: 32, height: 32, borderRadius: 8 }}
+                        alt="ARGUS"
+                      />
+                    )}
+                  </div>
+
+                  {/* Top Right - WiFi */}
+                  {txVerificationModal.enabledLayers.wifi && (
+                    <div style={{
+                      position: 'absolute',
+                      right: 15,
+                      top: 30,
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      background: txVerificationModal.completedLayers.wifi 
+                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
+                        : 'rgba(255, 255, 255, 0.03)',
+                      border: `2px solid ${txVerificationModal.completedLayers.wifi ? '#10b981' : (txVerificationModal.currentLayer === 'wifi' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      animation: txVerificationModal.currentLayer === 'wifi' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
+                      transition: 'all 0.3s ease'
+                    }}>
+                      {txVerificationModal.completedLayers.wifi ? (
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'wifi' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
+                          <path d="M5 12.55a11 11 0 0114 0"/>
+                          <path d="M8.53 16.11a6 6 0 016.95 0"/>
+                          <circle cx="12" cy="20" r="1"/>
+                        </svg>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Bottom Right - Bluetooth */}
+                  {txVerificationModal.enabledLayers.bluetooth && (
+                    <div style={{
+                      position: 'absolute',
+                      right: 15,
+                      bottom: 30,
+                      width: 44,
+                      height: 44,
+                      borderRadius: '50%',
+                      background: txVerificationModal.completedLayers.bluetooth 
+                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
+                        : 'rgba(255, 255, 255, 0.03)',
+                      border: `2px solid ${txVerificationModal.completedLayers.bluetooth ? '#10b981' : (txVerificationModal.currentLayer === 'bluetooth' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      animation: txVerificationModal.currentLayer === 'bluetooth' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
+                      transition: 'all 0.3s ease'
+                    }}>
+                      {txVerificationModal.completedLayers.bluetooth ? (
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'bluetooth' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
+                          <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+                        </svg>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Labels under nodes */}
+                  {txVerificationModal.enabledLayers.geo && (
+                    <div style={{
+                      position: 'absolute',
+                      left: 15,
+                      top: 80,
+                      width: 44,
+                      textAlign: 'center',
+                      fontSize: 9,
+                      color: txVerificationModal.completedLayers.geo ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
+                      fontWeight: 500
+                    }}>
+                      GEO
+                    </div>
+                  )}
+                  {txVerificationModal.enabledLayers.usb && (
+                    <div style={{
+                      position: 'absolute',
+                      left: 15,
+                      bottom: 12,
+                      width: 44,
+                      textAlign: 'center',
+                      fontSize: 9,
+                      color: txVerificationModal.completedLayers.usb ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
+                      fontWeight: 500
+                    }}>
+                      USB
+                    </div>
+                  )}
+                  {txVerificationModal.enabledLayers.wifi && (
+                    <div style={{
+                      position: 'absolute',
+                      right: 15,
+                      top: 80,
+                      width: 44,
+                      textAlign: 'center',
+                      fontSize: 9,
+                      color: txVerificationModal.completedLayers.wifi ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
+                      fontWeight: 500
+                    }}>
+                      WIFI
+                    </div>
+                  )}
+                  {txVerificationModal.enabledLayers.bluetooth && (
+                    <div style={{
+                      position: 'absolute',
+                      right: 15,
+                      bottom: 12,
+                      width: 44,
+                      textAlign: 'center',
+                      fontSize: 9,
+                      color: txVerificationModal.completedLayers.bluetooth ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
+                      fontWeight: 500
+                    }}>
+                      BT
+                    </div>
+                  )}
+                </div>
+
+                {/* Status text */}
+                <div style={{
+                  textAlign: 'center',
+                  marginBottom: 20
+                }}>
+                  <div style={{
+                    fontSize: 13,
+                    fontWeight: 500,
+                    color: txVerificationModal.currentLayer === 'done' ? '#10b981' : '#fff',
+                    marginBottom: 4
+                  }}>
+                    {txVerificationModal.currentLayer === 'geo' && 'Verifying Location...'}
+                    {txVerificationModal.currentLayer === 'usb' && 'Checking USB Key...'}
+                    {txVerificationModal.currentLayer === 'wifi' && 'Verifying WiFi...'}
+                    {txVerificationModal.currentLayer === 'bluetooth' && 'Checking Bluetooth...'}
+                    {txVerificationModal.currentLayer === 'proposal' && 'Creating Proposal (1/3)...'}
+                    {txVerificationModal.currentLayer === 'approval' && 'Server Approval (2/3)...'}
+                    {txVerificationModal.currentLayer === 'execute' && 'Executing Transaction (3/3)...'}
+                    {txVerificationModal.currentLayer === 'done' && 'Transaction Successful!'}
+                  </div>
+                  <div style={{
+                    fontSize: 11,
+                    color: 'rgba(255, 255, 255, 0.35)'
+                  }}>
+                    {txVerificationModal.currentLayer === 'done' 
+                      ? 'Your transfer has been completed securely'
+                      : 'Please wait while we verify your security layers'}
+                  </div>
+                </div>
+
+                {/* Close button (only when done) */}
+                {txVerificationModal.currentLayer === 'done' && (
+                  <button
+                    onClick={() => setTxVerificationModal(prev => ({ ...prev, show: false }))}
+                    style={{
+                      width: '100%',
+                      padding: '14px 20px',
+                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                      border: 'none',
+                      borderRadius: 14,
+                      color: '#fff',
+                      fontSize: 14,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s'
+                    }}
+                  >
+                    Done
+                  </button>
+                )}
               </div>
             </div>
           </>
@@ -2328,10 +3158,11 @@ function IndexPopup() {
               <div style={{ fontSize: 11, color: 'rgba(251, 191, 36, 0.7)', marginBottom: 12 }}>
                 Test UI flows without creating actual vaults
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button 
                   style={{
                     flex: 1,
+                    minWidth: 90,
                     padding: '10px 12px',
                     background: 'rgba(251, 191, 36, 0.1)',
                     border: '1px solid rgba(251, 191, 36, 0.3)',
@@ -2348,6 +3179,7 @@ function IndexPopup() {
                 <button 
                   style={{
                     flex: 1,
+                    minWidth: 90,
                     padding: '10px 12px',
                     background: 'rgba(251, 191, 36, 0.1)',
                     border: '1px solid rgba(251, 191, 36, 0.3)',
@@ -2360,6 +3192,191 @@ function IndexPopup() {
                   onClick={testGlobeLoading}
                 >
                   Test Globe
+                </button>
+                <button 
+                  style={{
+                    flex: 1,
+                    minWidth: 90,
+                    padding: '10px 12px',
+                    background: 'rgba(16, 185, 129, 0.1)',
+                    border: '1px solid rgba(16, 185, 129, 0.3)',
+                    borderRadius: 10,
+                    color: '#10b981',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => {
+                    // Test the Transaction Verification Modal (2 layers)
+                    setTxVerificationModal({
+                      show: true,
+                      enabledLayers: { geo: true, usb: true, wifi: false, bluetooth: false },
+                      completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
+                      currentLayer: 'geo',
+                      error: null
+                    })
+                    // Simulate progress through layers
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, geo: true },
+                        currentLayer: 'usb'
+                      }))
+                    }, 2000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, usb: true },
+                        currentLayer: 'proposal'
+                      }))
+                    }, 4000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'approval'
+                      }))
+                    }, 5500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'execute'
+                      }))
+                    }, 7000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'done'
+                      }))
+                    }, 8500)
+                  }}
+                >
+                  Test TX Flow
+                </button>
+              </div>
+              {/* Second row of test buttons */}
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(139, 92, 246, 0.1)',
+                    border: '1px solid rgba(139, 92, 246, 0.3)',
+                    borderRadius: 10,
+                    color: '#8b5cf6',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => {
+                    // Test with ALL 4 layers enabled
+                    setTxVerificationModal({
+                      show: true,
+                      enabledLayers: { geo: true, usb: true, wifi: true, bluetooth: true },
+                      completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
+                      currentLayer: 'geo',
+                      error: null
+                    })
+                    // Simulate progress through all 4 layers
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, geo: true },
+                        currentLayer: 'usb'
+                      }))
+                    }, 1500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, usb: true },
+                        currentLayer: 'wifi'
+                      }))
+                    }, 3000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, wifi: true },
+                        currentLayer: 'bluetooth'
+                      }))
+                    }, 4500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, bluetooth: true },
+                        currentLayer: 'proposal'
+                      }))
+                    }, 6000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'approval'
+                      }))
+                    }, 7000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'execute'
+                      }))
+                    }, 8000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'done'
+                      }))
+                    }, 9000)
+                  }}
+                >
+                  Test 4 Layers
+                </button>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(59, 130, 246, 0.1)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: 10,
+                    color: '#3b82f6',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => {
+                    // Test with ONLY geo (minimum case)
+                    setTxVerificationModal({
+                      show: true,
+                      enabledLayers: { geo: true, usb: false, wifi: false, bluetooth: false },
+                      completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
+                      currentLayer: 'geo',
+                      error: null
+                    })
+                    // Simulate progress
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, geo: true },
+                        currentLayer: 'proposal'
+                      }))
+                    }, 2000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'approval'
+                      }))
+                    }, 3500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'execute'
+                      }))
+                    }, 5000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'done'
+                      }))
+                    }, 6500)
+                  }}
+                >
+                  Test Geo Only
                 </button>
               </div>
             </div>
@@ -3770,6 +4787,329 @@ function IndexPopup() {
           </>
         )}
 
+        {/* USB Success/Disabled Modal - Clean & Elegant */}
+        {successModal.show && (
+          <>
+            <style>
+              {`
+                @keyframes modalFadeIn {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
+                @keyframes modalScaleIn {
+                  from { 
+                    opacity: 0; 
+                    transform: scale(0.95);
+                  }
+                  to { 
+                    opacity: 1; 
+                    transform: scale(1);
+                  }
+                }
+                @keyframes checkDraw {
+                  to { stroke-dashoffset: 0; }
+                }
+                @keyframes circleFill {
+                  from { transform: scale(0); opacity: 0; }
+                  to { transform: scale(1); opacity: 1; }
+                }
+                @keyframes fadeUp {
+                  from { opacity: 0; transform: translateY(8px); }
+                  to { opacity: 1; transform: translateY(0); }
+                }
+              `}
+            </style>
+            <div style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.8)',
+              backdropFilter: 'blur(12px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 9999,
+              animation: 'modalFadeIn 0.2s ease-out forwards'
+            }}>
+              <div style={{
+                background: '#0a0f0a',
+                borderRadius: 20,
+                padding: '40px 32px 32px',
+                width: '85%',
+                maxWidth: 280,
+                textAlign: 'center',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                animation: 'modalScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+              }}>
+                {/* Icon Container */}
+                <div style={{
+                  width: 72,
+                  height: 72,
+                  margin: '0 auto 24px',
+                  position: 'relative',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  {/* Background Circle */}
+                  <div style={{
+                    position: 'absolute',
+                    width: '100%',
+                    height: '100%',
+                    borderRadius: '50%',
+                    background: successModal.type === 'enabled' 
+                      ? 'rgba(16, 185, 129, 0.1)' 
+                      : 'rgba(239, 68, 68, 0.1)',
+                    animation: 'circleFill 0.3s ease-out forwards'
+                  }} />
+                  
+                  {/* Icon */}
+                  {successModal.type === 'enabled' ? (
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" style={{ position: 'relative', zIndex: 1 }}>
+                      <path 
+                        d="M5 13l4 4L19 7" 
+                        stroke="#10b981" 
+                        strokeWidth="2.5" 
+                        strokeLinecap="round" 
+                        strokeLinejoin="round"
+                        style={{
+                          strokeDasharray: 24,
+                          strokeDashoffset: 24,
+                          animation: 'checkDraw 0.4s ease-out 0.2s forwards'
+                        }}
+                      />
+                    </svg>
+                  ) : (
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" style={{ position: 'relative', zIndex: 1 }}>
+                      <path 
+                        d="M18 6L6 18" 
+                        stroke="#ef4444" 
+                        strokeWidth="2.5" 
+                        strokeLinecap="round"
+                        style={{
+                          strokeDasharray: 20,
+                          strokeDashoffset: 20,
+                          animation: 'checkDraw 0.3s ease-out 0.2s forwards'
+                        }}
+                      />
+                      <path 
+                        d="M6 6l12 12" 
+                        stroke="#ef4444" 
+                        strokeWidth="2.5" 
+                        strokeLinecap="round"
+                        style={{
+                          strokeDasharray: 20,
+                          strokeDashoffset: 20,
+                          animation: 'checkDraw 0.3s ease-out 0.35s forwards'
+                        }}
+                      />
+                    </svg>
+                  )}
+                </div>
+
+                {/* Title */}
+                <h3 style={{
+                  fontSize: 17,
+                  fontWeight: 600,
+                  color: '#fff',
+                  margin: '0 0 8px 0',
+                  letterSpacing: '-0.01em',
+                  animation: 'fadeUp 0.4s ease-out 0.15s both'
+                }}>
+                  {successModal.deviceType === 'mobile' 
+                    ? (successModal.type === 'enabled' ? '2FA Mobile Enabled' : '2FA Mobile Disabled')
+                    : successModal.deviceType === 'bluetooth' 
+                    ? (successModal.type === 'enabled' ? 'Bluetooth Enabled' : 'Bluetooth Disabled')
+                    : (successModal.type === 'enabled' ? 'USB Key Enabled' : 'USB Key Disabled')
+                  }
+                </h3>
+
+                {/* Subtitle */}
+                <p style={{
+                  fontSize: 13,
+                  color: 'rgba(255, 255, 255, 0.5)',
+                  margin: '0 0 20px 0',
+                  lineHeight: 1.5,
+                  animation: 'fadeUp 0.4s ease-out 0.25s both'
+                }}>
+                  {successModal.type === 'enabled' ? (
+                    <><span style={{ color: successModal.type === 'enabled' ? '#10b981' : '#ef4444', fontWeight: 500 }}>{successModal.deviceName}</span> is now required for transactions</>
+                  ) : (
+                    <>{successModal.deviceType === 'mobile' ? '2FA Mobile' : successModal.deviceType === 'bluetooth' ? 'Bluetooth' : 'USB'} verification has been removed from your vault</>
+                  )}
+                </p>
+
+                {/* Dismiss hint */}
+                <div style={{
+                  fontSize: 11,
+                  color: 'rgba(255, 255, 255, 0.25)',
+                  animation: 'fadeUp 0.4s ease-out 0.4s both'
+                }}>
+                  Auto-closing...
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* 2FA Mobile QR Modal */}
+        {mobileQRModal.show && (
+          <>
+            <div 
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'rgba(0, 0, 0, 0.85)',
+                backdropFilter: 'blur(8px)',
+                zIndex: 9999,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                animation: 'modalFadeIn 0.2s ease-out'
+              }}
+              onClick={() => {
+                setMobileQRModal(prev => ({ ...prev, show: false }))
+              }}
+            >
+              <div 
+                style={{
+                  background: 'linear-gradient(145deg, #1a1a2e 0%, #16162a 100%)',
+                  borderRadius: 20,
+                  padding: 24,
+                  width: 320,
+                  textAlign: 'center',
+                  border: '1px solid rgba(168, 85, 247, 0.2)',
+                  boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 40px rgba(168, 85, 247, 0.1)',
+                  animation: 'modalSlideIn 0.3s ease-out'
+                }}
+                onClick={e => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.2), rgba(168, 85, 247, 0.1))',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  margin: '0 auto 16px'
+                }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
+                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
+                    <path d="M12 18h.01"/>
+                  </svg>
+                </div>
+                
+                <h3 style={{ 
+                  fontSize: 18, 
+                  fontWeight: 600, 
+                  color: '#fff', 
+                  margin: '0 0 8px' 
+                }}>
+                  {mobileQRModal.mode === 'setup' ? 'Setup 2FA Mobile' : 'Verify with Phone'}
+                </h3>
+                
+                <p style={{ 
+                  fontSize: 13, 
+                  color: 'rgba(255, 255, 255, 0.5)', 
+                  margin: '0 0 20px',
+                  lineHeight: 1.5
+                }}>
+                  {mobileQRModal.mode === 'setup' 
+                    ? 'Scan this QR code with your phone to register your device and WiFi network'
+                    : 'Scan to verify you\'re on the same network'}
+                </p>
+                
+                {/* QR Code */}
+                {mobileQRModal.qrData && mobileQRModal.status === 'pending' && (
+                  <div style={{
+                    background: '#fff',
+                    borderRadius: 12,
+                    padding: 16,
+                    display: 'inline-block',
+                    marginBottom: 16
+                  }}>
+                    <QRCodeSVG 
+                      value={mobileQRModal.qrData} 
+                      size={180}
+                      level="M"
+                    />
+                  </div>
+                )}
+                
+                {/* Status */}
+                <div style={{
+                  padding: '12px 16px',
+                  background: mobileQRModal.status === 'verified' 
+                    ? 'rgba(16, 185, 129, 0.1)' 
+                    : mobileQRModal.status === 'failed'
+                    ? 'rgba(239, 68, 68, 0.1)'
+                    : 'rgba(168, 85, 247, 0.1)',
+                  borderRadius: 10,
+                  marginBottom: 16
+                }}>
+                  {mobileQRModal.status === 'pending' && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <div style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        background: '#a855f7',
+                        animation: 'pulse 1.5s infinite'
+                      }}/>
+                      <span style={{ fontSize: 12, color: '#a855f7' }}>Waiting for phone scan...</span>
+                    </div>
+                  )}
+                  {mobileQRModal.status === 'verified' && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                        <polyline points="20,6 9,17 4,12"/>
+                      </svg>
+                      <span style={{ fontSize: 12, color: '#10b981' }}>Device verified!</span>
+                    </div>
+                  )}
+                  {mobileQRModal.status === 'failed' && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10"/>
+                        <line x1="15" y1="9" x2="9" y2="15"/>
+                        <line x1="9" y1="9" x2="15" y2="15"/>
+                      </svg>
+                      <span style={{ fontSize: 12, color: '#ef4444' }}>Verification failed</span>
+                    </div>
+                  )}
+                </div>
+                
+                {/* Cancel button */}
+                <button
+                  onClick={() => {
+                    setMobileQRModal(prev => ({ ...prev, show: false }))
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: 'rgba(255, 255, 255, 0.6)',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
         {/* Header */}
         <div style={{
           display: 'flex',
@@ -4094,87 +5434,269 @@ function IndexPopup() {
               </div>
             </div>
 
-            {/* WiFi Layer (Coming Soon) */}
+            {/* 2FA Mobile (WiFi BSSID) Layer */}
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'space-between', 
               padding: '12px 16px',
-              borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-              opacity: 0.5
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{
                   width: 32,
                   height: 32,
                   borderRadius: 8,
-                  background: 'rgba(255, 255, 255, 0.05)',
+                  background: securitySettings?.wifiEnabled ? 'rgba(168, 85, 247, 0.1)' : 'rgba(255, 255, 255, 0.05)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
-                    <path d="M5 12.55a11 11 0 0114 0"/>
-                    <path d="M1.42 9a16 16 0 0121.16 0"/>
-                    <path d="M8.53 16.11a6 6 0 016.95 0"/>
-                    <circle cx="12" cy="20" r="1"/>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.wifiEnabled ? '#a855f7' : 'rgba(255,255,255,0.4)'} strokeWidth="2">
+                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
+                    <path d="M12 18h.01"/>
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>WiFi Signature</div>
-                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>Coming soon</div>
+                  <div style={{ fontSize: 13, color: securitySettings?.wifiEnabled ? '#a855f7' : 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>2FA Mobile</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
+                    {securitySettings?.wifiEnabled && securitySettings?.wifiDevice 
+                      ? `${securitySettings.wifiDevice.ssid || 'WiFi'} verified`
+                      : 'Phone + WiFi verification'}
+                  </div>
                 </div>
               </div>
-              <div style={{
-                padding: '4px 8px',
-                background: 'rgba(255, 255, 255, 0.05)',
-                borderRadius: 6,
-                fontSize: 10,
-                color: 'rgba(255, 255, 255, 0.3)',
-                fontWeight: 500
-              }}>
-                SOON
-              </div>
+              <button
+                onClick={async () => {
+                  if (updatingSecurityLayer) return
+                  
+                  if (securitySettings?.wifiEnabled) {
+                    // Disable 2FA Mobile - requires password
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Disable 2FA Mobile',
+                      message: 'Enter your password to disable 2FA Mobile verification.',
+                      confirmText: 'Disable',
+                      danger: true,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_PASSWORD",
+                            password: password
+                          })
+                          if (response.success) {
+                            setUpdatingSecurityLayer('wifi')
+                            const deviceName = securitySettings?.wifiDevice?.ssid || '2FA Mobile'
+                            await updateSecurityLayer(editingWallet.publicKey, 'wifi', false)
+                            setSecuritySettings(prev => prev ? { ...prev, wifiEnabled: false, wifiDevice: null } : null)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            setSuccessModal({ show: true, deviceName: deviceName, type: 'disabled', deviceType: 'mobile' })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to update")
+                        } finally {
+                          setUpdatingSecurityLayer(null)
+                        }
+                      }
+                    })
+                  } else {
+                    // Enable 2FA Mobile - Show QR code modal
+                    const { createMobileSession } = await import('./utils/qr-verify')
+                    const session = await createMobileSession(editingWallet.publicKey, 'setup')
+                    if (session) {
+                      setMobileQRModal({
+                        show: true,
+                        mode: 'setup',
+                        sessionId: session.sessionId,
+                        qrData: session.qrData,
+                        status: 'pending',
+                        publicKey: editingWallet.publicKey
+                      })
+                    }
+                  }
+                }}
+                disabled={updatingSecurityLayer === 'wifi'}
+                style={{
+                  padding: '6px 12px',
+                  background: securitySettings?.wifiEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(168, 85, 247, 0.1)',
+                  border: `1px solid ${securitySettings?.wifiEnabled ? 'rgba(239, 68, 68, 0.2)' : 'rgba(168, 85, 247, 0.2)'}`,
+                  borderRadius: 8,
+                  fontSize: 11,
+                  color: securitySettings?.wifiEnabled ? '#ef4444' : '#a855f7',
+                  fontWeight: 600,
+                  cursor: updatingSecurityLayer === 'wifi' ? 'not-allowed' : 'pointer',
+                  opacity: updatingSecurityLayer === 'wifi' ? 0.5 : 1
+                }}
+              >
+                {updatingSecurityLayer === 'wifi' ? '...' : (securitySettings?.wifiEnabled ? 'Disable' : 'Enable')}
+              </button>
             </div>
 
-            {/* Bluetooth Layer (Coming Soon) */}
+            {/* Bluetooth Layer */}
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'space-between', 
               padding: '12px 16px',
-              borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-              opacity: 0.5
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{
                   width: 32,
                   height: 32,
                   borderRadius: 8,
-                  background: 'rgba(255, 255, 255, 0.05)',
+                  background: securitySettings?.bluetoothEnabled ? 'rgba(59, 130, 246, 0.1)' : 'rgba(255, 255, 255, 0.05)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.4)'} strokeWidth="2">
                     <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>Bluetooth</div>
-                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>Coming soon</div>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Bluetooth</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                    {securitySettings?.bluetoothEnabled && securitySettings?.bluetoothDevice 
+                      ? securitySettings.bluetoothDevice.name || 'Paired Device'
+                      : 'Not configured'}
+                  </div>
                 </div>
               </div>
-              <div style={{
-                padding: '4px 8px',
-                background: 'rgba(255, 255, 255, 0.05)',
-                borderRadius: 6,
-                fontSize: 10,
-                color: 'rgba(255, 255, 255, 0.3)',
-                fontWeight: 500
-              }}>
-                SOON
-              </div>
+              <button
+                onClick={async () => {
+                  console.log('[Bluetooth] Button clicked, updatingSecurityLayer:', updatingSecurityLayer)
+                  console.log('[Bluetooth] securitySettings?.bluetoothEnabled:', securitySettings?.bluetoothEnabled)
+                  
+                  if (updatingSecurityLayer) return
+                  
+                  if (securitySettings?.bluetoothEnabled) {
+                    // Disable Bluetooth - requires password
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Disable Bluetooth',
+                      message: 'Enter your password to disable Bluetooth security layer.',
+                      confirmText: 'Disable',
+                      danger: true,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_PASSWORD",
+                            password: password
+                          })
+                          if (response.success) {
+                            setUpdatingSecurityLayer('bluetooth')
+                            const deviceName = securitySettings?.bluetoothDevice?.name || 'Bluetooth Device'
+                            await updateSecurityLayer(editingWallet.publicKey, 'bluetooth', false)
+                            setSecuritySettings(prev => prev ? { ...prev, bluetoothEnabled: false, bluetoothDevice: null } : null)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            setSuccessModal({ show: true, deviceName: deviceName, type: 'disabled', deviceType: 'bluetooth' })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to update")
+                        } finally {
+                          setUpdatingSecurityLayer(null)
+                        }
+                      }
+                    })
+                  } else {
+                    // Enable Bluetooth - Inject script into current tab (like USB)
+                    const publicKey = editingWallet.publicKey
+                    const walletIdx = editingWallet.index
+                    
+                    try {
+                      // Get the current active tab
+                      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+                      console.log('[Bluetooth] Tab:', tab?.url)
+                      
+                      // Just check if we have a valid tab ID
+                      if (!tab?.id) {
+                        alert('No active tab found. Please open a webpage and try again.')
+                        return
+                      }
+                      
+                      const extensionId = chrome.runtime.id
+                      
+                      // Inject script that opens Bluetooth picker (same as USB)
+                      await chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
+                        func: (extId: string, pubKey: string, walletIndex: number) => {
+                          (async () => {
+                            try {
+                              if (!navigator.bluetooth) {
+                                alert('Bluetooth not supported. Please use Chrome and enable Web Bluetooth in chrome://flags')
+                                return
+                              }
+                              
+                              const device = await navigator.bluetooth.requestDevice({
+                                acceptAllDevices: true
+                              })
+                              
+                              if (device) {
+                                // Use postMessage to content script since we don't have chrome.runtime in page context
+                                window.postMessage({
+                                  type: 'ARGUS_BLUETOOTH_DEVICE_SELECTED',
+                                  publicKey: pubKey,
+                                  walletIndex: walletIndex,
+                                  device: {
+                                    id: device.id,
+                                    name: device.name || 'Bluetooth Device'
+                                  }
+                                }, '*')
+                                console.log('[Bluetooth] Device selected, posted to window:', device.name)
+                              }
+                            } catch (e: any) {
+                              if (e.name !== 'NotFoundError') {
+                                console.error('Bluetooth error:', e)
+                                alert('Bluetooth error: ' + (e.message || 'Unknown error'))
+                              }
+                            }
+                          })()
+                        },
+                        args: [extensionId, publicKey, walletIdx]
+                      })
+                      
+                    } catch (error: any) {
+                      console.error('Bluetooth injection error:', error)
+                      alert('Could not open Bluetooth picker: ' + error.message)
+                    }
+                  }
+                }}
+                disabled={updatingSecurityLayer === 'bluetooth'}
+                style={{
+                  padding: '6px 12px',
+                  background: securitySettings?.bluetoothEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(59, 130, 246, 0.1)',
+                  border: `1px solid ${securitySettings?.bluetoothEnabled ? 'rgba(239, 68, 68, 0.2)' : 'rgba(59, 130, 246, 0.2)'}`,
+                  borderRadius: 8,
+                  fontSize: 11,
+                  color: securitySettings?.bluetoothEnabled ? '#ef4444' : '#3b82f6',
+                  fontWeight: 600,
+                  cursor: updatingSecurityLayer === 'bluetooth' ? 'not-allowed' : 'pointer',
+                  opacity: updatingSecurityLayer === 'bluetooth' ? 0.5 : 1
+                }}
+              >
+                {updatingSecurityLayer === 'bluetooth' ? '...' : (securitySettings?.bluetoothEnabled ? 'Disable' : 'Enable')}
+              </button>
             </div>
 
             {/* USB Device Layer */}
@@ -4241,11 +5763,15 @@ function IndexPopup() {
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('usb')
+                            // Get device name before disabling
+                            const deviceName = securitySettings?.usbDevice?.productName || 'USB Device'
                             await updateSecurityLayer(editingWallet.publicKey, 'usb', false)
                             setSecuritySettings(prev => prev ? { ...prev, usbEnabled: false, usbDevice: null } : null)
                             setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            setStatus("USB key disabled")
-                            setTimeout(() => setStatus(""), 2000)
+                            // Show beautiful disabled modal
+                            setSuccessModal({ show: true, deviceName: deviceName, type: 'disabled', deviceType: 'usb' })
+                            // Auto-close after 3 seconds
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
                           } else {
                             setConfirmPasswordError("Incorrect password")
                           }
@@ -4715,6 +6241,282 @@ function IndexPopup() {
   if (view === "send") {
     return (
       <div style={styles.container}>
+        {/* USB Device Not Connected Modal */}
+        {usbErrorModal.show && (
+          <>
+            <style>
+              {`
+                @keyframes usbErrorFadeIn {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
+                @keyframes usbErrorScaleIn {
+                  from { opacity: 0; transform: scale(0.95); }
+                  to { opacity: 1; transform: scale(1); }
+                }
+                @keyframes usbShake {
+                  0%, 100% { transform: translateX(0); }
+                  20% { transform: translateX(-4px); }
+                  40% { transform: translateX(4px); }
+                  60% { transform: translateX(-4px); }
+                  80% { transform: translateX(4px); }
+                }
+              `}
+            </style>
+            <div style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.85)',
+              backdropFilter: 'blur(12px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 9999,
+              animation: 'usbErrorFadeIn 0.2s ease-out forwards'
+            }}>
+              <div style={{
+                background: '#0a0f0a',
+                borderRadius: 20,
+                padding: '32px 28px',
+                width: '85%',
+                maxWidth: 300,
+                textAlign: 'center',
+                border: '1px solid rgba(239, 68, 68, 0.2)',
+                animation: 'usbErrorScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+              }}>
+                {/* USB Icon with shake */}
+                <div style={{
+                  width: 64,
+                  height: 64,
+                  margin: '0 auto 20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'rgba(239, 68, 68, 0.1)',
+                  borderRadius: '50%',
+                  animation: 'usbShake 0.5s ease-out'
+                }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 18v-6"/>
+                    <path d="M8 18v-1"/>
+                    <path d="M16 18v-1"/>
+                    <rect x="6" y="18" width="12" height="4" rx="1"/>
+                    <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
+                    <path d="M12 2v6"/>
+                    {/* X overlay */}
+                    <line x1="4" y1="4" x2="20" y2="20" stroke="#ef4444" strokeWidth="2.5"/>
+                  </svg>
+                </div>
+
+                {/* Title */}
+                <h3 style={{
+                  fontSize: 17,
+                  fontWeight: 600,
+                  color: '#fff',
+                  margin: '0 0 8px 0'
+                }}>
+                  USB Key Required
+                </h3>
+
+                {/* Message */}
+                <p style={{
+                  fontSize: 13,
+                  color: 'rgba(255, 255, 255, 0.5)',
+                  margin: '0 0 8px 0',
+                  lineHeight: 1.5
+                }}>
+                  Please connect your security device
+                </p>
+                
+                {/* Device Name */}
+                <p style={{
+                  fontSize: 14,
+                  color: '#ef4444',
+                  fontWeight: 500,
+                  margin: '0 0 24px 0'
+                }}>
+                  {usbErrorModal.deviceName}
+                </p>
+
+                {/* Buttons */}
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    onClick={() => setUsbErrorModal({ show: false, deviceName: '' })}
+                    style={{
+                      flex: 1,
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 12,
+                      color: 'rgba(255, 255, 255, 0.7)',
+                      fontSize: 13,
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => {
+                      setUsbErrorModal({ show: false, deviceName: '' })
+                      handleTransfer() // Retry
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '12px 16px',
+                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                      border: 'none',
+                      borderRadius: 12,
+                      color: '#fff',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Bluetooth Device Not Found Modal */}
+        {bluetoothErrorModal.show && (
+          <>
+            <style>
+              {`
+                @keyframes btErrorFadeIn {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
+                @keyframes btErrorScaleIn {
+                  from { opacity: 0; transform: scale(0.95); }
+                  to { opacity: 1; transform: scale(1); }
+                }
+                @keyframes btPulse {
+                  0%, 100% { opacity: 1; }
+                  50% { opacity: 0.5; }
+                }
+              `}
+            </style>
+            <div style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.85)',
+              backdropFilter: 'blur(12px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 9999,
+              animation: 'btErrorFadeIn 0.2s ease-out forwards'
+            }}>
+              <div style={{
+                background: '#0a0f0a',
+                borderRadius: 20,
+                padding: '32px 28px',
+                width: '85%',
+                maxWidth: 300,
+                textAlign: 'center',
+                border: '1px solid rgba(59, 130, 246, 0.2)',
+                animation: 'btErrorScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+              }}>
+                {/* Bluetooth Icon */}
+                <div style={{
+                  width: 64,
+                  height: 64,
+                  margin: '0 auto 20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'rgba(59, 130, 246, 0.1)',
+                  borderRadius: '50%',
+                  animation: 'btPulse 1.5s ease-in-out infinite'
+                }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+                  </svg>
+                </div>
+
+                {/* Title */}
+                <h3 style={{
+                  fontSize: 17,
+                  fontWeight: 600,
+                  color: '#fff',
+                  margin: '0 0 8px 0'
+                }}>
+                  Bluetooth Device Required
+                </h3>
+
+                {/* Message */}
+                <p style={{
+                  fontSize: 13,
+                  color: 'rgba(255, 255, 255, 0.5)',
+                  margin: '0 0 8px 0',
+                  lineHeight: 1.5
+                }}>
+                  Please select your registered device
+                </p>
+                
+                {/* Device Name */}
+                <p style={{
+                  fontSize: 14,
+                  color: '#3b82f6',
+                  fontWeight: 500,
+                  margin: '0 0 24px 0'
+                }}>
+                  {bluetoothErrorModal.deviceName}
+                </p>
+
+                {/* Buttons */}
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    onClick={() => setBluetoothErrorModal({ show: false, deviceName: '' })}
+                    style={{
+                      flex: 1,
+                      padding: '12px 16px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 12,
+                      color: 'rgba(255, 255, 255, 0.7)',
+                      fontSize: 13,
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => {
+                      setBluetoothErrorModal({ show: false, deviceName: '' })
+                      handleTransfer() // Retry
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '12px 16px',
+                      background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                      border: 'none',
+                      borderRadius: 12,
+                      color: '#fff',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
         <div style={styles.header}>
           <h3 style={styles.headerTitle}>Send SOL</h3>
           <button 
