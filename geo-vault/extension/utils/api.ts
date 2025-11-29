@@ -103,7 +103,7 @@ export const getSecuritySettings = async (walletPublicKey: string) => {
 
 export const updateSecurityLayer = async (
     walletPublicKey: string,
-    layer: 'wifi' | 'bluetooth' | 'usb',
+    layer: 'wifi' | 'bluetooth' | 'usb' | 'biometric',
     enabled: boolean,
     deviceData?: any
 ) => {

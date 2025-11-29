@@ -95,3 +95,75 @@ export async function cancelMobileSession(sessionId: string): Promise<void> {
     // Ignore errors
   }
 }
+
+// ==========================================
+// Biometric 2FA Functions (FaceID/TouchID)
+// ==========================================
+
+export interface BiometricSession {
+  sessionId: string
+  publicKey: string
+  mode: 'register' | 'authenticate'
+  challenge: string
+  status: 'pending' | 'verified' | 'failed'
+}
+
+// Create a new biometric session for registration or authentication
+export async function createBiometricSession(
+  publicKey: string,
+  mode: 'register' | 'authenticate'
+): Promise<{ sessionId: string; qrData: string } | null> {
+  try {
+    const sessionId = crypto.randomUUID()
+    
+    const response = await fetch(`${API_BASE}/biometric/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        publicKey,
+        mode
+      })
+    })
+    
+    if (response.ok) {
+      const qrData = `${API_BASE}/biometric/verify/${sessionId}`
+      return { sessionId, qrData }
+    }
+    
+    // Fallback
+    const qrData = `${API_BASE}/biometric/verify/${sessionId}`
+    return { sessionId, qrData }
+  } catch (e) {
+    console.error('Error creating biometric session:', e)
+    const sessionId = crypto.randomUUID()
+    const qrData = `${API_BASE}/biometric/verify/${sessionId}`
+    return { sessionId, qrData }
+  }
+}
+
+// Poll for biometric session status
+export async function checkBiometricSession(sessionId: string): Promise<{
+  status: 'pending' | 'verified' | 'failed' | 'expired'
+}> {
+  try {
+    const response = await fetch(`${API_BASE}/biometric/status/${sessionId}`)
+    if (response.ok) {
+      const data = await response.json()
+      return { status: data.status || 'pending' }
+    }
+    return { status: 'pending' }
+  } catch (e) {
+    console.error('Error checking biometric session:', e)
+    return { status: 'pending' }
+  }
+}
+
+// Cancel a biometric session
+export async function cancelBiometricSession(sessionId: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/biometric/cancel/${sessionId}`, { method: 'POST' })
+  } catch (e) {
+    // Ignore errors
+  }
+}

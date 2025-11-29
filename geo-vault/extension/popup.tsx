@@ -483,6 +483,8 @@ function IndexPopup() {
     bluetoothDevice: { id: string; name: string } | null
     usbEnabled: boolean
     usbDevice: { vendorId: number; productId: number; serialNumber: string; productName: string } | null
+    biometricEnabled: boolean
+    biometricCredentialId: string | null
   } | null>(null)
   const [loadingSecuritySettings, setLoadingSecuritySettings] = useState(false)
   const [updatingSecurityLayer, setUpdatingSecurityLayer] = useState<string | null>(null)
@@ -500,13 +502,14 @@ function IndexPopup() {
   const [showUsbPicker, setShowUsbPicker] = useState(false)
   const [availableUsbDevices, setAvailableUsbDevices] = useState<USBDevice[]>([])
   const [confirmModal, setConfirmModal] = useState<{ show: boolean; title: string; message: string; onConfirm: (password?: string) => void; confirmText?: string; danger?: boolean; requirePassword?: boolean; iconType?: 'shield' | 'usb' | 'warning'; highlightText?: string }>({ show: false, title: '', message: '', onConfirm: () => {} })
-  const [successModal, setSuccessModal] = useState<{ show: boolean; deviceName: string; type: 'enabled' | 'disabled'; deviceType?: 'usb' | 'bluetooth' | 'mobile' }>({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' })
+  const [successModal, setSuccessModal] = useState<{ show: boolean; deviceName: string; type: 'enabled' | 'disabled'; deviceType?: 'usb' | 'bluetooth' | 'mobile' | 'biometric' }>({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' })
   const [usbErrorModal, setUsbErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
   const [bluetoothErrorModal, setBluetoothErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
-  // 2FA Mobile QR Modal
+  // 2FA Mobile QR Modal (supports wifi and biometric)
   const [mobileQRModal, setMobileQRModal] = useState<{
     show: boolean
     mode: 'setup' | 'verify'
+    layerType: 'wifi' | 'biometric'  // Which security layer this is for
     sessionId: string | null
     qrData: string | null
     status: 'pending' | 'verified' | 'failed' | 'expired'
@@ -514,6 +517,7 @@ function IndexPopup() {
   }>({
     show: false,
     mode: 'setup',
+    layerType: 'wifi',
     sessionId: null,
     qrData: null,
     status: 'pending',
@@ -713,7 +717,7 @@ function IndexPopup() {
     }
   }, [walletAccounts, view])
 
-  // Poll for 2FA Mobile session status when QR modal is open
+  // Poll for 2FA Mobile/Biometric session status when QR modal is open
   useEffect(() => {
     if (!mobileQRModal.show || !mobileQRModal.sessionId || mobileQRModal.status !== 'pending') {
       return
@@ -724,50 +728,91 @@ function IndexPopup() {
       if (isCancelled) return
       
       try {
-        const { checkMobileSession } = await import('./utils/qr-verify')
-        const result = await checkMobileSession(mobileQRModal.sessionId!)
-        
-        if (isCancelled) return
-        
-        if (result.status === 'verified' && result.device) {
-          setMobileQRModal(prev => ({ ...prev, status: 'verified' }))
+        // Use appropriate check function based on layer type
+        if (mobileQRModal.layerType === 'biometric') {
+          const { checkBiometricSession } = await import('./utils/qr-verify')
+          const result = await checkBiometricSession(mobileQRModal.sessionId!)
           
-          // Save the device to security settings
-          if (mobileQRModal.publicKey) {
-            setUpdatingSecurityLayer('wifi')
-            await updateSecurityLayer(mobileQRModal.publicKey, 'wifi', true, {
-              bssid: result.device.bssid || 'unknown',
-              ssid: result.device.ssid || 'WiFi Network',
-              userAgent: result.device.userAgent
-            })
-            setSecuritySettings(prev => prev ? { 
-              ...prev, 
-              wifiEnabled: true, 
-              wifiDevice: {
-                bssid: result.device!.bssid || 'unknown',
-                ssid: result.device!.ssid || 'WiFi Network',
-                userAgent: result.device!.userAgent
-              }
-            } : null)
-            setUpdatingSecurityLayer(null)
+          if (isCancelled) return
+          
+          if (result.status === 'verified') {
+            setMobileQRModal(prev => ({ ...prev, status: 'verified' }))
             
-            // Show success and close modal
-            setTimeout(() => {
-              setMobileQRModal(prev => ({ ...prev, show: false }))
-              setSuccessModal({ 
-                show: true, 
-                deviceName: result.device!.ssid || '2FA Mobile', 
-                type: 'enabled', 
-                deviceType: 'mobile' 
+            // Save biometric to security settings
+            if (mobileQRModal.publicKey) {
+              setUpdatingSecurityLayer('biometric')
+              await updateSecurityLayer(mobileQRModal.publicKey, 'biometric', true, {
+                credentialId: mobileQRModal.sessionId // Using session ID as reference
               })
-              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-            }, 1000)
+              setSecuritySettings(prev => prev ? { 
+                ...prev, 
+                biometricEnabled: true, 
+                biometricCredentialId: mobileQRModal.sessionId
+              } : null)
+              setUpdatingSecurityLayer(null)
+              
+              // Show success and close modal
+              setTimeout(() => {
+                setMobileQRModal(prev => ({ ...prev, show: false }))
+                setSuccessModal({ 
+                  show: true, 
+                  deviceName: 'Biometric (FaceID/TouchID)', 
+                  type: 'enabled', 
+                  deviceType: 'biometric' 
+                })
+                setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+              }, 1000)
+            }
+          } else if (result.status === 'failed') {
+            setMobileQRModal(prev => ({ ...prev, status: 'failed' }))
           }
-        } else if (result.status === 'failed') {
-          setMobileQRModal(prev => ({ ...prev, status: 'failed' }))
+        } else {
+          // WiFi 2FA flow
+          const { checkMobileSession } = await import('./utils/qr-verify')
+          const result = await checkMobileSession(mobileQRModal.sessionId!)
+          
+          if (isCancelled) return
+          
+          if (result.status === 'verified' && result.device) {
+            setMobileQRModal(prev => ({ ...prev, status: 'verified' }))
+            
+            // Save the device to security settings
+            if (mobileQRModal.publicKey) {
+              setUpdatingSecurityLayer('wifi')
+              await updateSecurityLayer(mobileQRModal.publicKey, 'wifi', true, {
+                bssid: result.device.bssid || 'unknown',
+                ssid: result.device.ssid || 'WiFi Network',
+                userAgent: result.device.userAgent
+              })
+              setSecuritySettings(prev => prev ? { 
+                ...prev, 
+                wifiEnabled: true, 
+                wifiDevice: {
+                  bssid: result.device!.bssid || 'unknown',
+                  ssid: result.device!.ssid || 'WiFi Network',
+                  userAgent: result.device!.userAgent
+                }
+              } : null)
+              setUpdatingSecurityLayer(null)
+              
+              // Show success and close modal
+              setTimeout(() => {
+                setMobileQRModal(prev => ({ ...prev, show: false }))
+                setSuccessModal({ 
+                  show: true, 
+                  deviceName: result.device!.ssid || '2FA Mobile', 
+                  type: 'enabled', 
+                  deviceType: 'mobile' 
+                })
+                setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+              }, 1000)
+            }
+          } else if (result.status === 'failed') {
+            setMobileQRModal(prev => ({ ...prev, status: 'failed' }))
+          }
         }
       } catch (e) {
-        console.error('Error polling mobile session:', e)
+        console.error('Error polling session:', e)
       }
     }, 2000) // Poll every 2 seconds
     
@@ -783,7 +828,7 @@ function IndexPopup() {
       clearInterval(pollInterval)
       clearTimeout(timeout)
     }
-  }, [mobileQRModal.show, mobileQRModal.sessionId, mobileQRModal.status, mobileQRModal.publicKey])
+  }, [mobileQRModal.show, mobileQRModal.sessionId, mobileQRModal.status, mobileQRModal.publicKey, mobileQRModal.layerType])
 
   // Load vault data and security settings when entering edit-wallet view
   useEffect(() => {
@@ -1511,6 +1556,7 @@ function IndexPopup() {
       geoEnabled: true,
       geoRange: 0.5,
       wifiEnabled: false,
+      wifiDevice: null,
       bluetoothEnabled: false,
       bluetoothDevice: null,
       usbEnabled: false,
@@ -1525,6 +1571,7 @@ function IndexPopup() {
         geoEnabled: true,
         geoRange: 0.5,
         wifiEnabled: false,
+        wifiDevice: null,
         bluetoothEnabled: false,
         bluetoothDevice: null,
         usbEnabled: false,
@@ -4996,7 +5043,9 @@ function IndexPopup() {
                   margin: '0 0 6px',
                   letterSpacing: '-0.01em'
                 }}>
-                  {mobileQRModal.mode === 'setup' ? 'Setup 2FA Mobile' : 'Verify with Phone'}
+                  {mobileQRModal.layerType === 'biometric' 
+                    ? (mobileQRModal.mode === 'setup' ? 'Setup Biometric' : 'Verify Biometric')
+                    : (mobileQRModal.mode === 'setup' ? 'Setup 2FA Mobile' : 'Verify with Phone')}
                 </h3>
                 
                 <p style={{ 
@@ -5005,9 +5054,13 @@ function IndexPopup() {
                   margin: '0 0 20px',
                   lineHeight: 1.5
                 }}>
-                  {mobileQRModal.mode === 'setup' 
-                    ? 'Scan this QR code with your phone to register your device'
-                    : 'Scan to verify your network'}
+                  {mobileQRModal.layerType === 'biometric'
+                    ? (mobileQRModal.mode === 'setup' 
+                        ? 'Scan with your phone to register FaceID or TouchID'
+                        : 'Scan to verify with biometrics')
+                    : (mobileQRModal.mode === 'setup' 
+                        ? 'Scan this QR code with your phone to register your device'
+                        : 'Scan to verify your network')}
                 </p>
                 
                 {/* QR Code */}
@@ -5499,6 +5552,7 @@ function IndexPopup() {
                       setMobileQRModal({
                         show: true,
                         mode: 'setup',
+                        layerType: 'wifi',
                         sessionId: session.sessionId,
                         qrData: session.qrData,
                         status: 'pending',
@@ -5868,6 +5922,116 @@ function IndexPopup() {
                 }}
               >
                 {updatingSecurityLayer === 'usb' ? '...' : (securitySettings?.usbEnabled ? 'Disable' : 'Enable')}
+              </button>
+            </div>
+
+            {/* Biometric Layer (FaceID/TouchID) */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'space-between', 
+              padding: '12px 16px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.biometricEnabled ? '#ec4899' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
+                    <line x1="9" y1="9" x2="9.01" y2="9"/>
+                    <line x1="15" y1="9" x2="15.01" y2="9"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, color: securitySettings?.biometricEnabled ? '#ec4899' : 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>Biometric</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
+                    {securitySettings?.biometricEnabled 
+                      ? 'FaceID / TouchID active'
+                      : 'FaceID / TouchID'}
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  if (updatingSecurityLayer) return
+                  
+                  if (securitySettings?.biometricEnabled) {
+                    // Disable Biometric - requires password
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Disable Biometric',
+                      message: 'Enter your password to disable biometric (FaceID/TouchID) verification.',
+                      confirmText: 'Disable',
+                      danger: true,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_PASSWORD",
+                            password: password
+                          })
+                          if (response.success) {
+                            setUpdatingSecurityLayer('biometric')
+                            await updateSecurityLayer(editingWallet.publicKey, 'biometric', false)
+                            setSecuritySettings(prev => prev ? { ...prev, biometricEnabled: false, biometricCredentialId: null } : null)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            setSuccessModal({ show: true, deviceName: 'Biometric', type: 'disabled', deviceType: 'mobile' })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to update")
+                        } finally {
+                          setUpdatingSecurityLayer(null)
+                        }
+                      }
+                    })
+                  } else {
+                    // Enable Biometric - Show QR code modal for mobile setup
+                    const { createBiometricSession } = await import('./utils/qr-verify')
+                    const session = await createBiometricSession(editingWallet.publicKey, 'register')
+                    if (session) {
+                      setMobileQRModal({
+                        show: true,
+                        mode: 'setup',
+                        layerType: 'biometric',
+                        sessionId: session.sessionId,
+                        qrData: session.qrData,
+                        status: 'pending',
+                        publicKey: editingWallet.publicKey
+                      })
+                    }
+                  }
+                }}
+                disabled={updatingSecurityLayer === 'biometric'}
+                style={{
+                  padding: '6px 12px',
+                  background: securitySettings?.biometricEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(236, 72, 153, 0.1)',
+                  border: `1px solid ${securitySettings?.biometricEnabled ? 'rgba(239, 68, 68, 0.2)' : 'rgba(236, 72, 153, 0.2)'}`,
+                  borderRadius: 8,
+                  fontSize: 11,
+                  color: securitySettings?.biometricEnabled ? '#ef4444' : '#ec4899',
+                  fontWeight: 600,
+                  cursor: updatingSecurityLayer === 'biometric' ? 'not-allowed' : 'pointer',
+                  opacity: updatingSecurityLayer === 'biometric' ? 0.5 : 1
+                }}
+              >
+                {updatingSecurityLayer === 'biometric' ? '...' : (securitySettings?.biometricEnabled ? 'Disable' : 'Enable')}
               </button>
             </div>
           </div>
@@ -9066,6 +9230,42 @@ function IndexPopup() {
                 <rect x="6" y="18" width="12" height="4" rx="1"/>
                 <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
                 <path d="M12 2v6"/>
+              </svg>
+            </div>
+            {/* Biometric Icon (Happy Face) */}
+            <div 
+              onClick={() => {
+                setEditingWallet(walletAccounts[activeAccountIndex])
+                setView("edit-wallet")
+              }}
+              style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+                cursor: 'pointer',
+                transition: 'all 0.2s ease',
+                opacity: securitySettings?.biometricEnabled ? 0.7 : 0.35
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.transform = 'scale(1.15)'
+                e.currentTarget.style.opacity = securitySettings?.biometricEnabled ? '1' : '0.5'
+                e.currentTarget.style.background = securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.2)' : 'rgba(255, 255, 255, 0.08)'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.transform = 'scale(1)'
+                e.currentTarget.style.opacity = securitySettings?.biometricEnabled ? '0.7' : '0.35'
+                e.currentTarget.style.background = securitySettings?.biometricEnabled ? 'rgba(236, 72, 153, 0.1)' : 'rgba(255, 255, 255, 0.03)'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.biometricEnabled ? '#ec4899' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
+                <line x1="9" y1="9" x2="9.01" y2="9"/>
+                <line x1="15" y1="9" x2="15.01" y2="9"/>
               </svg>
             </div>
           </div>

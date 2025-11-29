@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import crypto from 'crypto';
 import { Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction, sendAndConfirmTransaction } from '@solana/web3.js';
 import * as multisig from "@sqds/multisig";
 import bs58 from 'bs58';
@@ -468,7 +469,9 @@ app.get('/security/:publicKey', async (req, res) => {
                 usbVendorId: true,
                 usbProductId: true,
                 usbSerialNumber: true,
-                usbDeviceName: true
+                usbDeviceName: true,
+                biometricEnabled: true,
+                biometricCredentialId: true
             }
         });
 
@@ -489,7 +492,9 @@ app.get('/security/:publicKey', async (req, res) => {
                 productId: user.usbProductId,
                 serialNumber: user.usbSerialNumber,
                 productName: user.usbDeviceName
-            } : null
+            } : null,
+            biometricEnabled: user.biometricEnabled,
+            biometricCredentialId: user.biometricCredentialId
         });
     } catch (e) {
         console.error("DB Error:", e);
@@ -538,6 +543,13 @@ app.post('/security/update', async (req, res) => {
                     usbDeviceName: enabled && deviceData?.productName ? deviceData.productName : null
                 };
                 break;
+            case 'biometric':
+                updateData = {
+                    biometricEnabled: enabled,
+                    biometricCredentialId: enabled && deviceData?.credentialId ? deviceData.credentialId : null,
+                    biometricPublicKey: enabled && deviceData?.publicKey ? deviceData.publicKey : null
+                };
+                break;
             default:
                 return res.status(400).json({ error: "Invalid security layer" });
         }
@@ -573,12 +585,27 @@ const mobileSessions: Map<string, {
     expiresAt: number
 }> = new Map();
 
+// Biometric sessions - separate store for biometric 2FA
+const biometricSessions: Map<string, {
+    publicKey: string
+    mode: 'register' | 'authenticate'
+    challenge: string  // WebAuthn challenge
+    status: 'pending' | 'verified' | 'failed'
+    expiresAt: number
+}> = new Map();
+
 // Clean up expired sessions every minute
 setInterval(() => {
     const now = Date.now();
     for (const [sessionId, session] of mobileSessions.entries()) {
         if (session.expiresAt < now) {
             mobileSessions.delete(sessionId);
+        }
+    }
+    // Clean biometric sessions too
+    for (const [sessionId, session] of biometricSessions.entries()) {
+        if (session.expiresAt < now) {
+            biometricSessions.delete(sessionId);
         }
     }
 }, 60000);
@@ -1075,6 +1102,525 @@ app.post('/mobile/confirm/:sessionId', (req, res) => {
 app.post('/mobile/cancel/:sessionId', (req, res) => {
     const { sessionId } = req.params;
     mobileSessions.delete(sessionId);
+    res.json({ success: true });
+});
+
+// ==========================================
+// Biometric 2FA Endpoints (FaceID/TouchID via WebAuthn)
+// ==========================================
+
+// POST /biometric/session - Create a new biometric session
+app.post('/biometric/session', (req, res) => {
+    const { sessionId, publicKey, mode } = req.body;
+    
+    if (!sessionId || !publicKey) {
+        return res.status(400).json({ error: "Missing sessionId or publicKey" });
+    }
+    
+    // Generate a random challenge for WebAuthn
+    const challenge = Buffer.from(crypto.randomBytes(32)).toString('base64url');
+    
+    biometricSessions.set(sessionId, {
+        publicKey,
+        mode: mode || 'register',
+        challenge,
+        status: 'pending',
+        expiresAt: Date.now() + 120000  // 2 minutes
+    });
+    
+    console.log(`[Biometric] Created ${mode} session ${sessionId} for ${publicKey}`);
+    res.json({ success: true, sessionId, challenge });
+});
+
+// GET /biometric/status/:sessionId - Check session status
+app.get('/biometric/status/:sessionId', (req, res) => {
+    const { sessionId } = req.params;
+    const session = biometricSessions.get(sessionId);
+    
+    if (!session) {
+        return res.json({ status: 'expired' });
+    }
+    
+    if (session.expiresAt < Date.now()) {
+        biometricSessions.delete(sessionId);
+        return res.json({ status: 'expired' });
+    }
+    
+    res.json({ status: session.status });
+});
+
+// GET /biometric/verify/:sessionId - Page that phone opens for biometric auth
+app.get('/biometric/verify/:sessionId', async (req, res) => {
+    const { sessionId } = req.params;
+    const session = biometricSessions.get(sessionId);
+    
+    // Expired/invalid session page
+    if (!session || session.expiresAt < Date.now()) {
+        return res.send(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+                <title>ARGUS</title>
+                <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+                <style>
+                    * { margin: 0; padding: 0; box-sizing: border-box; }
+                    body { 
+                        font-family: 'Inter', sans-serif;
+                        background: #08080a;
+                        color: white;
+                        min-height: 100vh;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 24px;
+                    }
+                    .container { text-align: center; }
+                    h1 { font-size: 24px; margin-bottom: 12px; color: #ef4444; }
+                    p { color: rgba(255,255,255,0.5); }
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <h1>Session Expired</h1>
+                    <p>Please scan a new QR code from your wallet.</p>
+                </div>
+            </body>
+            </html>
+        `);
+    }
+    
+    // Get user's existing biometric credential for authenticate mode
+    let existingCredentialId = '';
+    if (session.mode === 'authenticate') {
+        try {
+            const user = await prisma.user.findUnique({
+                where: { publicKey: session.publicKey }
+            });
+            if (user?.biometricCredentialId) {
+                existingCredentialId = user.biometricCredentialId;
+            }
+        } catch (e) {
+            console.error('Error fetching user biometric credential:', e);
+        }
+    }
+    
+    // Serve the biometric verification page
+    res.send(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <title>ARGUS - ${session.mode === 'register' ? 'Setup Biometric' : 'Verify Identity'}</title>
+            <link rel="preconnect" href="https://fonts.googleapis.com">
+            <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+            <style>
+                * { margin: 0; padding: 0; box-sizing: border-box; }
+                
+                body { 
+                    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+                    background: #08080a;
+                    color: white;
+                    min-height: 100vh;
+                    min-height: 100dvh;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 24px;
+                    overflow: hidden;
+                    position: relative;
+                }
+                
+                /* Video Background */
+                .video-bg {
+                    position: fixed;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    min-width: 100vw;
+                    min-height: 100vh;
+                    width: auto;
+                    height: auto;
+                    z-index: 0;
+                    opacity: 0.7;
+                    pointer-events: none;
+                    object-fit: cover;
+                }
+                
+                .fade-overlay {
+                    position: fixed;
+                    inset: 0;
+                    background: radial-gradient(circle at 50% 50%, 
+                        transparent 0%,
+                        transparent 10%,
+                        rgba(8, 8, 10, 0.5) 25%,
+                        rgba(8, 8, 10, 0.85) 45%,
+                        #08080a 65%);
+                    pointer-events: none;
+                    z-index: 1;
+                }
+                
+                .container {
+                    text-align: center;
+                    max-width: 320px;
+                    width: 100%;
+                    position: relative;
+                    z-index: 10;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                }
+                
+                .logo {
+                    width: 150px;
+                    height: 150px;
+                    margin-bottom: 4px;
+                    border-radius: 24px;
+                    object-fit: contain;
+                }
+                
+                .brand {
+                    font-size: 22px;
+                    font-weight: 700;
+                    letter-spacing: 0.25em;
+                    color: rgba(16, 185, 129, 0.9);
+                    margin-bottom: 20px;
+                    text-transform: uppercase;
+                }
+                
+                h1 {
+                    font-size: 26px;
+                    font-weight: 700;
+                    margin-bottom: 8px;
+                    color: #fff;
+                    letter-spacing: -0.02em;
+                }
+                
+                .subtitle {
+                    font-size: 14px;
+                    color: rgba(255, 255, 255, 0.45);
+                    line-height: 1.5;
+                    margin-bottom: 28px;
+                }
+                
+                .biometric-icon {
+                    width: 64px;
+                    height: 64px;
+                    margin-bottom: 20px;
+                    opacity: 0.9;
+                }
+                
+                .btn {
+                    width: 100%;
+                    padding: 16px 24px;
+                    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+                    border: none;
+                    border-radius: 14px;
+                    color: white;
+                    font-family: inherit;
+                    font-size: 15px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    position: relative;
+                    overflow: hidden;
+                    transition: all 0.2s ease;
+                    box-shadow: 0 6px 24px rgba(16, 185, 129, 0.35),
+                                inset 0 1px 0 rgba(255, 255, 255, 0.15);
+                    -webkit-tap-highlight-color: transparent;
+                }
+                
+                .btn:disabled {
+                    opacity: 0.7;
+                    cursor: not-allowed;
+                }
+                
+                .btn::before {
+                    content: '';
+                    position: absolute;
+                    inset: 0;
+                    background: linear-gradient(135deg, rgba(255,255,255,0.12) 0%, transparent 50%);
+                    pointer-events: none;
+                }
+                
+                .btn:active:not(:disabled) {
+                    transform: scale(0.98);
+                    box-shadow: 0 3px 12px rgba(16, 185, 129, 0.25);
+                }
+                
+                .btn-content {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 10px;
+                }
+                
+                .status {
+                    margin-top: 14px;
+                    padding: 12px 16px;
+                    background: rgba(16, 185, 129, 0.08);
+                    border: 1px solid rgba(16, 185, 129, 0.15);
+                    border-radius: 10px;
+                    font-size: 13px;
+                    color: rgba(16, 185, 129, 0.9);
+                    display: none;
+                }
+                
+                .status.show { display: block; }
+                .status.error {
+                    background: rgba(239, 68, 68, 0.08);
+                    border-color: rgba(239, 68, 68, 0.15);
+                    color: rgba(239, 68, 68, 0.9);
+                }
+                
+                .spinner {
+                    width: 18px;
+                    height: 18px;
+                    border: 2px solid rgba(255,255,255,0.3);
+                    border-top-color: white;
+                    border-radius: 50%;
+                    animation: spin 0.8s linear infinite;
+                }
+                
+                @keyframes spin {
+                    to { transform: rotate(360deg); }
+                }
+                
+                .footer {
+                    margin-top: 20px;
+                    font-size: 11px;
+                    color: rgba(255, 255, 255, 0.2);
+                }
+            </style>
+        </head>
+        <body>
+            <!-- Video Globe Background -->
+            <video class="video-bg" autoplay loop muted playsinline>
+                <source src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeicmrwektqnpcgast66rua3czhzwx2aasfncb6zdzysmnsfosewfw4" type="video/mp4">
+            </video>
+            
+            <div class="fade-overlay"></div>
+            
+            <div class="container">
+                <!-- ARGUS Logo -->
+                <img class="logo" src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeig5u6fttg63dicccooqvz4ttwi2xkxi3z5sbjzosh7tgenatsyrii" alt="ARGUS" />
+                
+                <div class="brand">ARGUS</div>
+                
+                <!-- Biometric Icon (Face/Fingerprint) -->
+                <svg class="biometric-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" stroke="rgba(16, 185, 129, 0.6)"/>
+                    <path d="M12 6c-2.67 0-4 1.33-4 4v4c0 2.67 1.33 4 4 4s4-1.33 4-4v-4c0-2.67-1.33-4-4-4z" stroke="rgba(16, 185, 129, 0.8)"/>
+                    <circle cx="12" cy="12" r="2" fill="rgba(16, 185, 129, 0.9)"/>
+                </svg>
+                
+                <h1>${session.mode === 'register' ? 'Setup Biometric 2FA' : 'Biometric Verification'}</h1>
+                <p class="subtitle">${session.mode === 'register' 
+                    ? 'Register your Face ID or fingerprint as a secure authentication method for your wallet.' 
+                    : 'Authenticate with your registered biometric to approve this transaction.'}</p>
+                
+                <button class="btn" id="verifyBtn" onclick="startBiometric()">
+                    <span class="btn-content" id="btnContent">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 11c0-1.1-.9-2-2-2s-2 .9-2 2 .9 2 2 2"/>
+                            <path d="M16 11c0-1.1-.9-2-2-2"/>
+                            <path d="M20 11c0-4.4-3.6-8-8-8s-8 3.6-8 8"/>
+                            <path d="M4 11v3a8 8 0 0 0 16 0v-3"/>
+                        </svg>
+                        ${session.mode === 'register' ? 'Register Biometric' : 'Authenticate'}
+                    </span>
+                </button>
+                
+                <div class="status" id="status"></div>
+                
+                <div class="footer">Secured by ARGUS Foundation</div>
+            </div>
+            
+            <script>
+                const sessionId = '${sessionId}';
+                const mode = '${session.mode}';
+                const challenge = '${session.challenge}';
+                const existingCredentialId = '${existingCredentialId}';
+                const publicKey = '${session.publicKey}';
+                
+                // Check if WebAuthn is supported
+                if (!window.PublicKeyCredential) {
+                    document.getElementById('status').className = 'status show error';
+                    document.getElementById('status').textContent = 'Biometric authentication is not supported on this device.';
+                    document.getElementById('verifyBtn').disabled = true;
+                }
+                
+                async function startBiometric() {
+                    const btn = document.getElementById('verifyBtn');
+                    const btnContent = document.getElementById('btnContent');
+                    const status = document.getElementById('status');
+                    
+                    btn.disabled = true;
+                    btnContent.innerHTML = '<div class="spinner"></div> ' + (mode === 'register' ? 'Registering...' : 'Authenticating...');
+                    status.className = 'status show';
+                    status.textContent = 'Please authenticate with your device...';
+                    
+                    try {
+                        let credential;
+                        
+                        if (mode === 'register') {
+                            // Registration: Create new credential
+                            credential = await navigator.credentials.create({
+                                publicKey: {
+                                    challenge: Uint8Array.from(atob(challenge.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)),
+                                    rp: {
+                                        name: 'ARGUS Wallet',
+                                        id: window.location.hostname
+                                    },
+                                    user: {
+                                        id: Uint8Array.from(publicKey, c => c.charCodeAt(0)),
+                                        name: publicKey.slice(0, 8) + '...' + publicKey.slice(-4),
+                                        displayName: 'ARGUS Wallet'
+                                    },
+                                    pubKeyCredParams: [
+                                        { alg: -7, type: 'public-key' },   // ES256
+                                        { alg: -257, type: 'public-key' } // RS256
+                                    ],
+                                    authenticatorSelection: {
+                                        authenticatorAttachment: 'platform',  // Use device biometric
+                                        userVerification: 'required',
+                                        residentKey: 'preferred'
+                                    },
+                                    timeout: 60000,
+                                    attestation: 'none'
+                                }
+                            });
+                        } else {
+                            // Authentication: Use existing credential
+                            const allowCredentials = existingCredentialId ? [{
+                                id: Uint8Array.from(atob(existingCredentialId.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)),
+                                type: 'public-key',
+                                transports: ['internal']
+                            }] : [];
+                            
+                            credential = await navigator.credentials.get({
+                                publicKey: {
+                                    challenge: Uint8Array.from(atob(challenge.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)),
+                                    rpId: window.location.hostname,
+                                    allowCredentials: allowCredentials,
+                                    userVerification: 'required',
+                                    timeout: 60000
+                                }
+                            });
+                        }
+                        
+                        if (!credential) {
+                            throw new Error('Biometric authentication was cancelled');
+                        }
+                        
+                        // Send credential to server
+                        const credentialId = btoa(String.fromCharCode(...new Uint8Array(credential.rawId)))
+                            .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=/g, '');
+                        
+                        let publicKeyBase64 = '';
+                        if (mode === 'register' && credential.response.getPublicKey) {
+                            const pubKey = credential.response.getPublicKey();
+                            if (pubKey) {
+                                publicKeyBase64 = btoa(String.fromCharCode(...new Uint8Array(pubKey)))
+                                    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=/g, '');
+                            }
+                        }
+                        
+                        status.textContent = 'Verifying with server...';
+                        
+                        const response = await fetch('/biometric/confirm/' + sessionId, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                credentialId,
+                                publicKey: publicKeyBase64,
+                                authenticatorData: credential.response.authenticatorData 
+                                    ? btoa(String.fromCharCode(...new Uint8Array(credential.response.authenticatorData)))
+                                    : null
+                            })
+                        });
+                        
+                        const result = await response.json();
+                        
+                        if (result.success) {
+                            btnContent.innerHTML = '✓ ' + (mode === 'register' ? 'Registered!' : 'Verified!');
+                            status.className = 'status show';
+                            status.textContent = mode === 'register' 
+                                ? 'Biometric registered successfully! You can close this page.'
+                                : 'Authentication successful! You can close this page.';
+                        } else {
+                            throw new Error(result.error || 'Verification failed');
+                        }
+                    } catch (e) {
+                        console.error('Biometric error:', e);
+                        btn.disabled = false;
+                        btnContent.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 11c0-1.1-.9-2-2-2s-2 .9-2 2 .9 2 2 2"/><path d="M16 11c0-1.1-.9-2-2-2"/><path d="M20 11c0-4.4-3.6-8-8-8s-8 3.6-8 8"/><path d="M4 11v3a8 8 0 0 0 16 0v-3"/></svg> Try Again';
+                        status.className = 'status show error';
+                        status.textContent = e.message || 'Authentication failed. Please try again.';
+                    }
+                }
+            </script>
+        </body>
+        </html>
+    `);
+});
+
+// POST /biometric/confirm/:sessionId - Confirm biometric authentication
+app.post('/biometric/confirm/:sessionId', async (req, res) => {
+    const { sessionId } = req.params;
+    const { credentialId, publicKey: credPublicKey } = req.body;
+    
+    const session = biometricSessions.get(sessionId);
+    
+    if (!session) {
+        return res.json({ success: false, error: 'Session expired' });
+    }
+    
+    if (session.expiresAt < Date.now()) {
+        biometricSessions.delete(sessionId);
+        return res.json({ success: false, error: 'Session expired' });
+    }
+    
+    try {
+        if (session.mode === 'register') {
+            // Save credential to database
+            await prisma.user.update({
+                where: { publicKey: session.publicKey },
+                data: {
+                    biometricEnabled: true,
+                    biometricCredentialId: credentialId,
+                    biometricPublicKey: credPublicKey || null
+                }
+            });
+            console.log(\`[Biometric] Registered credential for \${session.publicKey}\`);
+        } else {
+            // Verify mode: Check if credential matches
+            const user = await prisma.user.findUnique({
+                where: { publicKey: session.publicKey }
+            });
+            
+            if (!user?.biometricCredentialId || user.biometricCredentialId !== credentialId) {
+                session.status = 'failed';
+                return res.json({ success: false, error: 'Credential mismatch' });
+            }
+            console.log(\`[Biometric] Authenticated \${session.publicKey}\`);
+        }
+        
+        session.status = 'verified';
+        res.json({ success: true });
+    } catch (e) {
+        console.error('Biometric confirm error:', e);
+        session.status = 'failed';
+        res.json({ success: false, error: 'Server error' });
+    }
+});
+
+// POST /biometric/cancel/:sessionId - Cancel a biometric session
+app.post('/biometric/cancel/:sessionId', (req, res) => {
+    const { sessionId } = req.params;
+    biometricSessions.delete(sessionId);
     res.json({ success: true });
 });
 
