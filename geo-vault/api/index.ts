@@ -1594,7 +1594,7 @@ app.post('/biometric/confirm/:sessionId', async (req, res) => {
                     biometricPublicKey: credPublicKey || null
                 }
             });
-            console.log(\`[Biometric] Registered credential for \${session.publicKey}\`);
+            console.log(`[Biometric] Registered credential for ${session.publicKey}`);
         } else {
             // Verify mode: Check if credential matches
             const user = await prisma.user.findUnique({
@@ -1605,7 +1605,7 @@ app.post('/biometric/confirm/:sessionId', async (req, res) => {
                 session.status = 'failed';
                 return res.json({ success: false, error: 'Credential mismatch' });
             }
-            console.log(\`[Biometric] Authenticated \${session.publicKey}\`);
+            console.log(`[Biometric] Authenticated ${session.publicKey}`);
         }
         
         session.status = 'verified';
