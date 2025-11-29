@@ -245,6 +245,53 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true
   }
 
+  // Change password (requires old password, updates both local and server)
+  if (message.type === "CHANGE_PASSWORD") {
+    (async () => {
+      try {
+        const { publicKey, oldPassword, newPassword } = message
+        if (!publicKey || !oldPassword || !newPassword) {
+          sendResponse({ success: false, error: "Missing required fields" })
+          return
+        }
+        
+        // Verify old password locally first
+        const localResult = await verifyPassword(oldPassword)
+        if (!localResult.success) {
+          sendResponse({ success: false, error: "Current password is incorrect" })
+          return
+        }
+        
+        // Change password on server
+        const { changeServerPassword } = await import("~utils/api")
+        const serverResult = await changeServerPassword(publicKey, oldPassword, newPassword)
+        if (!serverResult.success) {
+          sendResponse({ success: false, error: serverResult.error || "Failed to change password on server" })
+          return
+        }
+        
+        // Update local password
+        const storage = await chrome.storage.local.get(["encryptedMnemonic", "walletAccounts"])
+        if (storage.encryptedMnemonic) {
+          // Decrypt with old password
+          const decrypted = await decryptData(storage.encryptedMnemonic, oldPassword)
+          // Re-encrypt with new password
+          const reencrypted = await encryptData(decrypted, newPassword)
+          await chrome.storage.local.set({ encryptedMnemonic: reencrypted })
+        }
+        
+        // Update stored password hash locally
+        const newHashedPassword = await hashPassword(newPassword)
+        await chrome.storage.local.set({ hashedPassword: newHashedPassword })
+        
+        sendResponse({ success: true })
+      } catch (error: any) {
+        sendResponse({ success: false, error: error.message || "Failed to change password" })
+      }
+    })()
+    return true
+  }
+
   // USB Device Selection handlers
   if (message.type === "SET_PENDING_USB_DEVICE") {
     pendingUsbDevice = {

@@ -470,6 +470,14 @@ function IndexPopup() {
   const [linkSeedPassword, setLinkSeedPassword] = useState("")
   const [isLinkingSeed, setIsLinkingSeed] = useState(false)
   const [noSeedStored, setNoSeedStored] = useState(false)
+  // Change Password state
+  const [showChangePassword, setShowChangePassword] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState("")
+  const [newPassword, setNewPassword] = useState("")
+  const [confirmNewPassword, setConfirmNewPassword] = useState("")
+  const [changePasswordError, setChangePasswordError] = useState("")
+  const [isChangingPassword, setIsChangingPassword] = useState(false)
+  const [changePasswordSuccess, setChangePasswordSuccess] = useState(false)
   // Editing wallet's vault data (for showing vault address & security in edit-wallet view)
   const [editingWalletVault, setEditingWalletVault] = useState<{ multisigPda: string; vaultPda: string } | null>(null)
   const [loadingEditingWalletVault, setLoadingEditingWalletVault] = useState(false)
@@ -2953,6 +2961,273 @@ function IndexPopup() {
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Change Password Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0110 0v4"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Security</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              {!showChangePassword ? (
+                <button
+                  onClick={() => {
+                    setShowChangePassword(true)
+                    setCurrentPassword("")
+                    setNewPassword("")
+                    setConfirmNewPassword("")
+                    setChangePasswordError("")
+                    setChangePasswordSuccess(false)
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                  </svg>
+                  Change Password
+                </button>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Change Password</span>
+                    <button
+                      onClick={() => {
+                        setShowChangePassword(false)
+                        setChangePasswordError("")
+                        setChangePasswordSuccess(false)
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'rgba(255, 255, 255, 0.5)',
+                        cursor: 'pointer',
+                        padding: 4
+                      }}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                      </svg>
+                    </button>
+                  </div>
+
+                  {changePasswordSuccess ? (
+                    <div style={{
+                      background: 'rgba(16, 185, 129, 0.1)',
+                      border: '1px solid rgba(16, 185, 129, 0.2)',
+                      borderRadius: 10,
+                      padding: 16,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8
+                    }}>
+                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                        <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
+                        <polyline points="22 4 12 14.01 9 11.01"/>
+                      </svg>
+                      <span style={{ fontSize: 14, fontWeight: 600, color: '#10b981' }}>Password Changed!</span>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', textAlign: 'center' }}>
+                        Your password has been updated successfully.
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <input
+                        type="password"
+                        placeholder="Current Password"
+                        value={currentPassword}
+                        onChange={(e) => {
+                          setCurrentPassword(e.target.value)
+                          setChangePasswordError("")
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '12px',
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 8,
+                          color: '#fff',
+                          fontSize: 13,
+                          outline: 'none'
+                        }}
+                      />
+                      <input
+                        type="password"
+                        placeholder="New Password (min 6 characters)"
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value)
+                          setChangePasswordError("")
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '12px',
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 8,
+                          color: '#fff',
+                          fontSize: 13,
+                          outline: 'none'
+                        }}
+                      />
+                      <input
+                        type="password"
+                        placeholder="Confirm New Password"
+                        value={confirmNewPassword}
+                        onChange={(e) => {
+                          setConfirmNewPassword(e.target.value)
+                          setChangePasswordError("")
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '12px',
+                          background: 'rgba(0, 0, 0, 0.3)',
+                          border: confirmNewPassword && newPassword !== confirmNewPassword ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 8,
+                          color: '#fff',
+                          fontSize: 13,
+                          outline: 'none'
+                        }}
+                      />
+
+                      {changePasswordError && (
+                        <div style={{
+                          background: 'rgba(239, 68, 68, 0.1)',
+                          border: '1px solid rgba(239, 68, 68, 0.2)',
+                          borderRadius: 8,
+                          padding: '10px 12px',
+                          fontSize: 12,
+                          color: '#ef4444'
+                        }}>
+                          {changePasswordError}
+                        </div>
+                      )}
+
+                      <button
+                        onClick={async () => {
+                          if (!currentPassword) {
+                            setChangePasswordError("Please enter your current password")
+                            return
+                          }
+                          if (!newPassword || newPassword.length < 6) {
+                            setChangePasswordError("New password must be at least 6 characters")
+                            return
+                          }
+                          if (newPassword !== confirmNewPassword) {
+                            setChangePasswordError("New passwords do not match")
+                            return
+                          }
+                          if (currentPassword === newPassword) {
+                            setChangePasswordError("New password must be different from current password")
+                            return
+                          }
+
+                          setIsChangingPassword(true)
+                          setChangePasswordError("")
+
+                          try {
+                            const response = await chrome.runtime.sendMessage({
+                              type: "CHANGE_PASSWORD",
+                              publicKey: selectedWallet,
+                              oldPassword: currentPassword,
+                              newPassword: newPassword
+                            })
+
+                            if (response.success) {
+                              setChangePasswordSuccess(true)
+                              setCurrentPassword("")
+                              setNewPassword("")
+                              setConfirmNewPassword("")
+                              // Auto-close after success
+                              setTimeout(() => {
+                                setShowChangePassword(false)
+                                setChangePasswordSuccess(false)
+                              }, 2500)
+                            } else {
+                              setChangePasswordError(response.error || "Failed to change password")
+                            }
+                          } catch (error: any) {
+                            setChangePasswordError(error.message || "An error occurred")
+                          } finally {
+                            setIsChangingPassword(false)
+                          }
+                        }}
+                        disabled={isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword}
+                        style={{
+                          width: '100%',
+                          padding: '12px',
+                          background: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
+                            ? 'rgba(255, 255, 255, 0.05)' 
+                            : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                          border: 'none',
+                          borderRadius: 10,
+                          color: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
+                            ? 'rgba(255, 255, 255, 0.3)' 
+                            : '#fff',
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
+                            ? 'not-allowed' 
+                            : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 8,
+                          transition: 'all 0.2s'
+                        }}
+                      >
+                        {isChangingPassword ? (
+                          <>
+                            <div style={{
+                              width: 14,
+                              height: 14,
+                              border: '2px solid rgba(255, 255, 255, 0.3)',
+                              borderTopColor: '#fff',
+                              borderRadius: '50%',
+                              animation: 'spin 1s linear infinite'
+                            }} />
+                            Updating...
+                          </>
+                        ) : (
+                          'Update Password'
+                        )}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

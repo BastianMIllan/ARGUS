@@ -163,3 +163,15 @@ export const checkServerPassword = async (publicKey: string) => {
     
     return await res.json();
 };
+
+// Change password (requires old password verification)
+export const changeServerPassword = async (publicKey: string, oldPassword: string, newPassword: string) => {
+    const res = await fetch(`${API_URL}/auth/change-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ publicKey, oldPassword, newPassword })
+    });
+    
+    const data = await res.json();
+    return { success: data.success, error: data.error };
+};

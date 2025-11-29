@@ -1707,6 +1707,52 @@ app.get('/auth/check/:publicKey', async (req, res) => {
     }
 });
 
+// POST /auth/change-password - Change password (requires old password verification)
+app.post('/auth/change-password', async (req, res) => {
+    const { publicKey, oldPassword, newPassword } = req.body;
+    
+    if (!publicKey || !oldPassword || !newPassword) {
+        return res.status(400).json({ error: "Missing required fields" });
+    }
+    
+    if (newPassword.length < 6) {
+        return res.status(400).json({ error: "New password must be at least 6 characters" });
+    }
+    
+    try {
+        // First verify the old password
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: { passwordHash: true }
+        });
+        
+        if (!user || !user.passwordHash) {
+            return res.status(404).json({ error: "No password set for this wallet" });
+        }
+        
+        const isValid = await bcrypt.compare(oldPassword, user.passwordHash);
+        
+        if (!isValid) {
+            console.log(`[AUTH] Invalid old password for password change: ${publicKey}`);
+            return res.status(401).json({ error: "Current password is incorrect", success: false });
+        }
+        
+        // Hash and save the new password
+        const newPasswordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+        
+        await prisma.user.update({
+            where: { publicKey },
+            data: { passwordHash: newPasswordHash }
+        });
+        
+        console.log(`[AUTH] Password changed successfully for ${publicKey}`);
+        res.json({ success: true });
+    } catch (e) {
+        console.error("Auth Error:", e);
+        res.status(500).json({ error: "Failed to change password" });
+    }
+});
+
 app.listen(PORT, () => {
     console.log(`GeoVault API running on port ${PORT}`);
 });
