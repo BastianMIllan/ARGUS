@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ARGUS Globe Test</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body { 
+            background: #08080a;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        
+        #globe-canvas {
+            width: 600px;
+            height: 600px;
+        }
+        
+        .error {
+            color: red;
+            font-family: sans-serif;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="globe-canvas"></canvas>
+    <div id="error" class="error"></div>
+    
+    <script src="https://cdn.jsdelivr.net/npm/cobe@0.6.3/dist/cobe.min.js"></script>
+    <script>
+        try {
+            // Try different ways COBE might be exposed
+            var cobeLib = window.COBE || window.cobe || (typeof createGlobe !== 'undefined' ? { createGlobe: createGlobe } : null);
+            
+            console.log('window.COBE:', typeof window.COBE);
+            console.log('window.cobe:', typeof window.cobe);
+            console.log('createGlobe:', typeof createGlobe);
+            console.log('cobeLib:', cobeLib);
+            
+            if (!cobeLib || !cobeLib.createGlobe) {
+                document.getElementById('error').textContent = 'COBE library not loaded properly';
+                throw new Error('COBE not available');
+            }
+            
+            var canvas = document.getElementById('globe-canvas');
+            console.log('Canvas:', canvas);
+            
+            // Check WebGL support
+            var gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+            console.log('WebGL support:', !!gl);
+            
+            if (!gl) {
+                document.getElementById('error').textContent = 'WebGL not supported!';
+                throw new Error('WebGL not supported');
+            }
+            
+            var phi = 0;
+            
+            var globe = cobeLib.createGlobe(canvas, {
+                devicePixelRatio: 2,
+                width: 1200,
+                height: 1200,
+                phi: 0,
+                theta: 0.3,
+                dark: 1,
+                diffuse: 0.4,
+                mapSamples: 16000,
+                mapBrightness: 6,
+                baseColor: [0.07, 0.07, 0.09],
+                markerColor: [0.063, 0.725, 0.506],
+                glowColor: [0.1, 0.1, 0.12],
+                markers: [
+                    { location: [14.5995, 120.9842], size: 0.03 },
+                    { location: [19.076, 72.8777], size: 0.1 },
+                    { location: [40.7128, -74.006], size: 0.1 },
+                    { location: [51.5074, -0.1278], size: 0.08 },
+                    { location: [35.6762, 139.6503], size: 0.08 }
+                ],
+                onRender: function(state) {
+                    state.phi = phi;
+                    phi += 0.005;
+                }
+            });
+            
+            console.log('Globe created:', globe);
+            
+        } catch (e) {
+            console.error('Error:', e);
+            document.getElementById('error').textContent = 'Error: ' + e.message;
+        }
+    </script>
+</body>
+</html>

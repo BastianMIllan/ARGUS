@@ -721,7 +721,7 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
         `);
     }
     
-    // Serve the elegant verification page with REAL COBE globe
+    // Serve the elegant verification page with video globe background
     res.send(`
         <!DOCTYPE html>
         <html>
@@ -731,7 +731,6 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             <title>ARGUS - ${session.mode === 'setup' ? 'Register Device' : 'Verify'}</title>
             <link rel="preconnect" href="https://fonts.googleapis.com">
             <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-            <script src="https://unpkg.com/cobe@0.6.3/dist/cobe.umd.js"></script>
             <style>
                 * { margin: 0; padding: 0; box-sizing: border-box; }
                 
@@ -750,59 +749,32 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                     position: relative;
                 }
                 
-                /* Globe Canvas Container */
-                .globe-container {
+                /* Video Background */
+                .video-bg {
                     position: fixed;
                     top: 50%;
                     left: 50%;
                     transform: translate(-50%, -50%);
-                    width: 100vw;
-                    height: 100vw;
-                    max-width: 500px;
-                    max-height: 500px;
+                    min-width: 100vw;
+                    min-height: 100vh;
+                    width: auto;
+                    height: auto;
                     z-index: 0;
+                    opacity: 0.35;
                     pointer-events: none;
+                    object-fit: cover;
                 }
                 
-                #globe-canvas {
-                    width: 100%;
-                    height: 100%;
-                    opacity: 0;
-                    transition: opacity 0.8s ease;
-                }
-                
-                #globe-canvas.loaded {
-                    opacity: 1;
-                }
-                
-                /* Glow effect behind globe */
-                .globe-glow {
-                    position: absolute;
-                    inset: -15%;
-                    border-radius: 50%;
-                    background: radial-gradient(circle, 
-                        rgba(16, 185, 129, 0.12) 0%,
-                        rgba(16, 185, 129, 0.05) 40%,
-                        transparent 65%);
-                    pointer-events: none;
-                    animation: glowPulse 4s ease-in-out infinite;
-                }
-                
-                @keyframes glowPulse {
-                    0%, 100% { opacity: 0.6; transform: scale(1); }
-                    50% { opacity: 1; transform: scale(1.03); }
-                }
-                
-                /* Bottom gradient fade - now radial from center */
+                /* Bottom gradient fade - radial from center */
                 .fade-overlay {
                     position: fixed;
                     inset: 0;
                     background: radial-gradient(circle at 50% 50%, 
                         transparent 0%,
-                        transparent 15%,
-                        rgba(8, 8, 10, 0.4) 30%,
-                        rgba(8, 8, 10, 0.85) 50%,
-                        #08080a 70%);
+                        transparent 10%,
+                        rgba(8, 8, 10, 0.5) 25%,
+                        rgba(8, 8, 10, 0.85) 45%,
+                        #08080a 65%);
                     pointer-events: none;
                     z-index: 1;
                 }
@@ -819,19 +791,19 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 }
                 
                 .logo {
-                    width: 56px;
-                    height: 56px;
-                    margin-bottom: 16px;
-                    border-radius: 12px;
+                    width: 104px;
+                    height: 104px;
+                    margin-bottom: 24px;
+                    border-radius: 20px;
                     object-fit: contain;
                 }
                 
                 .brand {
-                    font-size: 11px;
-                    font-weight: 600;
-                    letter-spacing: 0.15em;
-                    color: rgba(16, 185, 129, 0.7);
-                    margin-bottom: 12px;
+                    font-size: 22px;
+                    font-weight: 700;
+                    letter-spacing: 0.25em;
+                    color: rgba(16, 185, 129, 0.9);
+                    margin-bottom: 20px;
                     text-transform: uppercase;
                 }
                 
@@ -935,11 +907,10 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             </style>
         </head>
         <body>
-            <!-- Real COBE Globe -->
-            <div class="globe-container">
-                <div class="globe-glow"></div>
-                <canvas id="globe-canvas"></canvas>
-            </div>
+            <!-- Video Globe Background -->
+            <video class="video-bg" autoplay loop muted playsinline>
+                <source src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeicmrwektqnpcgast66rua3czhzwx2aasfncb6zdzysmnsfosewfw4" type="video/mp4">
+            </video>
             
             <div class="fade-overlay"></div>
             
@@ -949,17 +920,17 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 
                 <div class="brand">ARGUS</div>
                 
-                <h1>${session.mode === 'setup' ? 'Register Device' : 'Verify Transaction'}</h1>
+                <h1>${session.mode === 'setup' ? 'Setup Mobile 2FA' : 'Verify Identity'}</h1>
                 <p class="subtitle">${session.mode === 'setup' 
-                    ? 'Link this device to your wallet for location-based security.' 
-                    : 'Confirm you are on your trusted network.'}</p>
+                    ? 'Register your device\'s unique fingerprint (WiFi network + Device ID) as a trusted 2FA method.' 
+                    : 'Confirm your identity using your registered WiFi network and device fingerprint.'}</p>
                 
                 <button class="btn" id="verifyBtn" onclick="verify()">
                     <span class="btn-content" id="btnContent">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                         </svg>
-                        ${session.mode === 'setup' ? 'Register Device' : 'Verify Now'}
+                        ${session.mode === 'setup' ? 'Register 2FA' : 'Verify Now'}
                     </span>
                 </button>
                 
@@ -969,67 +940,6 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
             </div>
             
             <script>
-                // Initialize COBE Globe - EXACT same config as extension
-                // COBE UMD exposes createGlobe on window.COBE
-                (function() {
-                    var canvas = document.getElementById('globe-canvas');
-                    if (!canvas || typeof COBE === 'undefined') {
-                        console.error('COBE not loaded or canvas not found');
-                        return;
-                    }
-                    
-                    var phi = 0;
-                    var width = canvas.offsetWidth * 2;
-                    var height = canvas.offsetWidth * 2;
-                    
-                    var globe = COBE.createGlobe(canvas, {
-                        devicePixelRatio: 2,
-                        width: canvas.offsetWidth * 2,
-                        height: canvas.offsetWidth * 2,
-                        phi: 0,
-                        theta: 0.3,
-                        dark: 1,
-                        diffuse: 0.4,
-                        mapSamples: 16000,
-                        mapBrightness: 6,
-                        baseColor: [0.07, 0.07, 0.09],
-                        markerColor: [0.063, 0.725, 0.506], // #10b981 green
-                        glowColor: [0.1, 0.1, 0.12],
-                        markers: [
-                            { location: [14.5995, 120.9842], size: 0.03 },
-                            { location: [19.076, 72.8777], size: 0.1 },
-                            { location: [23.8103, 90.4125], size: 0.05 },
-                            { location: [30.0444, 31.2357], size: 0.07 },
-                            { location: [39.9042, 116.4074], size: 0.08 },
-                            { location: [-23.5505, -46.6333], size: 0.1 },
-                            { location: [19.4326, -99.1332], size: 0.1 },
-                            { location: [40.7128, -74.006], size: 0.1 },
-                            { location: [34.6937, 135.5022], size: 0.05 },
-                            { location: [41.0082, 28.9784], size: 0.06 },
-                            { location: [51.5074, -0.1278], size: 0.08 },
-                            { location: [48.8566, 2.3522], size: 0.07 },
-                            { location: [35.6762, 139.6503], size: 0.08 },
-                            { location: [-33.8688, 151.2093], size: 0.06 },
-                            { location: [55.7558, 37.6173], size: 0.07 }
-                        ],
-                        onRender: function(state) {
-                            state.phi = phi;
-                            phi += 0.005;
-                        }
-                    });
-                    
-                    // Fade in after load
-                    setTimeout(function() {
-                        canvas.classList.add('loaded');
-                    }, 100);
-                    
-                    // Handle resize
-                    window.addEventListener('resize', function() {
-                        var size = canvas.offsetWidth * 2;
-                        globe.resize(size, size);
-                    });
-                })();
-                
                 var sessionId = '${sessionId}';
                 var mode = '${session.mode}';
                 var expectedBssid = '${session.expectedBssid || ""}';
