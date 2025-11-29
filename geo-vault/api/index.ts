@@ -1409,13 +1409,6 @@ app.get('/biometric/verify/:sessionId', async (req, res) => {
                 
                 <div class="brand">ARGUS</div>
                 
-                <!-- Biometric Icon (Face/Fingerprint) -->
-                <svg class="biometric-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" stroke="rgba(16, 185, 129, 0.6)"/>
-                    <path d="M12 6c-2.67 0-4 1.33-4 4v4c0 2.67 1.33 4 4 4s4-1.33 4-4v-4c0-2.67-1.33-4-4-4z" stroke="rgba(16, 185, 129, 0.8)"/>
-                    <circle cx="12" cy="12" r="2" fill="rgba(16, 185, 129, 0.9)"/>
-                </svg>
-                
                 <h1>${session.mode === 'register' ? 'Setup Biometric 2FA' : 'Biometric Verification'}</h1>
                 <p class="subtitle">${session.mode === 'register' 
                     ? 'Register your Face ID or fingerprint as a secure authentication method for your wallet.' 
@@ -1423,12 +1416,6 @@ app.get('/biometric/verify/:sessionId', async (req, res) => {
                 
                 <button class="btn" id="verifyBtn" onclick="startBiometric()">
                     <span class="btn-content" id="btnContent">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 11c0-1.1-.9-2-2-2s-2 .9-2 2 .9 2 2 2"/>
-                            <path d="M16 11c0-1.1-.9-2-2-2"/>
-                            <path d="M20 11c0-4.4-3.6-8-8-8s-8 3.6-8 8"/>
-                            <path d="M4 11v3a8 8 0 0 0 16 0v-3"/>
-                        </svg>
                         ${session.mode === 'register' ? 'Register Biometric' : 'Authenticate'}
                     </span>
                 </button>
