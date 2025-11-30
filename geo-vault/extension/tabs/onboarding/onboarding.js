@@ -8,6 +8,25 @@ let userData = {
 
 let seedWords = [];
 let verifyWords = [];
+let walletExistsOnServer = false;
+let derivedPublicKey = null;
+
+// API URL
+const API_URL = "https://argus-api-gpcu.onrender.com";
+
+// Check if wallet exists on server
+async function checkWalletExists(publicKey) {
+    try {
+        const res = await fetch(`${API_URL}/auth/check/${publicKey}`);
+        if (!res.ok) {
+            return { hasPassword: false, exists: false };
+        }
+        return await res.json();
+    } catch (e) {
+        console.error("Error checking wallet:", e);
+        return { hasPassword: false, exists: false };
+    }
+}
 
 // Show specific step
 function showStep(stepId) {
@@ -91,14 +110,27 @@ function displaySeedPhrase() {
 document.addEventListener('DOMContentLoaded', () => {
     // Main navigation buttons
     document.getElementById('btn-create-wallet').addEventListener('click', () => showStep('step-username'));
-    document.getElementById('btn-import-wallet').addEventListener('click', () => showStep('step-import'));
+    document.getElementById('btn-import-wallet').addEventListener('click', () => {
+        // Reset state when going to import
+        walletExistsOnServer = false;
+        derivedPublicKey = null;
+        document.getElementById('import-new-password-section').classList.remove('hidden');
+        document.getElementById('import-existing-password-section').classList.add('hidden');
+        document.getElementById('import-checking').classList.add('hidden');
+        showStep('step-import');
+    });
     
     // Back buttons
     document.getElementById('back-to-welcome').addEventListener('click', () => showStep('step-welcome'));
     document.getElementById('back-to-username').addEventListener('click', () => showStep('step-username'));
     document.getElementById('back-to-password').addEventListener('click', () => showStep('step-password'));
     document.getElementById('back-to-seed').addEventListener('click', () => showStep('step-seed'));
-    document.getElementById('back-to-welcome-import').addEventListener('click', () => showStep('step-welcome'));
+    document.getElementById('back-to-welcome-import').addEventListener('click', () => {
+        // Reset state
+        walletExistsOnServer = false;
+        derivedPublicKey = null;
+        showStep('step-welcome');
+    });
     
     // Continue buttons
     document.getElementById('username-continue').addEventListener('click', () => nextStep('password'));
@@ -107,6 +139,108 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('verify-continue').addEventListener('click', () => completeOnboarding());
     document.getElementById('btn-import-submit').addEventListener('click', () => importWalletFromSeed());
     document.getElementById('btn-open-extension').addEventListener('click', () => openExtension());
+
+    // Import seed input - check wallet existence on blur
+    const importSeedInput = document.getElementById('import-seed');
+    if (importSeedInput) {
+        let checkTimeout = null;
+        
+        async function checkWalletFromInput(input) {
+            console.log('[ARGUS] checkWalletFromInput called with length:', input.length);
+            
+            // Check if input looks valid (12 words or base58 key)
+            const words = input.split(/\s+/);
+            const isSeedPhrase = words.length === 12;
+            const isPrivateKey = !isSeedPhrase && input.length >= 32;
+            
+            console.log('[ARGUS] Is seed phrase:', isSeedPhrase, 'Is private key:', isPrivateKey);
+            
+            if (!isSeedPhrase && !isPrivateKey) {
+                console.log('[ARGUS] Input not valid seed phrase or private key');
+                return;
+            }
+            
+            // Show loading
+            document.getElementById('import-checking').classList.remove('hidden');
+            document.getElementById('import-new-password-section').classList.add('hidden');
+            document.getElementById('import-existing-password-section').classList.add('hidden');
+            
+            try {
+                console.log('[ARGUS] Sending DERIVE_PUBLIC_KEY message...');
+                // Derive public key from input
+                const response = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({
+                        type: 'DERIVE_PUBLIC_KEY',
+                        seedPhrase: isSeedPhrase ? input : null,
+                        privateKey: isSeedPhrase ? null : input
+                    }, (result) => {
+                        console.log('[ARGUS] Got response from sendMessage:', result);
+                        resolve(result);
+                    });
+                });
+                
+                console.log('[ARGUS] DERIVE_PUBLIC_KEY response:', response);
+                
+                if (response && response.success && response.publicKey) {
+                    derivedPublicKey = response.publicKey;
+                    console.log('[ARGUS] Derived public key:', derivedPublicKey);
+                    
+                    // Check if wallet exists on server
+                    console.log('[ARGUS] Checking wallet on server...');
+                    const serverCheck = await checkWalletExists(derivedPublicKey);
+                    console.log('[ARGUS] Server check result:', serverCheck);
+                    
+                    document.getElementById('import-checking').classList.add('hidden');
+                    
+                    if (serverCheck && serverCheck.hasPassword) {
+                        // Wallet exists - show existing password field
+                        console.log('[ARGUS] Wallet exists on server, showing existing password field');
+                        walletExistsOnServer = true;
+                        document.getElementById('import-existing-password-section').classList.remove('hidden');
+                        document.getElementById('import-new-password-section').classList.add('hidden');
+                    } else {
+                        // New wallet - show create password fields
+                        console.log('[ARGUS] New wallet, showing create password fields');
+                        walletExistsOnServer = false;
+                        document.getElementById('import-new-password-section').classList.remove('hidden');
+                        document.getElementById('import-existing-password-section').classList.add('hidden');
+                    }
+                } else {
+                    // Couldn't derive key - show new password by default
+                    console.log('[ARGUS] Could not derive key, response:', response);
+                    document.getElementById('import-checking').classList.add('hidden');
+                    document.getElementById('import-new-password-section').classList.remove('hidden');
+                }
+            } catch (e) {
+                console.error("[ARGUS] Error checking wallet:", e);
+                document.getElementById('import-checking').classList.add('hidden');
+                document.getElementById('import-new-password-section').classList.remove('hidden');
+            }
+        }
+        
+        importSeedInput.addEventListener('input', () => {
+            // Clear any pending check
+            if (checkTimeout) clearTimeout(checkTimeout);
+            
+            const input = importSeedInput.value.trim();
+            console.log('[ARGUS] Input changed, length:', input.length);
+            
+            if (!input) {
+                // Reset to default state
+                walletExistsOnServer = false;
+                derivedPublicKey = null;
+                document.getElementById('import-new-password-section').classList.remove('hidden');
+                document.getElementById('import-existing-password-section').classList.add('hidden');
+                document.getElementById('import-checking').classList.add('hidden');
+                return;
+            }
+            
+            // Debounce the check
+            checkTimeout = setTimeout(() => {
+                checkWalletFromInput(input);
+            }, 500);
+        });
+    }
 
     const passwordInput = document.getElementById('password');
     if (passwordInput) {
@@ -133,7 +267,34 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('seed-continue').disabled = !e.target.checked;
         });
     }
+    
+    // Password visibility toggles
+    setupPasswordToggle('toggle-import-password', 'import-password');
+    setupPasswordToggle('toggle-import-password-confirm', 'import-password-confirm');
+    setupPasswordToggle('toggle-import-existing-password', 'import-existing-password');
 });
+
+// Helper function to set up password visibility toggle
+function setupPasswordToggle(toggleId, inputId) {
+    const toggleBtn = document.getElementById(toggleId);
+    const input = document.getElementById(inputId);
+    
+    if (toggleBtn && input) {
+        toggleBtn.addEventListener('click', () => {
+            const isPassword = input.type === 'password';
+            input.type = isPassword ? 'text' : 'password';
+            
+            // Toggle eye icons
+            const eyeOpen = toggleBtn.querySelector('.eye-open');
+            const eyeClosed = toggleBtn.querySelector('.eye-closed');
+            
+            if (eyeOpen && eyeClosed) {
+                eyeOpen.classList.toggle('hidden', !isPassword);
+                eyeClosed.classList.toggle('hidden', isPassword);
+            }
+        });
+    }
+}
 
 function calculatePasswordStrength(password) {
     let strength = 0;
@@ -348,21 +509,9 @@ function openExtension() {
 
 async function importWalletFromSeed() {
     const input = document.getElementById('import-seed').value.trim();
-    const password = document.getElementById('import-password').value;
-    const confirmPassword = document.getElementById('import-password-confirm').value;
     
     if (!input) {
         alert('Please enter a recovery phrase or private key');
-        return;
-    }
-    
-    if (password.length < 8) {
-        alert('Password must be at least 8 characters');
-        return;
-    }
-    
-    if (password !== confirmPassword) {
-        alert('Passwords do not match');
         return;
     }
     
@@ -370,20 +519,76 @@ async function importWalletFromSeed() {
     const words = input.split(/\s+/);
     const isSeedPhrase = words.length === 12;
     
-    // Send to background script for import
-    const response = await chrome.runtime.sendMessage({
-        type: 'IMPORT_WALLET',
-        seedPhrase: isSeedPhrase ? input : null,
-        privateKey: isSeedPhrase ? null : input,
-        password: password
-    });
+    let password;
     
-    if (response.success) {
-        userData.publicKey = response.publicKey;
-        document.getElementById('wallet-address').textContent = response.publicKey;
-        showStep('step-complete');
+    if (walletExistsOnServer) {
+        // Existing wallet - use the existing password field
+        password = document.getElementById('import-existing-password').value;
+        
+        if (!password) {
+            alert('Please enter your password');
+            return;
+        }
+        
+        // Send to background script for import with existing password
+        const response = await chrome.runtime.sendMessage({
+            type: 'IMPORT_WALLET_EXISTING',
+            seedPhrase: isSeedPhrase ? input : null,
+            privateKey: isSeedPhrase ? null : input,
+            password: password
+        });
+        
+        if (response.success) {
+            userData.publicKey = response.publicKey;
+            document.getElementById('wallet-address').textContent = response.publicKey;
+            document.getElementById('complete-title').textContent = 'Wallet Imported!';
+            showStep('step-complete');
+        } else {
+            // Show shake animation on password field
+            const passwordInput = document.getElementById('import-existing-password');
+            passwordInput.style.animation = 'shake 0.5s ease-in-out';
+            passwordInput.value = '';
+            setTimeout(() => {
+                passwordInput.style.animation = '';
+            }, 500);
+            
+            if (response.error && response.error.includes('password')) {
+                alert('Incorrect password. Please try again.');
+            } else {
+                alert(response.error || 'Failed to import wallet. Please check your input.');
+            }
+        }
     } else {
-        alert(response.error || 'Failed to import wallet. Please check your input.');
+        // New wallet - use create password fields
+        password = document.getElementById('import-password').value;
+        const confirmPassword = document.getElementById('import-password-confirm').value;
+        
+        if (password.length < 8) {
+            alert('Password must be at least 8 characters');
+            return;
+        }
+        
+        if (password !== confirmPassword) {
+            alert('Passwords do not match');
+            return;
+        }
+        
+        // Send to background script for import with new password
+        const response = await chrome.runtime.sendMessage({
+            type: 'IMPORT_WALLET',
+            seedPhrase: isSeedPhrase ? input : null,
+            privateKey: isSeedPhrase ? null : input,
+            password: password
+        });
+        
+        if (response.success) {
+            userData.publicKey = response.publicKey;
+            document.getElementById('wallet-address').textContent = response.publicKey;
+            document.getElementById('complete-title').textContent = 'Wallet Imported!';
+            showStep('step-complete');
+        } else {
+            alert(response.error || 'Failed to import wallet. Please check your input.');
+        }
     }
 }
 

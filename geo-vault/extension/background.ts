@@ -49,6 +49,15 @@ async function verifyServerPassword(publicKey: string, password: string): Promis
   }
 }
 
+// Hash password using SHA-256
+async function hashPassword(password: string): Promise<string> {
+  const encoder = new TextEncoder()
+  const data = encoder.encode(password)
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data)
+  const hashArray = Array.from(new Uint8Array(hashBuffer))
+  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
 // Session storage helper - clears when browser closes
 const sessionStorage = {
   async get<T>(key: string): Promise<T | undefined> {
@@ -154,6 +163,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true
   }
 
+  // Import wallet with existing password (wallet already exists on server)
+  if (message.type === "IMPORT_WALLET_EXISTING") {
+    importWalletExisting(message.seedPhrase, message.privateKey, message.password)
+      .then(sendResponse)
+      .catch((error) => {
+        sendResponse({ success: false, error: error.message })
+      })
+    return true
+  }
+
+  // Derive public key from seed phrase or private key (without creating wallet)
+  if (message.type === "DERIVE_PUBLIC_KEY") {
+    (async () => {
+      try {
+        console.log("[ARGUS BG] DERIVE_PUBLIC_KEY received, seedPhrase:", !!message.seedPhrase, "privateKey:", !!message.privateKey)
+        const result = await derivePublicKey(message.seedPhrase, message.privateKey)
+        console.log("[ARGUS BG] DERIVE_PUBLIC_KEY result:", result)
+        sendResponse(result)
+      } catch (error: any) {
+        console.error("[ARGUS BG] DERIVE_PUBLIC_KEY error:", error)
+        sendResponse({ success: false, error: error.message })
+      }
+    })()
+    return true
+  }
+
   if (message.type === "GET_MNEMONIC_FOR_DERIVATION") {
     getMnemonicForDerivation()
       .then(sendResponse)
@@ -204,6 +239,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true
   }
 
+  // Voice unlock - verifies voice authentication was done client-side
+  if (message.type === "UNLOCK_WALLET_VOICE") {
+    (async () => {
+      try {
+        const { walletAddress } = message
+        if (!walletAddress) {
+          sendResponse({ success: false, error: "Wallet address required" })
+          return
+        }
+        
+        // Get wallet data from storage
+        const wallets = await storage.get<any[]>("wallets")
+        const wallet = wallets?.find(w => w.publicKey === walletAddress)
+        
+        if (!wallet) {
+          sendResponse({ success: false, error: "Wallet not found" })
+          return
+        }
+        
+        // Voice was already verified client-side, so we just unlock
+        // Set session as unlocked
+        await sessionStorage.set("walletUnlocked", true)
+        await sessionStorage.set("unlockedAt", Date.now())
+        
+        sendResponse({ success: true })
+      } catch (error: any) {
+        sendResponse({ success: false, error: error.message || "Voice unlock failed" })
+      }
+    })()
+    return true
+  }
+
   if (message.type === "VERIFY_PASSWORD") {
     verifyPassword(message.password)
       .then(sendResponse)
@@ -240,6 +307,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true })
       } catch (error: any) {
         sendResponse({ success: false, error: error.message || "Verification failed" })
+      }
+    })()
+    return true
+  }
+
+  // Verify password (for checking if current password is correct)
+  if (message.type === "VERIFY_PASSWORD") {
+    (async () => {
+      try {
+        const { password } = message
+        if (!password) {
+          sendResponse({ success: false, error: "Password required" })
+          return
+        }
+        
+        const result = await verifyPassword(password)
+        sendResponse({ success: result.success })
+      } catch (error: any) {
+        sendResponse({ success: false, error: error.message })
       }
     })()
     return true
@@ -956,6 +1042,134 @@ async function importWallet(seedPhrase: string | null, privateKey: string | null
     }
   } catch (error) {
     console.error("Import wallet error:", error)
+    throw error
+  }
+}
+
+// Derive public key from seed phrase or private key (without creating wallet)
+async function derivePublicKey(seedPhrase: string | null, privateKey: string | null) {
+  console.log("[ARGUS BG] derivePublicKey called, seedPhrase:", !!seedPhrase, "privateKey length:", privateKey?.length)
+  try {
+    let keypair: Keypair
+    
+    if (seedPhrase) {
+      // Derive from seed phrase
+      console.log("[ARGUS BG] Validating mnemonic...")
+      if (!bip39.validateMnemonic(seedPhrase)) {
+        throw new Error("Invalid recovery phrase")
+      }
+      const seed = await bip39.mnemonicToSeed(seedPhrase)
+      keypair = Keypair.fromSeed(Uint8Array.from(seed.slice(0, 32)))
+      console.log("[ARGUS BG] Keypair from seed phrase created")
+    } else if (privateKey) {
+      // Derive from private key (base58 or base64)
+      console.log("[ARGUS BG] Trying to decode private key...")
+      try {
+        // Try base58 first
+        const decoded = bs58.decode(privateKey)
+        console.log("[ARGUS BG] Base58 decoded, length:", decoded.length)
+        keypair = Keypair.fromSecretKey(decoded)
+        console.log("[ARGUS BG] Keypair from base58 created")
+      } catch (e1) {
+        console.log("[ARGUS BG] Base58 failed, trying base64...", e1)
+        // Try base64
+        try {
+          const decoded = Uint8Array.from(Buffer.from(privateKey, "base64"))
+          console.log("[ARGUS BG] Base64 decoded, length:", decoded.length)
+          keypair = Keypair.fromSecretKey(decoded)
+          console.log("[ARGUS BG] Keypair from base64 created")
+        } catch (e2) {
+          console.error("[ARGUS BG] Base64 also failed:", e2)
+          throw new Error("Invalid private key format")
+        }
+      }
+    } else {
+      throw new Error("No seed phrase or private key provided")
+    }
+    
+    const publicKey = keypair.publicKey.toBase58()
+    console.log("[ARGUS BG] Public key derived:", publicKey)
+    return {
+      success: true,
+      publicKey
+    }
+  } catch (error) {
+    console.error("[ARGUS BG] Derive public key error:", error)
+    throw error
+  }
+}
+
+// Import wallet with existing password (wallet already exists on server)
+async function importWalletExisting(seedPhrase: string | null, privateKey: string | null, password: string) {
+  try {
+    let keypair: Keypair
+    let mnemonic: string | null = null
+    
+    if (seedPhrase) {
+      // Import from seed phrase
+      if (!bip39.validateMnemonic(seedPhrase)) {
+        throw new Error("Invalid recovery phrase")
+      }
+      mnemonic = seedPhrase
+      const seed = await bip39.mnemonicToSeed(seedPhrase)
+      keypair = Keypair.fromSeed(Uint8Array.from(seed.slice(0, 32)))
+    } else if (privateKey) {
+      // Import from private key (base58 or base64)
+      try {
+        // Try base58 first
+        const decoded = bs58.decode(privateKey)
+        keypair = Keypair.fromSecretKey(decoded)
+      } catch {
+        // Try base64
+        try {
+          const decoded = Uint8Array.from(Buffer.from(privateKey, "base64"))
+          keypair = Keypair.fromSecretKey(decoded)
+        } catch {
+          throw new Error("Invalid private key format")
+        }
+      }
+    } else {
+      throw new Error("No seed phrase or private key provided")
+    }
+    
+    const publicKey = keypair.publicKey.toBase58()
+    
+    // Verify password against server
+    const verifyResult = await verifyServerPassword(publicKey, password)
+    if (!verifyResult.success) {
+      throw new Error("Incorrect password. Please enter your original password.")
+    }
+    
+    // Encrypt and store with the verified password
+    const encryptedPrivateKey = await encryptData(
+      Buffer.from(keypair.secretKey).toString("base64"),
+      password
+    )
+    
+    if (mnemonic) {
+      const encryptedMnemonic = await encryptData(mnemonic, password)
+      await storage.set("encryptedMnemonic", encryptedMnemonic)
+    }
+    
+    // Store password hash locally
+    const hashedPassword = await hashPassword(password)
+    await storage.set("hashedPassword", hashedPassword)
+    
+    // Store in format popup expects (bs58 encoded secret key)
+    await storage.set("geo_vault_secret", bs58.encode(keypair.secretKey))
+    
+    await storage.set("encryptedPrivateKey", encryptedPrivateKey)
+    await storage.set("publicKey", publicKey)
+    await storage.set("onboarded", true)
+    await sessionStorage.set("locked", true) // Session exists = unlocked
+    await sessionStorage.set("sessionKey", password) // Store session key for seed phrase access
+    
+    return {
+      success: true,
+      publicKey
+    }
+  } catch (error) {
+    console.error("Import wallet existing error:", error)
     throw error
   }
 }

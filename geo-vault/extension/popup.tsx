@@ -4,7 +4,7 @@ import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
 import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
-import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates } from "./utils/api"
+import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
@@ -16,6 +16,31 @@ import SecretParticles from "./components/SecretParticles"
 import Globe from "./components/Globe"
 import { subscribeToAccountChanges, unsubscribeFromAccountChanges, subscribeToLogs } from "./utils/subscriptions"
 import { t, LANGUAGE_FROM_NAME, type Language } from "./utils/i18n"
+import { 
+  enrollVoiceSample, 
+  completeVoiceEnrollment, 
+  verifyVoice, 
+  checkMicrophonePermission, 
+  requestMicrophonePermission,
+  VOICE_SETUP_CONFIG 
+} from "./utils/voice-auth"
+import { 
+  getSwapQuote, 
+  buildSwapTransaction, 
+  executeSwap, 
+  formatAmount,
+  formatAmountDisplay, 
+  formatRoute, 
+  calculateRate, 
+  getRouteDexes,
+  getPriceImpactLevel, 
+  estimateNetworkFee,
+  getSwapErrorMessage,
+  SLIPPAGE_PRESETS, 
+  PRIORITY_LEVELS,
+  type SwapQuote,
+  type PriceImpactLevel,
+} from "./utils/swap"
 
 // WebUSB type declarations
 interface USBDevice {
@@ -66,7 +91,7 @@ const styles = {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: '24px 20px 16px 20px',
+    padding: '14px 20px 10px 20px',
     background: 'rgba(18, 18, 22, 0.9)',
     backdropFilter: 'blur(20px)',
     borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
@@ -85,7 +110,7 @@ const styles = {
     display: 'flex',
     flexDirection: 'column' as const,
     alignItems: 'center',
-    padding: '40px 20px 30px 20px',
+    padding: '20px 20px 16px 20px',
     background: 'transparent',
     position: 'relative' as const,
     zIndex: 1
@@ -116,7 +141,7 @@ const styles = {
   actionButtons: {
     display: 'flex',
     justifyContent: 'space-around',
-    padding: '0 20px 30px 20px',
+    padding: '0 20px 16px 20px',
     position: 'relative' as const,
     zIndex: 1
   },
@@ -423,9 +448,16 @@ function IndexPopup() {
     };
   }, []);
 
+  // Address Book types
+  interface SavedAddress {
+    address: string
+    label: string
+    lastUsed?: number
+  }
+
   // Local State
   const [walletStatus, setWalletStatus] = useState<{ isOnboarded: boolean; isLocked: boolean } | null>(null)
-  const [view, setView] = useState<"onboarding" | "seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail">("onboarding")
+  const [view, setView] = useState<"onboarding" | "seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "buy" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail" | "address-book">("onboarding")
   const [wallet, setWallet] = useState<Keypair | null>(null)
   const [selectedToken, setSelectedToken] = useState<TokenData | null>(null)
   const [tokenDetailLoading, setTokenDetailLoading] = useState(false)
@@ -434,13 +466,64 @@ function IndexPopup() {
   const [importSeed, setImportSeed] = useState("")
   const [status, setStatus] = useState("")
   const [recipient, setRecipient] = useState("")
-  const [amount, setAmount] = useState("0.1")
+  const [amount, setAmount] = useState("")
   const [balance, setBalance] = useState<number>(0)
   const [vaultBalance, setVaultBalance] = useState<number>(0)
   const [isLoading, setIsLoading] = useState(false)
   const [showPrivateKey, setShowPrivateKey] = useState(false)
   const [tokens, setTokens] = useState<TokenData[]>([])
   const [solPrice, setSolPrice] = useState<number>(0)
+  // Send/Receive/Swap flow state
+  const [sendStep, setSendStep] = useState<"select" | "details">("select")
+  const [receiveSelectedToken, setReceiveSelectedToken] = useState<TokenData | null>(null)
+  const [tokenSearchQuery, setTokenSearchQuery] = useState("")
+  // Swap state
+  const [swapFromToken, setSwapFromToken] = useState<TokenData | null>(null)
+  const [swapToToken, setSwapToToken] = useState<{ mint: string; symbol: string; name: string; logoURI?: string; decimals?: number; bannerURI?: string; price?: number; marketCap?: number; liquidity?: number; volume24h?: number; priceChange24h?: number; dexId?: string; socials?: { twitter?: string; telegram?: string; discord?: string; website?: string } } | null>(null)
+  const [swapAmount, setSwapAmount] = useState("")
+  const [swapQuote, setSwapQuote] = useState<SwapQuote | null>(null)
+  const [swapLoading, setSwapLoading] = useState(false)
+  const [swapSelectingToken, setSwapSelectingToken] = useState<"from" | "to" | null>(null)
+  const [searchedToken, setSearchedToken] = useState<{ mint: string; symbol: string; name: string; logoURI?: string; decimals?: number; bannerURI?: string; price?: number; marketCap?: number; liquidity?: number; volume24h?: number; priceChange24h?: number; dexId?: string; socials?: { twitter?: string; telegram?: string; discord?: string; website?: string } } | null>(null)
+  const [searchingToken, setSearchingToken] = useState(false)
+  // Swap token detail data (for rich info cards)
+  const [swapFromTokenDetail, setSwapFromTokenDetail] = useState<TokenDetailData | null>(null)
+  const [swapToTokenDetail, setSwapToTokenDetail] = useState<TokenDetailData | null>(null)
+  const [loadingSwapTokenDetail, setLoadingSwapTokenDetail] = useState<"from" | "to" | null>(null)
+  // Enhanced swap settings
+  const [swapSlippage, setSwapSlippage] = useState<number>(SLIPPAGE_PRESETS.NORMAL) // 50 bps = 0.5%
+  const [swapCustomSlippage, setSwapCustomSlippage] = useState<string>("")
+  const [swapPriorityLevel, setSwapPriorityLevel] = useState<keyof typeof PRIORITY_LEVELS>("NONE")
+  const [swapShowSettings, setSwapShowSettings] = useState(false)
+  // Swap execution state
+  const [swapConfirming, setSwapConfirming] = useState(false)  // Confirmation modal
+  const [swapExecuting, setSwapExecuting] = useState(false)    // Transaction in progress
+  const [swapResult, setSwapResult] = useState<{ success: boolean; signature?: string; error?: string } | null>(null)
+  // Buy crypto state
+  const [buySelectedToken, setBuySelectedToken] = useState<{ symbol: string; name: string; logoURI: string } | null>(null)
+  const [buyAmount, setBuyAmount] = useState<string>("50")
+  const [buyPaymentMethod, setBuyPaymentMethod] = useState<"card" | "apple_pay" | "google_pay">("card")
+  // Tokens available to buy via MoonPay on Solana
+  const buyableTokens = [
+    { symbol: "SOL", name: "Solana", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png", moonpayCode: "sol" },
+    { symbol: "USDC", name: "USD Coin", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png", moonpayCode: "usdc_sol" },
+  ]
+  // ARGUS token info
+  const ARGUS_TOKEN = {
+    mint: "ARGUSmfQsLFZyiBbVrPks6C2cUsonmb3kFqqRghqpump",
+    symbol: "ARGUS", 
+    name: "ARGUS Protocol",
+    logoURI: chrome.runtime?.getURL?.("assets/arguslogo.png") || "",
+    decimals: 9
+  }
+  const [popularTokens] = useState([
+    { mint: "So11111111111111111111111111111111111111112", symbol: "SOL", name: "Solana", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png", decimals: 9 },
+    ARGUS_TOKEN,
+    { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png", decimals: 6 },
+    { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", logoURI: "https://coin-images.coingecko.com/coins/images/325/large/Tether.png", decimals: 6 },
+    { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP", name: "Jupiter", logoURI: "https://static.jup.ag/jup/icon.png", decimals: 6 },
+    { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK", name: "Bonk", logoURI: "https://arweave.net/hQiPZOsRZXGXBJd_82PhVdlM_hACsT_q6wqwf5cSY7I", decimals: 5 },
+  ])
   const [showAddressTooltip, setShowAddressTooltip] = useState(false)
   const [copiedState, setCopiedState] = useState<"master" | "vault" | null>(null)
   const [activeTab, setActiveTab] = useState<"tokens" | "activity">("tokens")
@@ -479,12 +562,36 @@ function IndexPopup() {
   const [changePasswordError, setChangePasswordError] = useState("")
   const [isChangingPassword, setIsChangingPassword] = useState(false)
   const [changePasswordSuccess, setChangePasswordSuccess] = useState(false)
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false)
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [currentPasswordShake, setCurrentPasswordShake] = useState(false)
+  const [currentPasswordVerified, setCurrentPasswordVerified] = useState(false)
+  const [verifyingCurrentPassword, setVerifyingCurrentPassword] = useState(false)
+  // Voice Unlock state
+  const [voiceUnlockEnabled, setVoiceUnlockEnabled] = useState(false)
+  const [showVoiceSetup, setShowVoiceSetup] = useState(false)
+  const [voiceSetupStep, setVoiceSetupStep] = useState(0) // 0-2 for 3 samples
+  const [voiceSetupStatus, setVoiceSetupStatus] = useState("")
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false)
+  const [voiceSamplesCollected, setVoiceSamplesCollected] = useState<boolean[]>([false, false, false])
+  const [voiceSetupError, setVoiceSetupError] = useState("")
+  const [voiceWaveformBars, setVoiceWaveformBars] = useState<number[]>([0.3, 0.5, 0.7, 0.4, 0.6, 0.8, 0.5, 0.3, 0.6, 0.4, 0.7, 0.5])
   // Preferences state (persisted)
   const [showPreferences, setShowPreferences] = useState<false | 'language' | 'currency'>(false)
   const [preferredLanguage, setPreferredLanguage] = useStorage("preferredLanguage", "English")
   const [preferredCurrency, setPreferredCurrency] = useStorage("preferredCurrency", "United States Dollar")
   // Exchange rates cache
   const [exchangeRates, setExchangeRates] = useState<ExchangeRates | null>(null)
+  // Address Book state (persisted)
+  const [addressBook, setAddressBook] = useStorage<SavedAddress[]>("addressBook", [])
+  const [recentAddresses, setRecentAddresses] = useStorage<SavedAddress[]>("recentAddresses", [])
+  const [showAddressModal, setShowAddressModal] = useState(false)
+  const [editingAddress, setEditingAddress] = useState<SavedAddress | null>(null)
+  const [addressLabelInput, setAddressLabelInput] = useState("")
+  const [addressInput, setAddressInput] = useState("")
+  const [addressBookSearch, setAddressBookSearch] = useState("")
+  const [addressBookReturnView, setAddressBookReturnView] = useState<"settings" | "send">("settings")
   // Get current language code for translations
   const lang: Language = LANGUAGE_FROM_NAME[preferredLanguage] || 'en'
   
@@ -561,6 +668,8 @@ function IndexPopup() {
   const walletDropdownMenuRef = useRef<HTMLDivElement>(null)
   const geoToggleRef = useRef<HTMLDivElement>(null)
   const sidebarRef = useRef<HTMLDivElement>(null)
+  const swapQuoteTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const swapAmountRef = useRef<string>("")
 
   // Currency conversion helper function
   const formatCurrency = (usdValue: number): string => {
@@ -1693,6 +1802,20 @@ function IndexPopup() {
           setStatus("Sending SOL...")
           await sendSol(wallet, recipient, parseFloat(amount))
           setStatus("Transfer Complete!")
+          
+          // Add recipient to recent addresses
+          const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
+          const savedEntry = addressBook.find(a => a.address === recipient)
+          const newRecentAddress: SavedAddress = {
+            address: recipient,
+            label: savedEntry?.label || '',
+            lastUsed: Date.now()
+          }
+          if (existingIndex >= 0) {
+            setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
+          } else {
+            setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
+          }
       } else {
           if (!multisigPda || !vaultPda) throw new Error("Vault not initialized")
 
@@ -1817,6 +1940,22 @@ function IndexPopup() {
           await executeProposal(connection, wallet, multisigKey, txIndex)
           
           setStatus("Transfer Complete!")
+          
+          // Add recipient to recent addresses
+          const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
+          const savedEntry = addressBook.find(a => a.address === recipient)
+          const newRecentAddress: SavedAddress = {
+            address: recipient,
+            label: savedEntry?.label || '',
+            lastUsed: Date.now()
+          }
+          if (existingIndex >= 0) {
+            // Update existing entry
+            setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
+          } else {
+            // Add new entry (keep max 10)
+            setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
+          }
       }
 
       setRecipient("")
@@ -1850,7 +1989,7 @@ function IndexPopup() {
     // Wallet exists but view hasn't updated yet - wait for useEffect to set view to "main"
     return (
       <div style={{...styles.container, justifyContent: 'center', alignItems: 'center'}}>
-        <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>Loading...</div>
+        <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>{t('loading', lang)}</div>
       </div>
     )
   }
@@ -1865,13 +2004,13 @@ function IndexPopup() {
             The secure, location-aware wallet for Solana.
           </p>
           <button style={styles.button} onClick={handleCreateWallet}>
-            Create New Wallet
+            {t('createNewWallet', lang)}
           </button>
           <button 
             style={{ ...styles.button, ...styles.secondaryButton, marginTop: 12 }} 
             onClick={() => setView("import")}
           >
-            I have a Private Key
+            {t('importPrivateKey', lang)}
           </button>
         </div>
       </div>
@@ -2660,7 +2799,7 @@ function IndexPopup() {
               fontSize: 18, 
               fontWeight: 600,
               color: '#fff'
-            }}>Settings</h3>
+            }}>{t('settings', lang)}</h3>
           </div>
           <div style={{
             fontSize: 11,
@@ -2672,6 +2811,661 @@ function IndexPopup() {
         </div>
 
         <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1 }}>
+          {/* Preferences Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('preferences', lang)}</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              overflow: 'hidden'
+            }}>
+              {/* Language Option */}
+              <button
+                onClick={() => setShowPreferences(showPreferences === 'language' ? false : 'language')}
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'transparent',
+                  border: 'none',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                  color: '#fff',
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <span style={{ color: 'rgba(255, 255, 255, 0.7)' }}>{t('displayLanguage', lang)}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 13 }}>{preferredLanguage}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </div>
+              </button>
+
+              {/* Language Dropdown */}
+              {showPreferences === 'language' && (
+                <div style={{ background: 'rgba(0, 0, 0, 0.2)', borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
+                  {['English', 'Español', '中文', '日本語', '한국어', 'Français', 'Deutsch', 'Português'].map((langName) => (
+                    <button
+                      key={langName}
+                      onClick={() => {
+                        setPreferredLanguage(langName)
+                        setShowPreferences(false)
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '12px 16px',
+                        background: preferredLanguage === langName ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
+                        border: 'none',
+                        color: preferredLanguage === langName ? '#10b981' : 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 13,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        textAlign: 'left'
+                      }}
+                    >
+                      {langName}
+                      {preferredLanguage === langName && (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Currency Option */}
+              <button
+                onClick={() => setShowPreferences(showPreferences === 'currency' ? false : 'currency')}
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#fff',
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <span style={{ color: 'rgba(255, 255, 255, 0.7)' }}>{t('currency', lang)}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 13 }}>{preferredCurrency}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </div>
+              </button>
+
+              {/* Currency Dropdown */}
+              {showPreferences === 'currency' && (
+                <div style={{ background: 'rgba(0, 0, 0, 0.2)' }}>
+                  {[
+                    'United States Dollar',
+                    'Euro',
+                    'British Pound',
+                    'Japanese Yen',
+                    'Chinese Yuan',
+                    'Korean Won',
+                    'Canadian Dollar',
+                    'Australian Dollar',
+                    'Swiss Franc',
+                    'Mexican Peso'
+                  ].map((currency) => (
+                    <button
+                      key={currency}
+                      onClick={() => {
+                        setPreferredCurrency(currency)
+                        setShowPreferences(false)
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '12px 16px',
+                        background: preferredCurrency === currency ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
+                        border: 'none',
+                        color: preferredCurrency === currency ? '#10b981' : 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 13,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        textAlign: 'left'
+                      }}
+                    >
+                      {currency}
+                      {preferredCurrency === currency && (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Manage Accounts Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M23 21v-2a4 4 0 00-3-3.87"/>
+                <path d="M16 3.13a4 4 0 010 7.75"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('accounts', lang)}</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              <button
+                onClick={() => setView("manage-wallets")}
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 12,
+                  color: '#fff',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.6)" strokeWidth="2">
+                      <rect x="2" y="5" width="20" height="14" rx="2"/>
+                      <path d="M2 10h20"/>
+                    </svg>
+                  </div>
+                  <span>{t('manageAccounts', lang)}</span>
+                </div>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {/* Address Book Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              <button
+                onClick={() => { setAddressBookReturnView("settings"); setView("address-book"); }}
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 12,
+                  color: '#fff',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.6)" strokeWidth="2">
+                      <path d="M4 19.5A2.5 2.5 0 016.5 17H20"/>
+                      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>
+                      <circle cx="12" cy="10" r="2"/>
+                      <path d="M12 12c-2 0-3.5 1-3.5 2.5"/>
+                    </svg>
+                  </div>
+                  <span>{t('addressBook', lang)}</span>
+                </div>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {/* Change Password Section */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0110 0v4"/>
+              </svg>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('security', lang)}</span>
+            </div>
+
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
+            }}>
+              {!showChangePassword ? (
+                <button
+                  onClick={() => {
+                    setShowChangePassword(true)
+                    setCurrentPassword("")
+                    setNewPassword("")
+                    setConfirmNewPassword("")
+                    setChangePasswordError("")
+                    setChangePasswordSuccess(false)
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                  </svg>
+                  {t('changePassword', lang)}
+                </button>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>{t('changePassword', lang)}</span>
+                    <button
+                      onClick={() => {
+                        setShowChangePassword(false)
+                        setChangePasswordError("")
+                        setChangePasswordSuccess(false)
+                        setCurrentPasswordVerified(false)
+                        setShowCurrentPassword(false)
+                        setShowNewPassword(false)
+                        setShowConfirmPassword(false)
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'rgba(255, 255, 255, 0.5)',
+                        cursor: 'pointer',
+                        padding: 4
+                      }}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                      </svg>
+                    </button>
+                  </div>
+
+                  {changePasswordSuccess ? (
+                    <div style={{
+                      background: 'rgba(16, 185, 129, 0.1)',
+                      border: '1px solid rgba(16, 185, 129, 0.2)',
+                      borderRadius: 10,
+                      padding: 16,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8
+                    }}>
+                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                        <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
+                        <polyline points="22 4 12 14.01 9 11.01"/>
+                      </svg>
+                      <span style={{ fontSize: 14, fontWeight: 600, color: '#10b981' }}>Password Changed!</span>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', textAlign: 'center' }}>
+                        Your password has been updated successfully.
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Current Password */}
+                      <div style={{ 
+                        position: 'relative',
+                        animation: currentPasswordShake ? 'shake 0.5s ease-in-out' : 'none'
+                      }}>
+                        <input
+                          type={showCurrentPassword ? "text" : "password"}
+                          placeholder="Current Password"
+                          value={currentPassword}
+                          onChange={(e) => {
+                            setCurrentPassword(e.target.value)
+                            setChangePasswordError("")
+                            setCurrentPasswordVerified(false)
+                          }}
+                          onBlur={async () => {
+                            if (currentPassword.length >= 6) {
+                              setVerifyingCurrentPassword(true)
+                              try {
+                                const response = await chrome.runtime.sendMessage({
+                                  type: "VERIFY_PASSWORD",
+                                  password: currentPassword
+                                })
+                                if (response.success) {
+                                  setCurrentPasswordVerified(true)
+                                } else {
+                                  setCurrentPasswordShake(true)
+                                  setCurrentPassword("")
+                                  setTimeout(() => setCurrentPasswordShake(false), 500)
+                                }
+                              } catch {
+                                setCurrentPasswordShake(true)
+                                setCurrentPassword("")
+                                setTimeout(() => setCurrentPasswordShake(false), 500)
+                              } finally {
+                                setVerifyingCurrentPassword(false)
+                              }
+                            }
+                          }}
+                          style={{
+                            width: '100%',
+                            padding: '12px 40px 12px 12px',
+                            background: 'rgba(0, 0, 0, 0.3)',
+                            border: currentPasswordVerified 
+                              ? '1px solid rgba(16, 185, 129, 0.5)' 
+                              : '1px solid rgba(255, 255, 255, 0.1)',
+                            borderRadius: 8,
+                            color: '#fff',
+                            fontSize: 13,
+                            outline: 'none',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+                        {/* Eye toggle & verification icons */}
+                        <div style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          {verifyingCurrentPassword ? (
+                            <div style={{
+                              width: 16,
+                              height: 16,
+                              border: '2px solid rgba(255, 255, 255, 0.2)',
+                              borderTopColor: 'rgba(255, 255, 255, 0.6)',
+                              borderRadius: '50%',
+                              animation: 'spin 1s linear infinite'
+                            }} />
+                          ) : currentPasswordVerified ? (
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5">
+                              <polyline points="20 6 9 17 4 12"/>
+                            </svg>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'flex', alignItems: 'center' }}
+                          >
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                              {showCurrentPassword ? (
+                                <><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></>
+                              ) : (
+                                <><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></>
+                              )}
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* New Password */}
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          type={showNewPassword ? "text" : "password"}
+                          placeholder="New Password (min 6 characters)"
+                          value={newPassword}
+                          onChange={(e) => {
+                            setNewPassword(e.target.value)
+                            setChangePasswordError("")
+                          }}
+                          style={{
+                            width: '100%',
+                            padding: '12px 40px 12px 12px',
+                            background: 'rgba(0, 0, 0, 0.3)',
+                            border: '1px solid rgba(255, 255, 255, 0.1)',
+                            borderRadius: 8,
+                            color: '#fff',
+                            fontSize: 13,
+                            outline: 'none',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewPassword(!showNewPassword)}
+                          style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'flex', alignItems: 'center' }}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                            {showNewPassword ? (
+                              <><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></>
+                            ) : (
+                              <><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></>
+                            )}
+                          </svg>
+                        </button>
+                      </div>
+                      {/* Confirm New Password */}
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          type={showConfirmPassword ? "text" : "password"}
+                          placeholder="Confirm New Password"
+                          value={confirmNewPassword}
+                          onChange={(e) => {
+                            setConfirmNewPassword(e.target.value)
+                            setChangePasswordError("")
+                          }}
+                          style={{
+                            width: '100%',
+                            padding: '12px 40px 12px 12px',
+                            background: 'rgba(0, 0, 0, 0.3)',
+                            border: confirmNewPassword && newPassword !== confirmNewPassword 
+                              ? '1px solid rgba(239, 68, 68, 0.5)' 
+                              : confirmNewPassword && newPassword === confirmNewPassword 
+                                ? '1px solid rgba(16, 185, 129, 0.5)'
+                                : '1px solid rgba(255, 255, 255, 0.1)',
+                            borderRadius: 8,
+                            color: '#fff',
+                            fontSize: 13,
+                            outline: 'none',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+                        <div style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          {confirmNewPassword && newPassword === confirmNewPassword && (
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5">
+                              <polyline points="20 6 9 17 4 12"/>
+                            </svg>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'flex', alignItems: 'center' }}
+                          >
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                              {showConfirmPassword ? (
+                                <><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></>
+                              ) : (
+                                <><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></>
+                              )}
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+
+                      {changePasswordError && (
+                        <div style={{
+                          background: 'rgba(239, 68, 68, 0.1)',
+                          border: '1px solid rgba(239, 68, 68, 0.2)',
+                          borderRadius: 8,
+                          padding: '10px 12px',
+                          fontSize: 12,
+                          color: '#ef4444'
+                        }}>
+                          {changePasswordError}
+                        </div>
+                      )}
+
+                      <button
+                        onClick={async () => {
+                          if (!currentPassword) {
+                            setChangePasswordError("Please enter your current password")
+                            return
+                          }
+                          if (!newPassword || newPassword.length < 6) {
+                            setChangePasswordError("New password must be at least 6 characters")
+                            return
+                          }
+                          if (newPassword !== confirmNewPassword) {
+                            setChangePasswordError("New passwords do not match")
+                            return
+                          }
+                          if (currentPassword === newPassword) {
+                            setChangePasswordError("New password must be different from current password")
+                            return
+                          }
+
+                          setIsChangingPassword(true)
+                          setChangePasswordError("")
+
+                          try {
+                            const response = await chrome.runtime.sendMessage({
+                              type: "CHANGE_PASSWORD",
+                              publicKey: wallet?.publicKey.toBase58(),
+                              oldPassword: currentPassword,
+                              newPassword: newPassword
+                            })
+
+                            if (response.success) {
+                              setChangePasswordSuccess(true)
+                              setCurrentPassword("")
+                              setNewPassword("")
+                              setConfirmNewPassword("")
+                              // Auto-close after success
+                              setTimeout(() => {
+                                setShowChangePassword(false)
+                                setChangePasswordSuccess(false)
+                              }, 2500)
+                            } else {
+                              setChangePasswordError(response.error || "Failed to change password")
+                            }
+                          } catch (error: any) {
+                            setChangePasswordError(error.message || "An error occurred")
+                          } finally {
+                            setIsChangingPassword(false)
+                          }
+                        }}
+                        disabled={isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword}
+                        style={{
+                          width: '100%',
+                          padding: '12px',
+                          background: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
+                            ? 'rgba(255, 255, 255, 0.05)' 
+                            : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                          border: 'none',
+                          borderRadius: 10,
+                          color: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
+                            ? 'rgba(255, 255, 255, 0.3)' 
+                            : '#fff',
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
+                            ? 'not-allowed' 
+                            : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 8,
+                          transition: 'all 0.2s'
+                        }}
+                      >
+                        {isChangingPassword ? (
+                          <>
+                            <div style={{
+                              width: 14,
+                              height: 14,
+                              border: '2px solid rgba(255, 255, 255, 0.3)',
+                              borderTopColor: '#fff',
+                              borderRadius: '50%',
+                              animation: 'spin 1s linear infinite'
+                            }} />
+                            Updating...
+                          </>
+                        ) : (
+                          'Update Password'
+                        )}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Security Section */}
           <div style={{
             marginBottom: 24
@@ -2688,13 +3482,161 @@ function IndexPopup() {
               <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('security', lang)}</span>
             </div>
 
-            {/* Seed Phrase Card */}
+            {/* Private Key Card */}
             <div style={{
               background: 'rgba(255, 255, 255, 0.02)',
               border: '1px solid rgba(255, 255, 255, 0.06)',
               borderRadius: 16,
               padding: 16,
               marginBottom: 12
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.6)" strokeWidth="2">
+                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                  </svg>
+                  <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>{t('privateKey', lang)}</span>
+                </div>
+                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', fontWeight: 500 }}>BASE58</span>
+              </div>
+
+              {showPrivateKey ? (
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 10,
+                  padding: 12,
+                  marginBottom: 12,
+                  wordBreak: 'break-all',
+                  fontSize: 11,
+                  color: 'rgba(255, 255, 255, 0.8)',
+                  fontFamily: 'monospace',
+                  lineHeight: 1.5
+                }}>
+                  {bs58.encode(wallet!.secretKey)}
+                </div>
+              ) : (
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 10,
+                  padding: 12,
+                  marginBottom: 12,
+                  position: 'relative',
+                  overflow: 'hidden'
+                }}>
+                  <SecretParticles height={35} />
+                  <div style={{ 
+                    fontSize: 11, 
+                    color: 'rgba(255, 255, 255, 0.15)',
+                    filter: 'blur(4px)',
+                    fontFamily: 'monospace',
+                    userSelect: 'none',
+                    position: 'relative',
+                    zIndex: 0
+                  }}>
+                    5Maik9GdeRKNUfZFFxYfJhzXdY7J...
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 16px',
+                    background: showPrivateKey ? 'rgba(255, 255, 255, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    transition: 'all 0.2s'
+                  }}
+                  onClick={() => {
+                    if (showPrivateKey) {
+                      setShowPrivateKey(false)
+                    } else {
+                      setConfirmPassword("")
+                      setConfirmPasswordError("")
+                      setConfirmModal({
+                        show: true,
+                        title: t('revealPrivateKey', lang),
+                        message: t('enterPasswordRevealKey', lang),
+                        confirmText: t('reveal', lang),
+                        danger: false,
+                        requirePassword: true,
+                        onConfirm: async (password?: string) => {
+                          if (!password) {
+                            setConfirmPasswordError(t('passwordRequired', lang))
+                            return
+                          }
+                          try {
+                            const response = await chrome.runtime.sendMessage({
+                              type: "VERIFY_SERVER_PASSWORD",
+                              password: password,
+                              publicKey: editingWallet.publicKey
+                            })
+                            if (response.success) {
+                              setShowPrivateKey(true)
+                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            } else {
+                              setConfirmPasswordError(t('incorrectPassword', lang))
+                            }
+                          } catch (error) {
+                            setConfirmPasswordError(t('incorrectPassword', lang))
+                          }
+                        }
+                      })
+                    }
+                  }}
+                >
+                  {showPrivateKey ? t('hideKey', lang) : t('revealKey', lang)}
+                </button>
+                {showPrivateKey && (
+                  <button 
+                    style={{
+                      padding: '10px 16px',
+                      background: copiedKey ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.1)',
+                      border: copiedKey ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 10,
+                      color: copiedKey ? '#10b981' : '#fff',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                    onClick={() => copyToClipboard(bs58.encode(wallet!.secretKey), 'key')}
+                  >
+                    {copiedKey ? (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polyline points="20 6 9 17 4 12"/>
+                        </svg>
+                        {t('copied', lang)}
+                      </>
+                    ) : (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                        </svg>
+                        {t('copy', lang)}
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Seed Phrase Card */}
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 16,
+              padding: 16
             }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -2782,35 +3724,35 @@ function IndexPopup() {
                       setConfirmPasswordError("")
                       setConfirmModal({
                         show: true,
-                        title: 'Reveal Recovery Phrase',
-                        message: 'Enter your password to reveal your recovery phrase. Never share it with anyone.',
-                        confirmText: 'Reveal',
+                        title: t('revealRecoveryPhrase', lang),
+                        message: t('enterPasswordRevealPhrase', lang),
+                        confirmText: t('reveal', lang),
                         danger: false,
                         requirePassword: true,
                         onConfirm: async (password?: string) => {
                           if (!password) {
-                            setConfirmPasswordError("Password is required")
+                            setConfirmPasswordError(t('passwordRequired', lang))
                             return
                           }
                           try {
-                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: selectedWallet })
+                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: editingWallet.publicKey })
                             if (response && response.success) {
                               fetchSeedPhrase()
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                               setConfirmPassword("")
                               setConfirmPasswordError("")
                             } else {
-                              setConfirmPasswordError("Incorrect password")
+                              setConfirmPasswordError(t('incorrectPassword', lang))
                             }
                           } catch (e) {
-                            setConfirmPasswordError("Incorrect password")
+                            setConfirmPasswordError(t('incorrectPassword', lang))
                           }
                         }
                       })
                     }
                   }}
                 >
-                  {showSeedPhrase ? "Hide Phrase" : "Reveal Phrase"}
+                  {showSeedPhrase ? t('hidePhrase', lang) : t('revealPhrase', lang)}
                 </button>
                 {showSeedPhrase && seedPhrase && (
                   <button 
@@ -2835,7 +3777,7 @@ function IndexPopup() {
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                           <polyline points="20 6 9 17 4 12"/>
                         </svg>
-                        Copied
+                        {t('copied', lang)}
                       </>
                     ) : (
                       <>
@@ -2843,7 +3785,7 @@ function IndexPopup() {
                           <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                           <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
                         </svg>
-                        Copy
+                        {t('copy', lang)}
                       </>
                     )}
                   </button>
@@ -2851,639 +3793,316 @@ function IndexPopup() {
               </div>
             </div>
 
-            {/* Private Key Card */}
+            {/* Voice Unlock Card */}
             <div style={{
               background: 'rgba(255, 255, 255, 0.02)',
               border: '1px solid rgba(255, 255, 255, 0.06)',
               borderRadius: 16,
-              padding: 16
+              padding: 16,
+              marginTop: 12
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.6)" strokeWidth="2">
-                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
-                  </svg>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Private Key</span>
-                </div>
-                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', fontWeight: 500 }}>BASE58</span>
-              </div>
-
-              {showPrivateKey ? (
-                <div style={{
-                  background: 'rgba(0, 0, 0, 0.3)',
-                  borderRadius: 10,
-                  padding: 12,
-                  marginBottom: 12,
-                  wordBreak: 'break-all',
-                  fontSize: 11,
-                  color: 'rgba(255, 255, 255, 0.8)',
-                  fontFamily: 'monospace',
-                  lineHeight: 1.5
-                }}>
-                  {bs58.encode(wallet!.secretKey)}
-                </div>
-              ) : (
-                <div style={{
-                  background: 'rgba(0, 0, 0, 0.3)',
-                  borderRadius: 10,
-                  padding: 12,
-                  marginBottom: 12,
-                  position: 'relative',
-                  overflow: 'hidden'
-                }}>
-                  <SecretParticles height={35} />
-                  <div style={{ 
-                    fontSize: 11, 
-                    color: 'rgba(255, 255, 255, 0.15)',
-                    filter: 'blur(4px)',
-                    fontFamily: 'monospace',
-                    userSelect: 'none',
-                    position: 'relative',
-                    zIndex: 0
-                  }}>
-                    5Maik9GdeRKNUfZFFxYfJhzXdY7J...
-                  </div>
-                </div>
-              )}
-
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button 
-                  style={{
-                    flex: 1,
-                    padding: '10px 16px',
-                    background: showPrivateKey ? 'rgba(255, 255, 255, 0.1)' : 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                    borderRadius: 10,
-                    color: '#fff',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    transition: 'all 0.2s'
-                  }}
-                  onClick={() => {
-                    if (showPrivateKey) {
-                      setShowPrivateKey(false)
-                    } else {
-                      setConfirmPassword("")
-                      setConfirmPasswordError("")
-                      setConfirmModal({
-                        show: true,
-                        title: 'Reveal Private Key',
-                        message: 'Enter your password to reveal your private key. Never share it with anyone.',
-                        confirmText: 'Reveal',
-                        danger: false,
-                        requirePassword: true,
-                        onConfirm: async (password?: string) => {
-                          if (!password) {
-                            setConfirmPasswordError("Password is required")
-                            return
-                          }
-                          try {
-                            const response = await chrome.runtime.sendMessage({
-                              type: "VERIFY_SERVER_PASSWORD",
-                              password: password,
-                              publicKey: selectedWallet
-                            })
-                            if (response.success) {
-                              setShowPrivateKey(true)
-                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            } else {
-                              setConfirmPasswordError("Incorrect password")
-                            }
-                          } catch (error) {
-                            setConfirmPasswordError("Failed to verify password")
-                          }
-                        }
-                      })
-                    }
-                  }}
-                >
-                  {showPrivateKey ? "Hide Key" : "Reveal Key"}
-                </button>
-                {showPrivateKey && (
-                  <button 
-                    style={{
-                      padding: '10px 16px',
-                      background: copiedKey ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.1)',
-                      border: copiedKey ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)',
-                      borderRadius: 10,
-                      color: copiedKey ? '#10b981' : '#fff',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6
-                    }}
-                    onClick={() => copyToClipboard(bs58.encode(wallet!.secretKey), 'key')}
-                  >
-                    {copiedKey ? (
-                      <>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polyline points="20 6 9 17 4 12"/>
-                        </svg>
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
-                        </svg>
-                        Copy
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Change Password Section */}
-          <div style={{ marginBottom: 24 }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 12
-            }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0110 0v4"/>
-              </svg>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Security</span>
-            </div>
-
-            <div style={{
-              background: 'rgba(255, 255, 255, 0.02)',
-              border: '1px solid rgba(255, 255, 255, 0.06)',
-              borderRadius: 16,
-              padding: 16
-            }}>
-              {!showChangePassword ? (
-                <button
-                  onClick={() => {
-                    setShowChangePassword(true)
-                    setCurrentPassword("")
-                    setNewPassword("")
-                    setConfirmNewPassword("")
-                    setChangePasswordError("")
-                    setChangePasswordSuccess(false)
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    background: 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                    borderRadius: 10,
-                    color: '#fff',
-                    fontSize: 13,
-                    fontWeight: 500,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8,
-                    transition: 'all 0.2s'
-                  }}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
-                  </svg>
-                  Change Password
-                </button>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Change Password</span>
-                    <button
-                      onClick={() => {
-                        setShowChangePassword(false)
-                        setChangePasswordError("")
-                        setChangePasswordSuccess(false)
-                      }}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: 'rgba(255, 255, 255, 0.5)',
-                        cursor: 'pointer',
-                        padding: 4
-                      }}
-                    >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <line x1="18" y1="6" x2="6" y2="18"/>
-                        <line x1="6" y1="6" x2="18" y2="18"/>
-                      </svg>
-                    </button>
-                  </div>
-
-                  {changePasswordSuccess ? (
-                    <div style={{
-                      background: 'rgba(16, 185, 129, 0.1)',
-                      border: '1px solid rgba(16, 185, 129, 0.2)',
-                      borderRadius: 10,
-                      padding: 16,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: 8
-                    }}>
-                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
-                        <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
-                        <polyline points="22 4 12 14.01 9 11.01"/>
-                      </svg>
-                      <span style={{ fontSize: 14, fontWeight: 600, color: '#10b981' }}>Password Changed!</span>
-                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', textAlign: 'center' }}>
-                        Your password has been updated successfully.
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <input
-                        type="password"
-                        placeholder="Current Password"
-                        value={currentPassword}
-                        onChange={(e) => {
-                          setCurrentPassword(e.target.value)
-                          setChangePasswordError("")
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '12px',
-                          background: 'rgba(0, 0, 0, 0.3)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 8,
-                          color: '#fff',
-                          fontSize: 13,
-                          outline: 'none'
-                        }}
-                      />
-                      <input
-                        type="password"
-                        placeholder="New Password (min 6 characters)"
-                        value={newPassword}
-                        onChange={(e) => {
-                          setNewPassword(e.target.value)
-                          setChangePasswordError("")
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '12px',
-                          background: 'rgba(0, 0, 0, 0.3)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 8,
-                          color: '#fff',
-                          fontSize: 13,
-                          outline: 'none'
-                        }}
-                      />
-                      <input
-                        type="password"
-                        placeholder="Confirm New Password"
-                        value={confirmNewPassword}
-                        onChange={(e) => {
-                          setConfirmNewPassword(e.target.value)
-                          setChangePasswordError("")
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '12px',
-                          background: 'rgba(0, 0, 0, 0.3)',
-                          border: confirmNewPassword && newPassword !== confirmNewPassword ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 8,
-                          color: '#fff',
-                          fontSize: 13,
-                          outline: 'none'
-                        }}
-                      />
-
-                      {changePasswordError && (
-                        <div style={{
-                          background: 'rgba(239, 68, 68, 0.1)',
-                          border: '1px solid rgba(239, 68, 68, 0.2)',
-                          borderRadius: 8,
-                          padding: '10px 12px',
-                          fontSize: 12,
-                          color: '#ef4444'
-                        }}>
-                          {changePasswordError}
-                        </div>
-                      )}
-
-                      <button
-                        onClick={async () => {
-                          if (!currentPassword) {
-                            setChangePasswordError("Please enter your current password")
-                            return
-                          }
-                          if (!newPassword || newPassword.length < 6) {
-                            setChangePasswordError("New password must be at least 6 characters")
-                            return
-                          }
-                          if (newPassword !== confirmNewPassword) {
-                            setChangePasswordError("New passwords do not match")
-                            return
-                          }
-                          if (currentPassword === newPassword) {
-                            setChangePasswordError("New password must be different from current password")
-                            return
-                          }
-
-                          setIsChangingPassword(true)
-                          setChangePasswordError("")
-
-                          try {
-                            const response = await chrome.runtime.sendMessage({
-                              type: "CHANGE_PASSWORD",
-                              publicKey: selectedWallet,
-                              oldPassword: currentPassword,
-                              newPassword: newPassword
-                            })
-
-                            if (response.success) {
-                              setChangePasswordSuccess(true)
-                              setCurrentPassword("")
-                              setNewPassword("")
-                              setConfirmNewPassword("")
-                              // Auto-close after success
-                              setTimeout(() => {
-                                setShowChangePassword(false)
-                                setChangePasswordSuccess(false)
-                              }, 2500)
-                            } else {
-                              setChangePasswordError(response.error || "Failed to change password")
-                            }
-                          } catch (error: any) {
-                            setChangePasswordError(error.message || "An error occurred")
-                          } finally {
-                            setIsChangingPassword(false)
-                          }
-                        }}
-                        disabled={isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword}
-                        style={{
-                          width: '100%',
-                          padding: '12px',
-                          background: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
-                            ? 'rgba(255, 255, 255, 0.05)' 
-                            : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                          border: 'none',
-                          borderRadius: 10,
-                          color: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
-                            ? 'rgba(255, 255, 255, 0.3)' 
-                            : '#fff',
-                          fontSize: 13,
-                          fontWeight: 600,
-                          cursor: isChangingPassword || !currentPassword || !newPassword || !confirmNewPassword 
-                            ? 'not-allowed' 
-                            : 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 8,
-                          transition: 'all 0.2s'
-                        }}
-                      >
-                        {isChangingPassword ? (
-                          <>
-                            <div style={{
-                              width: 14,
-                              height: 14,
-                              border: '2px solid rgba(255, 255, 255, 0.3)',
-                              borderTopColor: '#fff',
-                              borderRadius: '50%',
-                              animation: 'spin 1s linear infinite'
-                            }} />
-                            Updating...
-                          </>
-                        ) : (
-                          'Update Password'
-                        )}
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Manage Accounts Section */}
-          <div style={{ marginBottom: 24 }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 12
-            }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
-                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
-                <circle cx="9" cy="7" r="4"/>
-                <path d="M23 21v-2a4 4 0 00-3-3.87"/>
-                <path d="M16 3.13a4 4 0 010 7.75"/>
-              </svg>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Accounts</span>
-            </div>
-
-            <div style={{
-              background: 'rgba(255, 255, 255, 0.02)',
-              border: '1px solid rgba(255, 255, 255, 0.06)',
-              borderRadius: 16,
-              padding: 16
-            }}>
-              <button
-                onClick={() => setView("wallet-manager")}
-                style={{
-                  width: '100%',
-                  padding: '14px 16px',
-                  background: 'rgba(255, 255, 255, 0.05)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                  borderRadius: 12,
-                  color: '#fff',
-                  fontSize: 14,
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  transition: 'all 0.2s'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: showVoiceSetup ? 16 : 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div style={{
                     width: 36,
                     height: 36,
                     borderRadius: 10,
-                    background: 'rgba(59, 130, 246, 0.1)',
+                    background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center'
                   }}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
-                      <rect x="2" y="5" width="20" height="14" rx="2"/>
-                      <path d="M2 10h20"/>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} strokeWidth="2">
+                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                      <line x1="12" y1="19" x2="12" y2="23"/>
+                      <line x1="8" y1="23" x2="16" y2="23"/>
                     </svg>
                   </div>
-                  <span>Manage Accounts</span>
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Voice Unlock</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                      {voiceUnlockEnabled ? 'Enabled' : 'Unlock wallet with your voice'}
+                    </div>
+                  </div>
                 </div>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
-                  <polyline points="9 18 15 12 9 6"/>
-                </svg>
-              </button>
-            </div>
-          </div>
+                
+                {!showVoiceSetup && (
+                  <button
+                    onClick={async () => {
+                      if (voiceUnlockEnabled) {
+                        // Disable voice unlock
+                        setConfirmPassword("")
+                        setConfirmPasswordError("")
+                        setConfirmModal({
+                          show: true,
+                          title: 'Disable Voice Unlock',
+                          message: 'Enter your password to disable voice unlock.',
+                          confirmText: 'Disable',
+                          danger: true,
+                          requirePassword: true,
+                          onConfirm: async (password?: string) => {
+                            if (!password) {
+                              setConfirmPasswordError('Password required')
+                              return
+                            }
+                            try {
+                              await disableVoiceAuth(wallet?.publicKey.toBase58() || '', password)
+                              setVoiceUnlockEnabled(false)
+                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                              setStatus('Voice unlock disabled')
+                            } catch (e: any) {
+                              setConfirmPasswordError(e.message || 'Failed to disable')
+                            }
+                          }
+                        })
+                      } else {
+                        // Must have password set before enabling voice unlock
+                        setConfirmPassword("")
+                        setConfirmPasswordError("")
+                        setConfirmModal({
+                          show: true,
+                          title: 'Enable Voice Unlock',
+                          message: 'Enter your password to set up voice unlock. You can always use your password as a backup if voice unlock fails.',
+                          confirmText: 'Continue',
+                          danger: false,
+                          requirePassword: true,
+                          onConfirm: async (password?: string) => {
+                            if (!password) {
+                              setConfirmPasswordError('Password required')
+                              return
+                            }
+                            // Verify password first
+                            const result = await chrome.runtime.sendMessage({ type: 'VERIFY_PASSWORD', password })
+                            if (!result.success) {
+                              setConfirmPasswordError('Incorrect password')
+                              return
+                            }
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            
+                            // Now check microphone
+                            const hasMic = await checkMicrophonePermission()
+                            if (!hasMic) {
+                              const granted = await requestMicrophonePermission()
+                              if (!granted) {
+                                setStatus('Microphone access required for voice unlock')
+                                return
+                              }
+                            }
+                            setShowVoiceSetup(true)
+                            setVoiceSetupStep(0)
+                            setVoiceSamplesCollected([false, false, false])
+                            setVoiceSetupError('')
+                            setVoiceSetupStatus('')
+                          }
+                        })
+                      }
+                    }}
+                    style={{
+                      padding: '8px 14px',
+                      background: voiceUnlockEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                      border: voiceUnlockEnabled ? '1px solid rgba(239, 68, 68, 0.2)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 10,
+                      color: voiceUnlockEnabled ? '#ef4444' : 'rgba(255, 255, 255, 0.7)',
+                      fontSize: 12,
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {voiceUnlockEnabled ? 'Disable' : 'Set Up'}
+                  </button>
+                )}
+              </div>
 
-          {/* Preferences Section */}
-          <div style={{ marginBottom: 24 }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 12
-            }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
-                <circle cx="12" cy="12" r="3"/>
-                <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/>
-              </svg>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Preferences</span>
-            </div>
+              {/* Voice Setup UI */}
+              {showVoiceSetup && (
+                <div style={{ marginTop: 8 }}>
+                  {/* Progress */}
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+                    {[0, 1, 2].map((i) => (
+                      <div
+                        key={i}
+                        style={{
+                          flex: 1,
+                          height: 4,
+                          borderRadius: 2,
+                          background: voiceSamplesCollected[i] 
+                            ? '#22c55e' 
+                            : i === voiceSetupStep 
+                              ? 'rgba(34, 197, 94, 0.4)' 
+                              : 'rgba(255, 255, 255, 0.1)'
+                        }}
+                      />
+                    ))}
+                  </div>
 
-            <div style={{
-              background: 'rgba(255, 255, 255, 0.02)',
-              border: '1px solid rgba(255, 255, 255, 0.06)',
-              borderRadius: 16,
-              overflow: 'hidden'
-            }}>
-              {/* Language Option */}
-              <button
-                onClick={() => setShowPreferences(showPreferences === 'language' ? false : 'language')}
-                style={{
-                  width: '100%',
-                  padding: '14px 16px',
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
-                  color: '#fff',
-                  fontSize: 14,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  transition: 'all 0.2s'
-                }}
-              >
-                <span style={{ color: 'rgba(255, 255, 255, 0.7)' }}>Display Language</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 13 }}>{preferredLanguage}</span>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
-                    <polyline points="9 18 15 12 9 6"/>
-                  </svg>
-                </div>
-              </button>
+                  <div style={{ textAlign: 'center', marginBottom: 16 }}>
+                    <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', marginBottom: 8 }}>
+                      Sample {voiceSetupStep + 1} of 3
+                    </div>
+                    <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                      Say: <strong style={{ color: '#fff' }}>"{VOICE_SETUP_CONFIG.passphrase}"</strong>
+                    </div>
+                  </div>
 
-              {/* Language Dropdown */}
-              {showPreferences === 'language' && (
-                <div style={{ background: 'rgba(0, 0, 0, 0.2)', borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                  {['English', 'Español', '中文', '日本語', '한국어', 'Français', 'Deutsch', 'Português'].map((langName) => (
+                  {/* Waveform Visualizer */}
+                  {isRecordingVoice && (
+                    <div style={{ 
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      justifyContent: 'center', 
+                      gap: 3,
+                      height: 60,
+                      marginBottom: 16,
+                      padding: '0 20px'
+                    }}>
+                      {voiceWaveformBars.map((height, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            width: 4,
+                            borderRadius: 2,
+                            background: 'linear-gradient(to top, #22c55e, #4ade80)',
+                            height: `${height * 100}%`,
+                            minHeight: 8,
+                            transition: 'height 0.1s ease',
+                            animation: `waveform-bar ${0.3 + (i % 4) * 0.1}s ease-in-out infinite alternate`,
+                            animationDelay: `${i * 0.05}s`
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  
+                  <style>{`
+                    @keyframes waveform-bar {
+                      0% { transform: scaleY(0.3); opacity: 0.6; }
+                      100% { transform: scaleY(1); opacity: 1; }
+                    }
+                  `}</style>
+
+                  {/* Record Button */}
+                  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
                     <button
-                      key={langName}
-                      onClick={() => {
-                        setPreferredLanguage(langName)
-                        setShowPreferences(false)
+                      onClick={async () => {
+                        if (isRecordingVoice) return
+                        
+                        setIsRecordingVoice(true)
+                        setVoiceSetupError('')
+                        setVoiceSetupStatus('Listening...')
+                        
+                        try {
+                          const result = await enrollVoiceSample(voiceSetupStep)
+                          
+                          if (result.success) {
+                            if (result.isPassphraseMatch) {
+                              // Sample accepted
+                              const newSamples = [...voiceSamplesCollected]
+                              newSamples[voiceSetupStep] = true
+                              setVoiceSamplesCollected(newSamples)
+                              setVoiceSetupStatus('Sample recorded!')
+                              
+                              // Move to next step or complete
+                              if (voiceSetupStep < 2) {
+                                setTimeout(() => {
+                                  setVoiceSetupStep(voiceSetupStep + 1)
+                                  setVoiceSetupStatus('')
+                                }, 1000)
+                              } else {
+                                // All samples collected - complete enrollment
+                                setVoiceSetupStatus('Finalizing voice profile...')
+                                const enrollResult = await completeVoiceEnrollment(wallet?.publicKey.toBase58() || '')
+                                
+                                if (enrollResult.success && enrollResult.fingerprint) {
+                                  // Save fingerprint to server
+                                  await enrollVoiceFingerprint(wallet?.publicKey.toBase58() || '', enrollResult.fingerprint)
+                                  setVoiceUnlockEnabled(true)
+                                  setShowVoiceSetup(false)
+                                  setStatus('Voice unlock enabled!')
+                                } else {
+                                  setVoiceSetupError(enrollResult.error || 'Failed to create voice profile')
+                                }
+                              }
+                            } else {
+                              setVoiceSetupError('Please say the exact phrase clearly')
+                              setVoiceSetupStatus('')
+                            }
+                          } else {
+                            setVoiceSetupError(result.error || 'Recording failed')
+                            setVoiceSetupStatus('')
+                          }
+                        } catch (e: any) {
+                          setVoiceSetupError(e.message || 'Recording failed')
+                          setVoiceSetupStatus('')
+                        } finally {
+                          setIsRecordingVoice(false)
+                        }
                       }}
+                      disabled={isRecordingVoice}
                       style={{
-                        width: '100%',
-                        padding: '12px 16px',
-                        background: preferredLanguage === langName ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
-                        border: 'none',
-                        color: preferredLanguage === langName ? '#10b981' : 'rgba(255, 255, 255, 0.7)',
-                        fontSize: 13,
-                        cursor: 'pointer',
+                        width: 80,
+                        height: 80,
+                        borderRadius: '50%',
+                        background: isRecordingVoice 
+                          ? 'linear-gradient(135deg, rgba(34, 197, 94, 0.3), rgba(34, 197, 94, 0.1))' 
+                          : 'rgba(255, 255, 255, 0.05)',
+                        border: isRecordingVoice 
+                          ? '2px solid rgba(34, 197, 94, 0.5)' 
+                          : '2px solid rgba(255, 255, 255, 0.1)',
+                        cursor: isRecordingVoice ? 'default' : 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'space-between',
-                        textAlign: 'left'
+                        justifyContent: 'center',
+                        transition: 'all 0.3s ease'
                       }}
                     >
-                      {langName}
-                      {preferredLanguage === langName && (
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
-                          <polyline points="20 6 9 17 4 12"/>
-                        </svg>
-                      )}
+                      <svg 
+                        width="32" 
+                        height="32" 
+                        viewBox="0 0 24 24" 
+                        fill="none" 
+                        stroke={isRecordingVoice ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} 
+                        strokeWidth="2"
+                      >
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="23"/>
+                        <line x1="8" y1="23" x2="16" y2="23"/>
+                      </svg>
                     </button>
-                  ))}
-                </div>
-              )}
+                  </div>
 
-              {/* Currency Option */}
-              <button
-                onClick={() => setShowPreferences(showPreferences === 'currency' ? false : 'currency')}
-                style={{
-                  width: '100%',
-                  padding: '14px 16px',
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#fff',
-                  fontSize: 14,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  transition: 'all 0.2s'
-                }}
-              >
-                <span style={{ color: 'rgba(255, 255, 255, 0.7)' }}>Currency</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 13 }}>{preferredCurrency}</span>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
-                    <polyline points="9 18 15 12 9 6"/>
-                  </svg>
-                </div>
-              </button>
+                  {voiceSetupStatus && (
+                    <div style={{ textAlign: 'center', fontSize: 12, color: '#22c55e', marginBottom: 8 }}>
+                      {voiceSetupStatus}
+                    </div>
+                  )}
 
-              {/* Currency Dropdown */}
-              {showPreferences === 'currency' && (
-                <div style={{ background: 'rgba(0, 0, 0, 0.2)' }}>
-                  {[
-                    'United States Dollar',
-                    'Euro',
-                    'British Pound',
-                    'Japanese Yen',
-                    'Chinese Yuan',
-                    'Korean Won',
-                    'Canadian Dollar',
-                    'Australian Dollar',
-                    'Swiss Franc',
-                    'Mexican Peso'
-                  ].map((currency) => (
-                    <button
-                      key={currency}
-                      onClick={() => {
-                        setPreferredCurrency(currency)
-                        setShowPreferences(false)
-                      }}
-                      style={{
-                        width: '100%',
-                        padding: '12px 16px',
-                        background: preferredCurrency === currency ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
-                        border: 'none',
-                        color: preferredCurrency === currency ? '#10b981' : 'rgba(255, 255, 255, 0.7)',
-                        fontSize: 13,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        textAlign: 'left'
-                      }}
-                    >
-                      {currency}
-                      {preferredCurrency === currency && (
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
-                          <polyline points="20 6 9 17 4 12"/>
-                        </svg>
-                      )}
-                    </button>
-                  ))}
+                  {voiceSetupError && (
+                    <div style={{ textAlign: 'center', fontSize: 12, color: '#ef4444', marginBottom: 8 }}>
+                      {voiceSetupError}
+                    </div>
+                  )}
+
+                  <button
+                    onClick={() => {
+                      setShowVoiceSetup(false)
+                      setVoiceSetupStep(0)
+                      setVoiceSamplesCollected([false, false, false])
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '10px',
+                      background: 'transparent',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 10,
+                      color: 'rgba(255, 255, 255, 0.5)',
+                      fontSize: 12,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cancel
+                  </button>
                 </div>
               )}
             </div>
@@ -3502,7 +4121,7 @@ function IndexPopup() {
                 <line x1="2" y1="12" x2="22" y2="12"/>
                 <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/>
               </svg>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Network</span>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('network', lang)}</span>
             </div>
 
             <div style={{
@@ -3531,7 +4150,7 @@ function IndexPopup() {
                   />
                 </div>
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Solana Mainnet</div>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>{t('solanaMainnet', lang)}</div>
                   <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)' }}>mainnet-beta.solana.com</div>
                 </div>
               </div>
@@ -3541,7 +4160,7 @@ function IndexPopup() {
                 gap: 6
               }}>
                 <div style={{ width: 6, height: 6, borderRadius: 3, background: '#10b981' }}></div>
-                <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>Connected</span>
+                <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>{t('connected', lang)}</span>
               </div>
             </div>
           </div>
@@ -3559,7 +4178,7 @@ function IndexPopup() {
                 <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
                 <line x1="12" y1="22.08" x2="12" y2="12"/>
               </svg>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>GeoArgus Vault</span>
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{t('geoArgusVault', lang)}</span>
             </div>
 
             <div style={{
@@ -3586,7 +4205,7 @@ function IndexPopup() {
                   </div>
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>
-                      {multisigPda ? "Vault Active" : "Not Configured"}
+                      {multisigPda ? t('vaultActive', lang) : t('notConfigured', lang)}
                     </div>
                     {multisigPda && (
                       <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.35)', fontFamily: 'monospace' }}>
@@ -3600,7 +4219,7 @@ function IndexPopup() {
                   color: 'rgba(255, 255, 255, 0.4)',
                   fontWeight: 500
                 }}>
-                  {multisigPda ? "Active" : "Inactive"}
+                  {multisigPda ? t('active', lang) : t('vaultInactive', lang)}
                 </span>
               </div>
             </div>
@@ -3615,7 +4234,7 @@ function IndexPopup() {
               padding: 16
             }}>
               <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 12, lineHeight: 1.5 }}>
-                Permanently delete all wallet data including private keys. Back up your recovery phrase first.
+                {t('backupWarning', lang)}
               </div>
               <button 
                 style={{
@@ -3637,9 +4256,9 @@ function IndexPopup() {
                 onClick={() => {
                   setConfirmModal({
                     show: true,
-                    title: 'Delete All Data',
-                    message: 'This will permanently delete all wallet data including your private keys. This action cannot be undone.',
-                    confirmText: 'Delete Everything',
+                    title: t('deleteAllData', lang),
+                    message: t('deleteWarning', lang),
+                    confirmText: t('deleteEverything', lang),
                     danger: true,
                     onConfirm: () => {
                       setStoredSecret("")
@@ -3656,7 +4275,7 @@ function IndexPopup() {
                   <line x1="10" y1="11" x2="10" y2="17"/>
                   <line x1="14" y1="11" x2="14" y2="17"/>
                 </svg>
-                Reset Wallet (Delete All Data)
+                {t('resetWallet', lang)} ({t('deleteAllData', lang)})
               </button>
             </div>
           </div>
@@ -4286,11 +4905,11 @@ function IndexPopup() {
                       </button>
                     )}
                     <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>
-                      {addWalletView === 'menu' && 'Add Wallet'}
-                      {addWalletView === 'import-pk' && 'Import Private Key'}
-                      {addWalletView === 'import-seed' && 'Import Seed Phrase'}
-                      {addWalletView === 'create' && 'Create New Wallet'}
-                      {addWalletView === 'track' && 'Track Wallet'}
+                      {addWalletView === 'menu' && t('addWallet', lang)}
+                      {addWalletView === 'import-pk' && t('importPrivateKey', lang)}
+                      {addWalletView === 'import-seed' && t('importSeedPhrase', lang)}
+                      {addWalletView === 'create' && t('createNewWallet', lang)}
+                      {addWalletView === 'track' && t('trackWallet', lang)}
                     </span>
                   </div>
                   <button
@@ -4429,10 +5048,10 @@ function IndexPopup() {
                         </div>
                         <div style={{ flex: 1 }}>
                           <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
-                            Create New Wallet
+                            {t('createNewWallet', lang)}
                           </div>
                           <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
-                            Derive from seed phrase
+                            {t('deriveFromSeed', lang)}
                           </div>
                         </div>
                       </button>
@@ -4832,7 +5451,7 @@ function IndexPopup() {
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round">
               <path d="M19 12H5M12 19l-7-7 7-7"/>
             </svg>
-            <span style={{ color: '#fff', fontSize: 14, fontWeight: 400 }}>Back</span>
+            <span style={{ color: '#fff', fontSize: 14, fontWeight: 400 }}>{t('back', lang)}</span>
           </button>
         </div>
 
@@ -4947,7 +5566,7 @@ function IndexPopup() {
           {/* Market Stats - Minimal grid */}
           {tokenDetailLoading ? (
             <div style={{ textAlign: 'center', padding: '24px 0', color: 'rgba(255, 255, 255, 0.3)', fontSize: 13 }}>
-              Loading...
+              {t('loading', lang)}
             </div>
           ) : tokenDetailData && (
             <div style={{
@@ -5904,7 +6523,7 @@ function IndexPopup() {
                 <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Security Layers</span>
               </div>
               {loadingSecuritySettings && (
-                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)' }}>Loading...</span>
+                <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)' }}>{t('loading', lang)}</span>
               )}
             </div>
 
@@ -6536,7 +7155,7 @@ function IndexPopup() {
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
                   <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
                 </svg>
-                <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Private Key</span>
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>{t('privateKey', lang)}</span>
               </div>
               <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>BASE58</span>
             </div>
@@ -6569,7 +7188,7 @@ function IndexPopup() {
                       cursor: 'pointer'
                     }}
                   >
-                    Hide Key
+                    {t('hideKey', lang)}
                   </button>
                   <button
                     onClick={copyPrivateKey}
@@ -6585,7 +7204,7 @@ function IndexPopup() {
                       transition: 'all 0.2s ease'
                     }}
                   >
-                    {copiedKey ? 'Key Copied!' : 'Copy Key'}
+                    {copiedKey ? t('copied', lang) : t('copyKey', lang)}
                   </button>
                 </div>
               </div>
@@ -6608,14 +7227,14 @@ function IndexPopup() {
                     setConfirmPasswordError("")
                     setConfirmModal({
                       show: true,
-                      title: 'Reveal Private Key',
-                      message: 'Enter your password to reveal your private key. Never share it with anyone.',
-                      confirmText: 'Reveal',
+                      title: t('revealPrivateKey', lang),
+                      message: t('enterPasswordRevealKey', lang),
+                      confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
                       onConfirm: async (password?: string) => {
                         if (!password) {
-                          setConfirmPasswordError("Password is required")
+                          setConfirmPasswordError(t('passwordRequired', lang))
                           return
                         }
                         try {
@@ -6628,10 +7247,10 @@ function IndexPopup() {
                             setShowEditPrivateKey(true)
                             setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                           } else {
-                            setConfirmPasswordError("Incorrect password")
+                            setConfirmPasswordError(t('incorrectPassword', lang))
                           }
                         } catch (error) {
-                          setConfirmPasswordError("Failed to verify password")
+                          setConfirmPasswordError(t('incorrectPassword', lang))
                         }
                       }
                     })
@@ -6648,7 +7267,7 @@ function IndexPopup() {
                     cursor: 'pointer'
                   }}
                 >
-                  Reveal Key
+                  {t('revealKey', lang)}
                 </button>
               </div>
             )}
@@ -6670,9 +7289,9 @@ function IndexPopup() {
                   <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
                   <path d="M7 11V7a5 5 0 0110 0v4"/>
                 </svg>
-                <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>Recovery Phrase</span>
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255, 255, 255, 0.9)' }}>{t('recoveryPhrase', lang)}</span>
               </div>
-              <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>12 WORDS</span>
+              <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)', fontWeight: 500 }}>12 {t('words', lang).toUpperCase()}</span>
             </div>
 
             {showSeedPhrase && seedPhrase ? (
@@ -6721,7 +7340,7 @@ function IndexPopup() {
                       cursor: 'pointer'
                     }}
                   >
-                    Hide Phrase
+                    {t('hidePhrase', lang)}
                   </button>
                   <button
                     onClick={async () => {
@@ -6741,7 +7360,7 @@ function IndexPopup() {
                       transition: 'all 0.2s ease'
                     }}
                   >
-                    {copiedSeed ? 'Phrase Copied!' : 'Copy Phrase'}
+                    {copiedSeed ? t('copied', lang) : t('copySeedPhrase', lang)}
                   </button>
                 </div>
               </div>
@@ -6764,14 +7383,14 @@ function IndexPopup() {
                     setConfirmPasswordError("")
                     setConfirmModal({
                       show: true,
-                      title: 'Reveal Recovery Phrase',
-                      message: 'Enter your password to reveal your recovery phrase. Never share it with anyone.',
-                      confirmText: 'Reveal',
+                      title: t('revealRecoveryPhrase', lang),
+                      message: t('enterPasswordRevealPhrase', lang),
+                      confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
                       onConfirm: async (password?: string) => {
                         if (!password) {
-                          setConfirmPasswordError("Password is required")
+                          setConfirmPasswordError(t('passwordRequired', lang))
                           return
                         }
                         try {
@@ -6788,13 +7407,13 @@ function IndexPopup() {
                               setShowSeedPhrase(true)
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                             } else {
-                              setConfirmPasswordError("Could not retrieve seed phrase")
+                              setConfirmPasswordError(t('incorrectPassword', lang))
                             }
                           } else {
-                            setConfirmPasswordError("Incorrect password")
+                            setConfirmPasswordError(t('incorrectPassword', lang))
                           }
                         } catch (error) {
-                          setConfirmPasswordError("Failed to verify password")
+                          setConfirmPasswordError(t('incorrectPassword', lang))
                         }
                       }
                     })
@@ -6811,7 +7430,7 @@ function IndexPopup() {
                     cursor: 'pointer'
                   }}
                 >
-                  Reveal Phrase
+                  {t('revealPhrase', lang)}
                 </button>
               </div>
             )}
@@ -6831,7 +7450,8 @@ function IndexPopup() {
               color: walletAccounts.length <= 1 ? 'rgba(239, 68, 68, 0.3)' : '#ef4444',
               fontSize: 14,
               cursor: walletAccounts.length <= 1 ? 'not-allowed' : 'pointer',
-              transition: 'all 0.2s'
+              transition: 'all 0.2s',
+              marginBottom: walletAccounts.length <= 1 ? 0 : 24
             }}
           >
             Remove Account
@@ -6842,7 +7462,8 @@ function IndexPopup() {
               fontSize: 11, 
               color: 'rgba(255, 255, 255, 0.3)', 
               textAlign: 'center',
-              marginTop: 8 
+              marginTop: 8,
+              marginBottom: 24
             }}>
               Cannot remove the only account
             </div>
@@ -6872,6 +7493,173 @@ function IndexPopup() {
   }
 
   if (view === "send") {
+    // Create SOL token data for display
+    const solTokenData: TokenData = {
+      mint: "So11111111111111111111111111111111111111112",
+      symbol: "SOL",
+      name: "Solana",
+      amount: activeWallet === "master" ? balance : vaultBalance,
+      decimals: 9,
+      price: solPrice,
+      value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
+      logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+    }
+    
+    // All available tokens including SOL
+    const allTokensForSend = [solTokenData, ...tokens].filter(t => t.amount > 0)
+    const filteredTokensForSend = tokenSearchQuery 
+      ? allTokensForSend.filter(t => 
+          t.symbol.toLowerCase().includes(tokenSearchQuery.toLowerCase()) ||
+          t.name.toLowerCase().includes(tokenSearchQuery.toLowerCase())
+        )
+      : allTokensForSend
+
+    // Step 1: Select Token
+    if (sendStep === "select") {
+      return (
+        <div style={styles.container}>
+          {/* Header */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '16px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          }}>
+            <div style={{ width: 32 }} />
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>{t('send', lang)}</h3>
+            <button 
+              onClick={() => { setView("main"); setSendStep("select"); setSelectedToken(null); setTokenSearchQuery(""); }}
+              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.5)', cursor: 'pointer', fontSize: 13 }}
+            >
+              {t('close', lang)}
+            </button>
+          </div>
+
+          {/* Search */}
+          <div style={{ padding: '16px 20px 0' }}>
+            <div style={{ position: 'relative' }}>
+              <svg 
+                width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2"
+                style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)' }}
+              >
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input
+                type="text"
+                value={tokenSearchQuery}
+                onChange={e => setTokenSearchQuery(e.target.value)}
+                placeholder={t('searchAddress', lang).replace('...', '')}
+                style={{
+                  width: '100%',
+                  padding: '12px 14px 12px 42px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: 12,
+                  color: '#fff',
+                  fontSize: 14,
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Token List */}
+          <div style={{ padding: '16px 20px', flex: 1, overflowY: 'auto' }}>
+            {filteredTokensForSend.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '40px 20px', color: 'rgba(255, 255, 255, 0.4)' }}>
+                {t('noSavedAddresses', lang)}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {filteredTokensForSend.map(token => (
+                  <button
+                    key={token.mint}
+                    onClick={() => { setSelectedToken(token); setSendStep("details"); setAmount(""); }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '14px 16px',
+                      background: 'rgba(255, 255, 255, 0.03)',
+                      border: '1px solid rgba(255, 255, 255, 0.06)',
+                      borderRadius: 16,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s',
+                      width: '100%',
+                      textAlign: 'left'
+                    }}
+                  >
+                    {/* Token Logo */}
+                    <div style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 12,
+                      background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                      flexShrink: 0
+                    }}>
+                      {token.logoURI ? (
+                        <img 
+                          src={token.logoURI} 
+                          alt={token.symbol}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
+                        />
+                      ) : (
+                        <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>{token.symbol.slice(0, 2)}</span>
+                      )}
+                    </div>
+                    
+                    {/* Token Info */}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{token.symbol}</div>
+                      <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                        {token.amount.toFixed(token.decimals > 4 ? 4 : token.decimals)} {token.symbol}
+                      </div>
+                    </div>
+
+                    {/* Value */}
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>
+                        {formatCurrency(token.value)}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Close Button */}
+          <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+            <button
+              onClick={() => { setView("main"); setSendStep("select"); setSelectedToken(null); setTokenSearchQuery(""); }}
+              style={{
+                width: '100%',
+                padding: '14px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: 14,
+                color: 'rgba(255, 255, 255, 0.8)',
+                fontSize: 15,
+                fontWeight: 500,
+                cursor: 'pointer'
+              }}
+            >
+              {t('close', lang)}
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    // Step 2: Enter Details
     return (
       <div style={styles.container}>
         {/* USB Device Not Connected Modal */}
@@ -6920,7 +7708,6 @@ function IndexPopup() {
                 border: '1px solid rgba(239, 68, 68, 0.2)',
                 animation: 'usbErrorScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
               }}>
-                {/* USB Icon with shake */}
                 <div style={{
                   width: 64,
                   height: 64,
@@ -6939,78 +7726,15 @@ function IndexPopup() {
                     <rect x="6" y="18" width="12" height="4" rx="1"/>
                     <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
                     <path d="M12 2v6"/>
-                    {/* X overlay */}
                     <line x1="4" y1="4" x2="20" y2="20" stroke="#ef4444" strokeWidth="2.5"/>
                   </svg>
                 </div>
-
-                {/* Title */}
-                <h3 style={{
-                  fontSize: 17,
-                  fontWeight: 600,
-                  color: '#fff',
-                  margin: '0 0 8px 0'
-                }}>
-                  USB Key Required
-                </h3>
-
-                {/* Message */}
-                <p style={{
-                  fontSize: 13,
-                  color: 'rgba(255, 255, 255, 0.5)',
-                  margin: '0 0 8px 0',
-                  lineHeight: 1.5
-                }}>
-                  Please connect your security device
-                </p>
-                
-                {/* Device Name */}
-                <p style={{
-                  fontSize: 14,
-                  color: '#ef4444',
-                  fontWeight: 500,
-                  margin: '0 0 24px 0'
-                }}>
-                  {usbErrorModal.deviceName}
-                </p>
-
-                {/* Buttons */}
+                <h3 style={{ fontSize: 17, fontWeight: 600, color: '#fff', margin: '0 0 8px 0' }}>USB Key Required</h3>
+                <p style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', margin: '0 0 8px 0', lineHeight: 1.5 }}>Please connect your security device</p>
+                <p style={{ fontSize: 14, color: '#ef4444', fontWeight: 500, margin: '0 0 24px 0' }}>{usbErrorModal.deviceName}</p>
                 <div style={{ display: 'flex', gap: 10 }}>
-                  <button
-                    onClick={() => setUsbErrorModal({ show: false, deviceName: '' })}
-                    style={{
-                      flex: 1,
-                      padding: '12px 16px',
-                      background: 'rgba(255, 255, 255, 0.05)',
-                      border: '1px solid rgba(255, 255, 255, 0.1)',
-                      borderRadius: 12,
-                      color: 'rgba(255, 255, 255, 0.7)',
-                      fontSize: 13,
-                      fontWeight: 500,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={() => {
-                      setUsbErrorModal({ show: false, deviceName: '' })
-                      handleTransfer() // Retry
-                    }}
-                    style={{
-                      flex: 1,
-                      padding: '12px 16px',
-                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                      border: 'none',
-                      borderRadius: 12,
-                      color: '#fff',
-                      fontSize: 13,
-                      fontWeight: 600,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Retry
-                  </button>
+                  <button onClick={() => setUsbErrorModal({ show: false, deviceName: '' })} style={{ flex: 1, padding: '12px 16px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: 12, color: 'rgba(255, 255, 255, 0.7)', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>Cancel</button>
+                  <button onClick={() => { setUsbErrorModal({ show: false, deviceName: '' }); handleTransfer(); }} style={{ flex: 1, padding: '12px 16px', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', border: 'none', borderRadius: 12, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Retry</button>
                 </div>
               </div>
             </div>
@@ -7020,19 +7744,289 @@ function IndexPopup() {
         {/* Bluetooth Device Not Found Modal */}
         {bluetoothErrorModal.show && (
           <>
+            <style>{`@keyframes btErrorFadeIn { from { opacity: 0; } to { opacity: 1; } } @keyframes btErrorScaleIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } } @keyframes btPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }`}</style>
+            <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0, 0, 0, 0.85)', backdropFilter: 'blur(12px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, animation: 'btErrorFadeIn 0.2s ease-out forwards' }}>
+              <div style={{ background: '#0a0f0a', borderRadius: 20, padding: '32px 28px', width: '85%', maxWidth: 300, textAlign: 'center', border: '1px solid rgba(59, 130, 246, 0.2)', animation: 'btErrorScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards' }}>
+                <div style={{ width: 64, height: 64, margin: '0 auto 20px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(59, 130, 246, 0.1)', borderRadius: '50%', animation: 'btPulse 1.5s ease-in-out infinite' }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>
+                </div>
+                <h3 style={{ fontSize: 17, fontWeight: 600, color: '#fff', margin: '0 0 8px 0' }}>Bluetooth Device Required</h3>
+                <p style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', margin: '0 0 8px 0', lineHeight: 1.5 }}>Please select your registered device</p>
+                <p style={{ fontSize: 14, color: '#3b82f6', fontWeight: 500, margin: '0 0 24px 0' }}>{bluetoothErrorModal.deviceName}</p>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button onClick={() => setBluetoothErrorModal({ show: false, deviceName: '' })} style={{ flex: 1, padding: '12px 16px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: 12, color: 'rgba(255, 255, 255, 0.7)', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>Cancel</button>
+                  <button onClick={() => { setBluetoothErrorModal({ show: false, deviceName: '' }); handleTransfer(); }} style={{ flex: 1, padding: '12px 16px', background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)', border: 'none', borderRadius: 12, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Retry</button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          padding: '16px 20px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+        }}>
+          <button 
+            onClick={() => setSendStep("select")}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+          </button>
+          <h3 style={{ flex: 1, textAlign: 'center', margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>
+            {t('send', lang)} {selectedToken?.symbol || 'SOL'}
+          </h3>
+          <div style={{ width: 28 }} />
+        </div>
+
+        {/* Token Icon */}
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0 16px' }}>
+          <div style={{
+            width: 64,
+            height: 64,
+            borderRadius: 16,
+            background: selectedToken?.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'hidden',
+            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)'
+          }}>
+            {selectedToken?.logoURI ? (
+              <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              <span style={{ fontSize: 24, fontWeight: 700, color: '#fff' }}>{selectedToken?.symbol.slice(0, 2)}</span>
+            )}
+          </div>
+        </div>
+
+        {/* Form */}
+        <div style={{ padding: '0 20px', flex: 1 }}>
+          {/* Recipient Input */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '14px 16px',
+            marginBottom: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12
+          }}>
+            <input
+              type="text"
+              value={recipient}
+              onChange={e => setRecipient(e.target.value)}
+              placeholder={t('enterAddress', lang)}
+              style={{
+                flex: 1,
+                background: 'none',
+                border: 'none',
+                color: '#fff',
+                fontSize: 14,
+                outline: 'none'
+              }}
+            />
+            <button
+              onClick={() => { setAddressBookReturnView("send"); setView("address-book"); }}
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 8,
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer'
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                <path d="M4 19.5A2.5 2.5 0 016.5 17H20"/>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>
+              </svg>
+            </button>
+          </div>
+
+          {/* Amount Input */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '14px 16px',
+            marginBottom: 12
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>{t('amount', lang)}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>{selectedToken?.symbol || 'SOL'}</span>
+                <button
+                  onClick={() => setAmount(String(selectedToken?.amount || 0))}
+                  style={{
+                    padding: '4px 10px',
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    border: 'none',
+                    borderRadius: 6,
+                    color: 'rgba(255, 255, 255, 0.7)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  MAX
+                </button>
+              </div>
+            </div>
+            <input
+              type="text"
+              value={amount}
+              onChange={e => setAmount(e.target.value)}
+              placeholder="0"
+              style={{
+                width: '100%',
+                background: 'none',
+                border: 'none',
+                color: '#fff',
+                fontSize: 28,
+                fontWeight: 600,
+                outline: 'none'
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                ~{formatCurrency(parseFloat(amount || '0') * (selectedToken?.price || solPrice))}
+              </span>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                {t('available', lang) || 'Available'}: {(selectedToken?.amount || 0).toFixed(4)} {selectedToken?.symbol || 'SOL'}
+              </span>
+            </div>
+          </div>
+
+          {status && (
+            <div style={{ marginBottom: 12, fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', textAlign: 'center', padding: '10px 14px', background: 'rgba(255, 255, 255, 0.05)', borderRadius: 12 }}>
+              {status}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Buttons */}
+        <div style={{ padding: '16px 20px', display: 'flex', gap: 12 }}>
+          <button
+            onClick={() => { setSendStep("select"); setSelectedToken(null); setAmount(""); setRecipient(""); }}
+            style={{
+              flex: 1,
+              padding: '14px',
+              background: 'rgba(255, 255, 255, 0.05)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 14,
+              color: 'rgba(255, 255, 255, 0.8)',
+              fontSize: 15,
+              fontWeight: 500,
+              cursor: 'pointer'
+            }}
+          >
+            {t('cancel', lang)}
+          </button>
+          <button
+            onClick={handleTransfer}
+            disabled={isLoading || !recipient || !amount || parseFloat(amount) <= 0}
+            style={{
+              flex: 1,
+              padding: '14px',
+              background: (recipient && amount && parseFloat(amount) > 0) ? 'rgba(255, 255, 255, 0.9)' : 'rgba(255, 255, 255, 0.1)',
+              border: 'none',
+              borderRadius: 14,
+              color: (recipient && amount && parseFloat(amount) > 0) ? '#000' : 'rgba(255, 255, 255, 0.3)',
+              fontSize: 15,
+              fontWeight: 600,
+              cursor: (recipient && amount && parseFloat(amount) > 0) ? 'pointer' : 'not-allowed'
+            }}
+          >
+            {isLoading ? t('processing', lang) : t('sendNow', lang)}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // Address Book View
+  if (view === "address-book") {
+    const filteredAddresses = addressBook.filter(addr => 
+      addr.label.toLowerCase().includes(addressBookSearch.toLowerCase()) ||
+      addr.address.toLowerCase().includes(addressBookSearch.toLowerCase())
+    )
+    const sortedRecentAddresses = [...recentAddresses].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0)).slice(0, 5)
+
+    const handleSelectAddress = (address: string) => {
+      setRecipient(address)
+      setView("send")
+    }
+
+    const handleSaveAddress = () => {
+      if (!addressInput.trim()) return
+      
+      const newAddress: SavedAddress = {
+        address: addressInput.trim(),
+        label: addressLabelInput.trim() || '',
+        lastUsed: Date.now()
+      }
+
+      if (editingAddress) {
+        // Update existing
+        setAddressBook(prev => prev.map(a => 
+          a.address === editingAddress.address ? newAddress : a
+        ))
+      } else {
+        // Check if already exists
+        const exists = addressBook.some(a => a.address === addressInput.trim())
+        if (!exists) {
+          setAddressBook(prev => [...prev, newAddress])
+        }
+      }
+
+      // Reset modal state
+      setShowAddressModal(false)
+      setEditingAddress(null)
+      setAddressLabelInput("")
+      setAddressInput("")
+    }
+
+    const handleDeleteAddress = (address: string) => {
+      setAddressBook(prev => prev.filter(a => a.address !== address))
+    }
+
+    const openEditModal = (addr: SavedAddress) => {
+      setEditingAddress(addr)
+      setAddressLabelInput(addr.label)
+      setAddressInput(addr.address)
+      setShowAddressModal(true)
+    }
+
+    const openAddModal = () => {
+      setEditingAddress(null)
+      setAddressLabelInput("")
+      setAddressInput("")
+      setShowAddressModal(true)
+    }
+
+    return (
+      <div style={styles.container}>
+        {/* Add/Edit Address Modal */}
+        {showAddressModal && (
+          <>
             <style>
               {`
-                @keyframes btErrorFadeIn {
+                @keyframes addressModalFadeIn {
                   from { opacity: 0; }
                   to { opacity: 1; }
                 }
-                @keyframes btErrorScaleIn {
+                @keyframes addressModalScaleIn {
                   from { opacity: 0; transform: scale(0.95); }
                   to { opacity: 1; transform: scale(1); }
-                }
-                @keyframes btPulse {
-                  0%, 100% { opacity: 1; }
-                  50% { opacity: 0.5; }
                 }
               `}
             </style>
@@ -7048,69 +8042,83 @@ function IndexPopup() {
               alignItems: 'center',
               justifyContent: 'center',
               zIndex: 9999,
-              animation: 'btErrorFadeIn 0.2s ease-out forwards'
+              animation: 'addressModalFadeIn 0.2s ease-out forwards'
             }}>
               <div style={{
                 background: '#0a0f0a',
                 borderRadius: 20,
-                padding: '32px 28px',
-                width: '85%',
-                maxWidth: 300,
-                textAlign: 'center',
-                border: '1px solid rgba(59, 130, 246, 0.2)',
-                animation: 'btErrorScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                padding: '24px',
+                width: '90%',
+                maxWidth: 320,
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                animation: 'addressModalScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
               }}>
-                {/* Bluetooth Icon */}
-                <div style={{
-                  width: 64,
-                  height: 64,
-                  margin: '0 auto 20px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  background: 'rgba(59, 130, 246, 0.1)',
-                  borderRadius: '50%',
-                  animation: 'btPulse 1.5s ease-in-out infinite'
-                }}>
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
-                  </svg>
-                </div>
-
-                {/* Title */}
                 <h3 style={{
                   fontSize: 17,
                   fontWeight: 600,
                   color: '#fff',
-                  margin: '0 0 8px 0'
+                  margin: '0 0 20px 0',
+                  textAlign: 'center'
                 }}>
-                  Bluetooth Device Required
+                  {editingAddress ? t('editAddress', lang) : t('addAddress', lang)}
                 </h3>
 
-                {/* Message */}
-                <p style={{
-                  fontSize: 13,
-                  color: 'rgba(255, 255, 255, 0.5)',
-                  margin: '0 0 8px 0',
-                  lineHeight: 1.5
-                }}>
-                  Please select your registered device
-                </p>
-                
-                {/* Device Name */}
-                <p style={{
-                  fontSize: 14,
-                  color: '#3b82f6',
-                  fontWeight: 500,
-                  margin: '0 0 24px 0'
-                }}>
-                  {bluetoothErrorModal.deviceName}
-                </p>
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 6, display: 'block' }}>
+                    {t('addressLabel', lang)}
+                  </label>
+                  <input
+                    type="text"
+                    value={addressLabelInput}
+                    onChange={e => setAddressLabelInput(e.target.value)}
+                    placeholder={t('noLabel', lang)}
+                    style={{
+                      width: '100%',
+                      padding: '12px 14px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 12,
+                      color: '#fff',
+                      fontSize: 14,
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                </div>
 
-                {/* Buttons */}
+                <div style={{ marginBottom: 24 }}>
+                  <label style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 6, display: 'block' }}>
+                    {t('walletAddress', lang)}
+                  </label>
+                  <input
+                    type="text"
+                    value={addressInput}
+                    onChange={e => setAddressInput(e.target.value)}
+                    placeholder={t('enterAddress', lang)}
+                    style={{
+                      width: '100%',
+                      padding: '12px 14px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 12,
+                      color: '#fff',
+                      fontSize: 13,
+                      fontFamily: 'monospace',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                    disabled={!!editingAddress}
+                  />
+                </div>
+
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button
-                    onClick={() => setBluetoothErrorModal({ show: false, deviceName: '' })}
+                    onClick={() => {
+                      setShowAddressModal(false)
+                      setEditingAddress(null)
+                      setAddressLabelInput("")
+                      setAddressInput("")
+                    }}
                     style={{
                       flex: 1,
                       padding: '12px 16px',
@@ -7123,26 +8131,24 @@ function IndexPopup() {
                       cursor: 'pointer'
                     }}
                   >
-                    Cancel
+                    {t('cancel', lang)}
                   </button>
                   <button
-                    onClick={() => {
-                      setBluetoothErrorModal({ show: false, deviceName: '' })
-                      handleTransfer() // Retry
-                    }}
+                    onClick={handleSaveAddress}
+                    disabled={!addressInput.trim()}
                     style={{
                       flex: 1,
                       padding: '12px 16px',
-                      background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                      background: addressInput.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
                       border: 'none',
                       borderRadius: 12,
-                      color: '#fff',
+                      color: addressInput.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
                       fontSize: 13,
                       fontWeight: 600,
-                      cursor: 'pointer'
+                      cursor: addressInput.trim() ? 'pointer' : 'not-allowed'
                     }}
                   >
-                    Retry
+                    {t('saveAddress', lang)}
                   </button>
                 </div>
               </div>
@@ -7151,56 +8157,378 @@ function IndexPopup() {
         )}
 
         <div style={styles.header}>
-          <h3 style={styles.headerTitle}>Send SOL</h3>
           <button 
-            onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14 }}
+            onClick={() => setView(addressBookReturnView)}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
           >
-            Cancel
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+          </button>
+          <h3 style={styles.headerTitle}>{t('addressBook', lang)}</h3>
+          <button 
+            onClick={openAddModal}
+            style={{ background: 'none', border: 'none', color: '#10b981', cursor: 'pointer', padding: 4 }}
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
           </button>
         </div>
 
-        <div style={{ padding: 20 }}>
-            <div style={styles.card}>
-            <span style={styles.label}>From</span>
-            <div 
-                style={{ ...styles.input, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}
-                onClick={() => setActiveWallet(activeWallet === "master" ? "vault" : "master")}
+        <div style={{ padding: '0 16px 16px' }}>
+          {/* Search Input */}
+          <div style={{ position: 'relative', marginBottom: 20 }}>
+            <svg 
+              width="16" 
+              height="16" 
+              viewBox="0 0 24 24" 
+              fill="none" 
+              stroke="rgba(255, 255, 255, 0.4)" 
+              strokeWidth="2"
+              style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)' }}
             >
-                <span>{activeWallet === "master" ? "Master Key (Hot Wallet)" : "GeoArgus Vault (Secure)"}</span>
-                <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Switch ⇄</span>
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+              type="text"
+              value={addressBookSearch}
+              onChange={e => setAddressBookSearch(e.target.value)}
+              placeholder={t('searchAddress', lang)}
+              style={{
+                width: '100%',
+                padding: '12px 14px 12px 42px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: 12,
+                color: '#fff',
+                fontSize: 14,
+                outline: 'none',
+                boxSizing: 'border-box'
+              }}
+            />
+          </div>
+
+          {/* My Wallets Section - Show vault if on masterkey, show masterkey if on vault */}
+          {!addressBookSearch && multisigPda && vaultPda && wallet && (
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ 
+                fontSize: 12, 
+                fontWeight: 500, 
+                color: 'rgba(255, 255, 255, 0.4)', 
+                textTransform: 'uppercase', 
+                letterSpacing: '0.5px',
+                marginBottom: 12 
+              }}>
+                {t('myWallets', lang)}
+              </div>
+              <div style={{
+                background: 'rgba(255, 255, 255, 0.02)',
+                border: '1px solid rgba(255, 255, 255, 0.06)',
+                borderRadius: 16,
+                overflow: 'hidden'
+              }}>
+                <div
+                  style={{
+                    padding: '14px 16px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                    transition: 'background 0.2s'
+                  }}
+                  onClick={() => handleSelectAddress(activeWallet === "master" ? vaultPda : wallet.publicKey.toBase58())}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+                    <div style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 10,
+                      background: activeWallet === "master" 
+                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(5, 150, 105, 0.2) 100%)'
+                        : 'linear-gradient(135deg, rgba(153, 69, 255, 0.2) 0%, rgba(20, 241, 149, 0.2) 100%)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}>
+                      {activeWallet === "master" ? (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                          <path d="M7 11V7a5 5 0 0110 0v4"/>
+                        </svg>
+                      ) : (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9945FF" strokeWidth="2">
+                          <rect x="2" y="5" width="20" height="14" rx="2"/>
+                          <path d="M2 10h20"/>
+                        </svg>
+                      )}
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ 
+                        fontSize: 14, 
+                        fontWeight: 500, 
+                        color: '#fff',
+                        marginBottom: 2,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}>
+                        {activeWallet === "master" ? t('myVault', lang) : t('myMasterKey', lang)}
+                      </div>
+                      <div style={{ 
+                        fontSize: 12, 
+                        color: 'rgba(255, 255, 255, 0.4)',
+                        fontFamily: 'monospace',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}>
+                        {activeWallet === "master" 
+                          ? `${vaultPda.slice(0, 8)}...${vaultPda.slice(-8)}`
+                          : `${wallet.publicKey.toBase58().slice(0, 8)}...${wallet.publicKey.toBase58().slice(-8)}`
+                        }
+                      </div>
+                    </div>
+                  </div>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.3)" strokeWidth="2">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Recently Used Section */}
+          {sortedRecentAddresses.length > 0 && !addressBookSearch && (
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ 
+                fontSize: 12, 
+                fontWeight: 500, 
+                color: 'rgba(255, 255, 255, 0.4)', 
+                textTransform: 'uppercase', 
+                letterSpacing: '0.5px',
+                marginBottom: 12 
+              }}>
+                {t('recentlyUsed', lang)}
+              </div>
+              <div style={{
+                background: 'rgba(255, 255, 255, 0.02)',
+                border: '1px solid rgba(255, 255, 255, 0.06)',
+                borderRadius: 16,
+                overflow: 'hidden'
+              }}>
+                {sortedRecentAddresses.map((addr, idx) => (
+                  <div
+                    key={addr.address}
+                    style={{
+                      padding: '14px 16px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      borderBottom: idx < sortedRecentAddresses.length - 1 ? '1px solid rgba(255, 255, 255, 0.06)' : 'none',
+                      cursor: 'pointer',
+                      transition: 'background 0.2s'
+                    }}
+                    onClick={() => handleSelectAddress(addr.address)}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+                      <div style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 10,
+                        background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(5, 150, 105, 0.2) 100%)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <path d="M12 8v4l3 3"/>
+                          <circle cx="12" cy="12" r="10"/>
+                        </svg>
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ 
+                          fontSize: 14, 
+                          fontWeight: 500, 
+                          color: '#fff',
+                          marginBottom: 2,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {addr.label || t('noLabel', lang)}
+                        </div>
+                        <div style={{ 
+                          fontSize: 12, 
+                          color: 'rgba(255, 255, 255, 0.4)',
+                          fontFamily: 'monospace',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {addr.address.slice(0, 8)}...{addr.address.slice(-8)}
+                        </div>
+                      </div>
+                    </div>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.3)" strokeWidth="2">
+                      <polyline points="9 18 15 12 9 6"/>
+                    </svg>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Saved Addresses Section */}
+          <div>
+            <div style={{ 
+              fontSize: 12, 
+              fontWeight: 500, 
+              color: 'rgba(255, 255, 255, 0.4)', 
+              textTransform: 'uppercase', 
+              letterSpacing: '0.5px',
+              marginBottom: 12 
+            }}>
+              {t('savedAddresses', lang)}
             </div>
 
-            <span style={styles.label}>Recipient</span>
-            <input 
-                style={styles.input}
-                placeholder="Solana address" 
-                value={recipient} 
-                onChange={e => setRecipient(e.target.value)}
-            />
-            
-            <span style={styles.label}>Amount</span>
-            <input 
-                style={styles.input}
-                placeholder="0.00" 
-                value={amount} 
-                onChange={e => setAmount(e.target.value)}
-            />
-            
-            <button 
-                style={styles.button}
-                onClick={handleTransfer}
-                disabled={isLoading}
-            >
-                {isLoading ? "Processing..." : (activeWallet === "master" ? "Send Now" : "Propose Secure Transfer")}
-            </button>
-            
-            {status && (
-                <div style={{ marginTop: 16, fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', textAlign: 'center', padding: '10px 14px', background: 'rgba(255, 255, 255, 0.05)', borderRadius: 12 }}>
-                {status}
+            {filteredAddresses.length === 0 ? (
+              <div style={{
+                background: 'rgba(255, 255, 255, 0.02)',
+                border: '1px solid rgba(255, 255, 255, 0.06)',
+                borderRadius: 16,
+                padding: '40px 20px',
+                textAlign: 'center'
+              }}>
+                <div style={{
+                  width: 48,
+                  height: 48,
+                  margin: '0 auto 16px',
+                  borderRadius: 12,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.3)" strokeWidth="2">
+                    <path d="M4 19.5A2.5 2.5 0 016.5 17H20"/>
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>
+                  </svg>
                 </div>
+                <p style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', margin: 0 }}>
+                  {t('noSavedAddresses', lang)}
+                </p>
+              </div>
+            ) : (
+              <div style={{
+                background: 'rgba(255, 255, 255, 0.02)',
+                border: '1px solid rgba(255, 255, 255, 0.06)',
+                borderRadius: 16,
+                overflow: 'hidden'
+              }}>
+                {filteredAddresses.map((addr, idx) => (
+                  <div
+                    key={addr.address}
+                    style={{
+                      padding: '14px 16px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      borderBottom: idx < filteredAddresses.length - 1 ? '1px solid rgba(255, 255, 255, 0.06)' : 'none'
+                    }}
+                  >
+                    <div 
+                      style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0, cursor: 'pointer' }}
+                      onClick={() => handleSelectAddress(addr.address)}
+                    >
+                      <div style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 10,
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                          <rect x="2" y="5" width="20" height="14" rx="2"/>
+                          <path d="M2 10h20"/>
+                        </svg>
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ 
+                          fontSize: 14, 
+                          fontWeight: 500, 
+                          color: '#fff',
+                          marginBottom: 2,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {addr.label || t('noLabel', lang)}
+                        </div>
+                        <div style={{ 
+                          fontSize: 12, 
+                          color: 'rgba(255, 255, 255, 0.4)',
+                          fontFamily: 'monospace',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {addr.address.slice(0, 8)}...{addr.address.slice(-8)}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        onClick={() => openEditModal(addr)}
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 8,
+                          background: 'rgba(255, 255, 255, 0.05)',
+                          border: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                          <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
+                          <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                        </svg>
+                      </button>
+                      <button
+                        onClick={() => handleDeleteAddress(addr.address)}
+                        style={{
+                          width: 32,
+                          height: 32,
+                          borderRadius: 8,
+                          background: 'rgba(239, 68, 68, 0.1)',
+                          border: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+                          <polyline points="3 6 5 6 21 6"/>
+                          <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-            </div>
+          </div>
         </div>
       </div>
     )
@@ -7209,112 +8537,2404 @@ function IndexPopup() {
   if (view === "receive") {
     const displayAddress = multisigPda ? vaultPda : wallet?.publicKey.toBase58() || ""
     
+    // Create SOL token for receive list
+    const solTokenForReceive = {
+      mint: "So11111111111111111111111111111111111111112",
+      symbol: "SOL",
+      name: "Solana",
+      logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+    }
+    
+    // All tokens available for receive (any SPL token)
+    const allReceiveTokens = [solTokenForReceive, ...tokens.map(t => ({ mint: t.mint, symbol: t.symbol, name: t.name, logoURI: t.logoURI }))]
+    const filteredReceiveTokens = tokenSearchQuery 
+      ? allReceiveTokens.filter(t => 
+          t.symbol.toLowerCase().includes(tokenSearchQuery.toLowerCase()) ||
+          t.name.toLowerCase().includes(tokenSearchQuery.toLowerCase())
+        )
+      : allReceiveTokens
+
+    // Step 1: Token Selection
+    if (!receiveSelectedToken) {
+      return (
+        <div style={styles.container}>
+          {/* Header */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '16px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          }}>
+            <div style={{ width: 32 }} />
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>{t('receive', lang)}</h3>
+            <button 
+              onClick={() => { setView("main"); setReceiveSelectedToken(null); setTokenSearchQuery(""); }}
+              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.5)', cursor: 'pointer', fontSize: 13 }}
+            >
+              {t('close', lang)}
+            </button>
+          </div>
+
+          {/* Search */}
+          <div style={{ padding: '16px 20px 0' }}>
+            <div style={{ position: 'relative' }}>
+              <svg 
+                width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2"
+                style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)' }}
+              >
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input
+                type="text"
+                value={tokenSearchQuery}
+                onChange={e => setTokenSearchQuery(e.target.value)}
+                placeholder={t('searchAddress', lang).replace('...', '')}
+                style={{
+                  width: '100%',
+                  padding: '12px 14px 12px 42px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: 12,
+                  color: '#fff',
+                  fontSize: 14,
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Token List */}
+          <div style={{ padding: '16px 20px', flex: 1, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {filteredReceiveTokens.map(token => (
+                <button
+                  key={token.mint}
+                  onClick={() => setReceiveSelectedToken(token as TokenData)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '14px 16px',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    border: '1px solid rgba(255, 255, 255, 0.06)',
+                    borderRadius: 16,
+                    cursor: 'pointer',
+                    transition: 'all 0.2s',
+                    width: '100%',
+                    textAlign: 'left'
+                  }}
+                >
+                  {/* Token Logo */}
+                  <div style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 12,
+                    background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    flexShrink: 0
+                  }}>
+                    {token.logoURI ? (
+                      <img 
+                        src={token.logoURI} 
+                        alt={token.symbol}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
+                      />
+                    ) : (
+                      <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>{token.symbol.slice(0, 2)}</span>
+                    )}
+                  </div>
+                  
+                  {/* Token Info */}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{token.symbol}</div>
+                    <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {token.mint.slice(0, 8)}...{token.mint.slice(-4)}
+                    </div>
+                  </div>
+
+                  {/* QR Icon + Copy Icon */}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 8,
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                        <rect x="3" y="3" width="7" height="7"/>
+                        <rect x="14" y="3" width="7" height="7"/>
+                        <rect x="14" y="14" width="7" height="7"/>
+                        <rect x="3" y="14" width="7" height="7"/>
+                      </svg>
+                    </div>
+                    <div style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 8,
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                        <rect x="9" y="9" width="13" height="13" rx="2"/>
+                        <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                      </svg>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Close Button */}
+          <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+            <button
+              onClick={() => { setView("main"); setReceiveSelectedToken(null); setTokenSearchQuery(""); }}
+              style={{
+                width: '100%',
+                padding: '14px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: 14,
+                color: 'rgba(255, 255, 255, 0.8)',
+                fontSize: 15,
+                fontWeight: 500,
+                cursor: 'pointer'
+              }}
+            >
+              {t('close', lang)}
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    // Step 2: Show QR Code for selected token
     return (
       <div style={styles.container}>
-        <div style={styles.header}>
-          <h3 style={styles.headerTitle}>Receive SOL</h3>
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          padding: '16px 20px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+        }}>
           <button 
-            onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14 }}
+            onClick={() => setReceiveSelectedToken(null)}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
           >
-            Close
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
           </button>
+          <h3 style={{ flex: 1, textAlign: 'center', margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>
+            {t('receive', lang)}
+          </h3>
+          <div style={{ width: 28 }} />
         </div>
 
-        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <div style={{ background: '#fff', padding: 20, borderRadius: 20, marginBottom: 24, boxShadow: '0 8px 32px rgba(255, 255, 255, 0.1)' }}>
-                <QRCodeSVG value={displayAddress} size={180} />
+        <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          {/* QR Code with logo overlay */}
+          <div style={{ 
+            position: 'relative',
+            background: '#fff', 
+            padding: 16, 
+            borderRadius: 20, 
+            marginBottom: 24,
+            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)'
+          }}>
+            <QRCodeSVG value={displayAddress} size={180} level="M" />
+            {/* Token logo overlay in center */}
+            <div style={{
+              position: 'absolute',
+              top: '50%',
+              left: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 48,
+              height: 48,
+              borderRadius: 12,
+              background: receiveSelectedToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : '#fff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              border: '3px solid #fff',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
+            }}>
+              {receiveSelectedToken.logoURI ? (
+                <img src={receiveSelectedToken.logoURI} alt={receiveSelectedToken.symbol} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              ) : (
+                <span style={{ fontSize: 18, fontWeight: 700, color: receiveSelectedToken.symbol === "SOL" ? '#fff' : '#000' }}>
+                  {receiveSelectedToken.symbol.slice(0, 2)}
+                </span>
+              )}
             </div>
-            
-            <div style={{ textAlign: 'center', marginBottom: 24, width: '100%' }}>
-                <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    {multisigPda ? "Your Secure Vault Address" : "Your Address"}
-                </div>
-                <div style={{ fontSize: 13, fontFamily: 'monospace', background: 'rgba(255, 255, 255, 0.05)', padding: 14, borderRadius: 12, wordBreak: 'break-all', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                    {displayAddress}
-                </div>
+          </div>
+          
+          {/* Token Info */}
+          <div style={{ textAlign: 'center', marginBottom: 20 }}>
+            <div style={{ fontSize: 16, fontWeight: 600, color: '#fff', marginBottom: 4 }}>
+              {receiveSelectedToken.symbol}
             </div>
+            <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>
+              {multisigPda ? t('yourSecureVaultAddress', lang) : t('yourAddress', lang)}
+            </div>
+          </div>
 
-            <button 
-                style={styles.button}
-                onClick={() => {
-                    navigator.clipboard.writeText(displayAddress)
-                    setStatus("Copied to clipboard!")
-                    setTimeout(() => setStatus(""), 2000)
-                }}
-            >
-                Copy Address
-            </button>
-            
-            {status && (
-                <div style={{ marginTop: 16, fontSize: 13, color: '#10b981', textAlign: 'center' }}>
-                {status}
-                </div>
-            )}
+          {/* Address Display */}
+          <div style={{ 
+            width: '100%',
+            background: 'rgba(255, 255, 255, 0.03)', 
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '16px',
+            marginBottom: 20
+          }}>
+            <div style={{ 
+              fontSize: 14, 
+              fontFamily: 'monospace', 
+              color: '#fff',
+              wordBreak: 'break-all',
+              textAlign: 'center',
+              lineHeight: 1.6
+            }}>
+              {displayAddress}
+            </div>
+          </div>
+
+          {/* Copy Button */}
+          <button 
+            onClick={() => {
+              navigator.clipboard.writeText(displayAddress)
+              setStatus(t('copiedToClipboard', lang))
+              setTimeout(() => setStatus(""), 2000)
+            }}
+            style={{
+              width: '100%',
+              padding: '14px',
+              background: 'rgba(255, 255, 255, 0.05)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 14,
+              color: '#fff',
+              fontSize: 15,
+              fontWeight: 500,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+            </svg>
+            {t('copyAddress', lang)}
+          </button>
+          
+          {status && (
+            <div style={{ marginTop: 16, fontSize: 13, color: '#10b981', textAlign: 'center' }}>
+              {status}
+            </div>
+          )}
+
+          {/* Info Note */}
+          <p style={{ 
+            marginTop: 20, 
+            fontSize: 12, 
+            color: 'rgba(255, 255, 255, 0.4)', 
+            textAlign: 'center',
+            lineHeight: 1.5
+          }}>
+            This address can only be used to receive compatible SPL tokens.
+          </p>
         </div>
       </div>
     )
   }
 
-  if (view === "swap") {
+  // ========== BUY CRYPTO VIEW ==========
+  if (view === "buy") {
+    const selectedWalletAddress = wallet?.publicKey.toBase58() || ''
+    
+    // Quick amount presets
+    const amountPresets = ["50", "100", "250", "500"]
+    
+    const handleBuyConfirm = () => {
+      if (!selectedWalletAddress) {
+        setStatus('No wallet address available')
+        return
+      }
+      if (!buySelectedToken) {
+        setStatus('Please select a token to buy')
+        return
+      }
+      
+      // Transak URL with parameters - much easier approval process than MoonPay
+      const transakParams = new URLSearchParams({
+        apiKey: '5c846b39-6783-4dff-9433-182545fd76d0', // Transak staging key - get production key from dashboard.transak.com
+        network: 'solana',
+        defaultCryptoCurrency: buySelectedToken.symbol,
+        cryptoCurrencyList: 'SOL,USDC',
+        walletAddress: selectedWalletAddress,
+        disableWalletAddressForm: 'true',
+        defaultFiatAmount: buyAmount,
+        defaultFiatCurrency: 'USD',
+        themeColor: '22c55e',
+        colorMode: 'DARK',
+        productsAvailed: 'BUY',
+        defaultPaymentMethod: buyPaymentMethod === 'card' ? 'credit_debit_card' : buyPaymentMethod === 'apple_pay' ? 'apple_pay' : 'google_pay',
+        hideMenu: 'true',
+        exchangeScreenTitle: 'Buy Crypto'
+      })
+      
+      const transakUrl = `https://global.transak.com/?${transakParams.toString()}`
+      
+      // Open Transak in new tab
+      chrome.tabs.create({ url: transakUrl })
+    }
+    
     return (
       <div style={styles.container}>
-        <div style={styles.header}>
-          <h3 style={styles.headerTitle}>Swap</h3>
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '16px 20px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+        }}>
+          <div style={{ width: 28 }} />
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>{t('buy', lang)}</h3>
           <button 
             onClick={() => setView("main")}
-            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14 }}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.5)', cursor: 'pointer', fontSize: 13 }}
           >
-            Cancel
+            {t('close', lang)}
           </button>
         </div>
 
-        <div style={{ padding: 20 }}>
-            <div style={styles.card}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-                    <span style={styles.label}>You pay</span>
-                    <span style={styles.label}>Balance: {(multisigPda ? vaultBalance : balance).toFixed(4)} SOL</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255, 255, 255, 0.05)', padding: '10px 14px', borderRadius: 24, border: '1px solid rgba(255, 255, 255, 0.1)' }}>
-                        <div style={{ width: 26, height: 26, borderRadius: 8, background: 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 600 }}>S</div>
-                        <span style={{ fontWeight: 600 }}>SOL</span>
-                        <span style={{ fontSize: 10, opacity: 0.5 }}>▼</span>
-                    </div>
-                    <input 
-                        style={{ ...styles.input, marginBottom: 0, textAlign: 'right', fontSize: 24, fontWeight: 600, background: 'transparent', border: 'none' }}
-                        placeholder="0" 
-                    />
-                </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'center', margin: '-20px 0 12px 0', position: 'relative', zIndex: 1 }}>
-                <div style={{ width: 36, height: 36, borderRadius: 12, background: 'rgba(15, 15, 15, 0.95)', border: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}>
-                    ↓
-                </div>
-            </div>
-
-            <div style={styles.card}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-                    <span style={styles.label}>You receive</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(255, 255, 255, 0.05)', padding: '10px 14px', borderRadius: 24, border: '1px solid rgba(255, 255, 255, 0.1)' }}>
-                        <div style={{ width: 26, height: 26, borderRadius: 8, background: '#2775CA', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 600 }}>$</div>
-                        <span style={{ fontWeight: 600 }}>USDC</span>
-                        <span style={{ fontSize: 10, opacity: 0.5 }}>▼</span>
-                    </div>
-                    <input 
-                        style={{ ...styles.input, marginBottom: 0, textAlign: 'right', fontSize: 24, fontWeight: 600, background: 'transparent', border: 'none' }}
-                        placeholder="0" 
-                        readOnly
-                    />
-                </div>
+        <div style={{ padding: '16px', flex: 1, overflowY: 'auto' }}>
+          {/* Token Selection Card */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '12px 14px',
+            marginBottom: 12
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>You're buying</span>
             </div>
             
-            <button style={{ ...styles.button, opacity: 0.5, cursor: 'not-allowed' }} disabled>
-                Enter an amount
+            <div style={{ display: 'flex', gap: 8 }}>
+              {buyableTokens.map((token) => (
+                <button
+                  key={token.symbol}
+                  onClick={() => setBuySelectedToken(token)}
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '12px',
+                    borderRadius: 12,
+                    border: buySelectedToken?.symbol === token.symbol 
+                      ? '1px solid rgba(255, 255, 255, 0.2)' 
+                      : '1px solid rgba(255, 255, 255, 0.06)',
+                    background: buySelectedToken?.symbol === token.symbol 
+                      ? 'rgba(255, 255, 255, 0.1)' 
+                      : 'rgba(255, 255, 255, 0.03)',
+                    color: '#fff',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  <div style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden'
+                  }}>
+                    <img 
+                      src={token.logoURI} 
+                      alt={token.symbol}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  </div>
+                  <div style={{ textAlign: 'left' }}>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>{token.symbol}</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>{token.name}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Amount Card */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '12px 14px',
+            marginBottom: 12
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Amount (USD)</span>
+            </div>
+            
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={buyAmount}
+                onChange={(e) => {
+                  const value = e.target.value.replace(/[^0-9.]/g, '')
+                  setBuyAmount(value)
+                }}
+                placeholder="0"
+                style={{
+                  flex: 1,
+                  background: 'transparent',
+                  border: 'none',
+                  outline: 'none',
+                  fontSize: 28,
+                  fontWeight: 600,
+                  color: '#fff',
+                  padding: 0
+                }}
+              />
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '8px 12px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                borderRadius: 10,
+                fontSize: 14,
+                fontWeight: 600,
+                color: '#fff'
+              }}>
+                <span style={{ color: 'rgba(255,255,255,0.6)' }}>$</span>
+                USD
+              </div>
+            </div>
+            
+            {/* Amount Presets */}
+            <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+              {amountPresets.map((preset) => (
+                <button
+                  key={preset}
+                  onClick={() => setBuyAmount(preset)}
+                  style={{
+                    flex: 1,
+                    padding: '8px',
+                    borderRadius: 10,
+                    border: buyAmount === preset 
+                      ? '1px solid rgba(255, 255, 255, 0.2)' 
+                      : '1px solid rgba(255, 255, 255, 0.06)',
+                    background: buyAmount === preset 
+                      ? 'rgba(255, 255, 255, 0.1)' 
+                      : 'transparent',
+                    color: '#fff',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  ${preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Payment Method Card */}
+          <div style={{
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '12px 14px'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Pay with</span>
+            </div>
+            
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {/* Credit/Debit Card */}
+              <button
+                onClick={() => setBuyPaymentMethod("card")}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 14px',
+                  background: buyPaymentMethod === "card" ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.03)',
+                  border: buyPaymentMethod === "card" ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(255,255,255,0.06)',
+                  borderRadius: 12,
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: buyPaymentMethod === "card" ? '#22c55e' : 'rgba(255,255,255,0.2)'
+                  }} />
+                  <div style={{ textAlign: 'left' }}>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Credit or Debit Card</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Visa, Mastercard, Discover</div>
+                  </div>
+                </div>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                  <rect x="1" y="4" width="22" height="16" rx="2"/>
+                  <line x1="1" y1="10" x2="23" y2="10"/>
+                </svg>
+              </button>
+
+              {/* Apple Pay */}
+              <button
+                onClick={() => setBuyPaymentMethod("apple_pay")}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 14px',
+                  background: buyPaymentMethod === "apple_pay" ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.03)',
+                  border: buyPaymentMethod === "apple_pay" ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(255,255,255,0.06)',
+                  borderRadius: 12,
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: buyPaymentMethod === "apple_pay" ? '#22c55e' : 'rgba(255,255,255,0.2)'
+                  }} />
+                  <div style={{ textAlign: 'left' }}>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Apple Pay</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Fast and secure</div>
+                  </div>
+                </div>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="rgba(255,255,255,0.4)">
+                  <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83"/>
+                </svg>
+              </button>
+
+              {/* Google Pay */}
+              <button
+                onClick={() => setBuyPaymentMethod("google_pay")}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 14px',
+                  background: buyPaymentMethod === "google_pay" ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.03)',
+                  border: buyPaymentMethod === "google_pay" ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(255,255,255,0.06)',
+                  borderRadius: 12,
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: buyPaymentMethod === "google_pay" ? '#22c55e' : 'rgba(255,255,255,0.2)'
+                  }} />
+                  <div style={{ textAlign: 'left' }}>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Google Pay</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Fast checkout</div>
+                  </div>
+                </div>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                  <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="rgba(255,255,255,0.4)"/>
+                  <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="rgba(255,255,255,0.3)"/>
+                  <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="rgba(255,255,255,0.3)"/>
+                  <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="rgba(255,255,255,0.4)"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Provider Badge + Continue Button */}
+        <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            marginBottom: 14,
+            fontSize: 11,
+            color: 'rgba(255,255,255,0.35)'
+          }}>
+            <span>Powered by</span>
+            <span style={{ fontWeight: 600, color: 'rgba(255,255,255,0.5)' }}>Transak</span>
+          </div>
+          
+          <button
+            onClick={handleBuyConfirm}
+            disabled={!buySelectedToken || !buyAmount || parseFloat(buyAmount) <= 0}
+            style={{
+              width: '100%',
+              padding: '16px',
+              background: (!buySelectedToken || !buyAmount || parseFloat(buyAmount) <= 0) 
+                ? 'rgba(255, 255, 255, 0.1)' 
+                : 'rgba(255, 255, 255, 0.9)',
+              border: 'none',
+              borderRadius: 14,
+              color: (!buySelectedToken || !buyAmount || parseFloat(buyAmount) <= 0) 
+                ? 'rgba(255, 255, 255, 0.3)' 
+                : '#000',
+              fontSize: 16,
+              fontWeight: 600,
+              cursor: (!buySelectedToken || !buyAmount || parseFloat(buyAmount) <= 0) 
+                ? 'not-allowed' 
+                : 'pointer'
+            }}
+          >
+            Continue
+          </button>
+        </div>
+
+        {/* Status Message */}
+        {status && (
+          <div style={{
+            padding: '0 20px 16px',
+            textAlign: 'center',
+            fontSize: 13,
+            color: status.includes('error') || status.includes('Error') ? '#ef4444' : '#10b981'
+          }}>
+            {status}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (view === "swap") {
+    // All available tokens including SOL for swap
+    const solTokenForSwap = {
+      mint: "So11111111111111111111111111111111111111112",
+      symbol: "SOL",
+      name: "Solana",
+      amount: activeWallet === "master" ? balance : vaultBalance,
+      decimals: 9,
+      price: solPrice,
+      value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
+      logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+    }
+    const allSwapTokens = [solTokenForSwap, ...tokens].filter(t => t.amount > 0)
+
+    // Fetch Jupiter quote when amount changes - using enhanced swap module
+    const fetchSwapQuote = async (amount?: string) => {
+      const amountToUse = amount ?? swapAmount
+      if (!swapFromToken || !swapToToken || !amountToUse || parseFloat(amountToUse) <= 0) {
+        setSwapQuote(null)
+        return
+      }
+      
+      // Note: We allow quote fetching even with insufficient balance
+      // so users can see the rates. Balance is validated at swap time.
+
+      // Validate decimals
+      const fromDecimals = swapFromToken.decimals ?? 9
+      
+      setSwapLoading(true)
+      try {
+        const amountInSmallestUnit = Math.floor(
+          parseFloat(amountToUse) * Math.pow(10, fromDecimals)
+        ).toString()
+        
+        const quote = await getSwapQuote({
+          inputMint: swapFromToken.mint,
+          outputMint: swapToToken.mint,
+          amount: amountInSmallestUnit,
+          slippageBps: swapSlippage,
+          restrictIntermediateTokens: true,  // Safer routing
+        })
+        
+        setSwapQuote(quote)
+      } catch (error) {
+        console.error('Error fetching swap quote:', error)
+        setSwapQuote(null)
+      }
+      setSwapLoading(false)
+    }
+    
+    // Execute the swap
+    const handleExecuteSwap = async () => {
+      if (!swapQuote || !swapFromToken || !swapToToken || !wallet) return
+      
+      setSwapExecuting(true)
+      setSwapResult(null)
+      
+      try {
+        // Build the swap transaction
+        const swapTx = await buildSwapTransaction({
+          quote: swapQuote,
+          userPublicKey: wallet.publicKey.toBase58(),
+          priorityLevel: swapPriorityLevel,
+          dynamicComputeUnitLimit: true,
+          wrapAndUnwrapSol: true,
+        })
+        
+        // Sign and execute
+        const result = await executeSwap(swapTx, wallet, connection)
+        
+        setSwapResult(result)
+        
+        if (result.success) {
+          // Refresh balances after successful swap
+          setTimeout(async () => {
+            if (wallet) {
+              const newBalance = await connection.getBalance(wallet.publicKey)
+              setBalance(newBalance / 1e9)
+            }
+          }, 2000)
+        }
+      } catch (error) {
+        console.error('Swap execution error:', error)
+        setSwapResult({
+          success: false,
+          error: getSwapErrorMessage(error),
+        })
+      }
+      
+      setSwapExecuting(false)
+      setSwapConfirming(false)
+    }
+    
+    // Reset swap state
+    const resetSwap = () => {
+      setSwapFromToken(null)
+      setSwapToToken(null)
+      setSwapFromTokenDetail(null)
+      setSwapToTokenDetail(null)
+      setSwapAmount("")
+      setSwapQuote(null)
+      setSwapConfirming(false)
+      setSwapExecuting(false)
+      setSwapResult(null)
+      setSwapShowSettings(false)
+    }
+    
+    // Get output amount formatted for display
+    const getOutputAmount = (): string => {
+      if (!swapQuote) return "0"
+      const outDecimals = swapToToken?.decimals || (swapToToken?.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ? 6 : 9)
+      return formatAmountDisplay(swapQuote.outAmount, outDecimals)
+    }
+    
+    // Get minimum received (after slippage)
+    const getMinimumReceived = (): string => {
+      if (!swapQuote) return "0"
+      const outDecimals = swapToToken?.decimals || (swapToToken?.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ? 6 : 9)
+      return formatAmountDisplay(swapQuote.otherAmountThreshold, outDecimals)
+    }
+    
+    // Get price impact level for styling
+    const priceImpactLevel: PriceImpactLevel = swapQuote 
+      ? getPriceImpactLevel(swapQuote.priceImpactPct) 
+      : "safe"
+    
+    // Format price impact percentage
+    const getPriceImpactDisplay = (): string => {
+      if (!swapQuote) return "0%"
+      const impact = parseFloat(swapQuote.priceImpactPct)
+      return `${impact < 0.01 ? "<0.01" : impact.toFixed(2)}%`
+    }
+    
+    // Get slippage display text
+    const getSlippageDisplay = (): string => {
+      return `${(swapSlippage / 100).toFixed(1)}%`
+    }
+
+    // Token selector modal
+    if (swapSelectingToken) {
+      const tokenList = swapSelectingToken === "from" ? allSwapTokens : [...popularTokens, ...tokens]
+      
+      // Check if search query looks like a mint address (32-44 chars, base58)
+      const isMintAddress = tokenSearchQuery.length >= 32 && tokenSearchQuery.length <= 44 && /^[1-9A-HJ-NP-Za-km-z]+$/.test(tokenSearchQuery)
+      
+      const filteredSwapTokens = tokenSearchQuery 
+        ? tokenList.filter(t => 
+            t.symbol.toLowerCase().includes(tokenSearchQuery.toLowerCase()) ||
+            t.name.toLowerCase().includes(tokenSearchQuery.toLowerCase()) ||
+            t.mint.toLowerCase() === tokenSearchQuery.toLowerCase()
+          )
+        : tokenList
+      
+      // Add searched token to results if found and not already in list
+      const displayTokens = searchedToken && !filteredSwapTokens.some(t => t.mint === searchedToken.mint)
+        ? [searchedToken, ...filteredSwapTokens]
+        : filteredSwapTokens
+      
+      // Look up token when mint address is pasted - try multiple sources
+      const handleTokenSearch = async (query: string) => {
+        // Validate it looks like a Solana address (base58, 32-44 chars)
+        if (query.length >= 32 && query.length <= 44 && /^[1-9A-HJ-NP-Za-km-z]+$/.test(query)) {
+          setSearchingToken(true)
+          setSearchedToken(null)
+          
+          try {
+            // Try Jupiter's token API first
+            let tokenData = null
+            
+            // Method 1: Jupiter token endpoint
+            try {
+              const jupResponse = await fetch(`https://tokens.jup.ag/token/${query}`)
+              if (jupResponse.ok) {
+                const data = await jupResponse.json()
+                if (data && data.symbol) {
+                  tokenData = {
+                    mint: data.address || query,
+                    symbol: data.symbol,
+                    name: data.name || data.symbol,
+                    logoURI: data.logoURI,
+                    decimals: data.decimals || 9
+                  }
+                }
+              }
+            } catch (e) {
+              console.log('Jupiter token lookup failed, trying alternatives...')
+            }
+            
+            // Method 2: Try Jupiter strict token list search
+            if (!tokenData) {
+              try {
+                const searchResponse = await fetch(`https://tokens.jup.ag/tokens?tags=verified&mint=${query}`)
+                if (searchResponse.ok) {
+                  const tokens = await searchResponse.json()
+                  if (tokens && tokens.length > 0) {
+                    const t = tokens[0]
+                    tokenData = {
+                      mint: t.address || query,
+                      symbol: t.symbol,
+                      name: t.name || t.symbol,
+                      logoURI: t.logoURI,
+                      decimals: t.decimals || 9
+                    }
+                  }
+                }
+              } catch (e) {
+                console.log('Jupiter search failed...')
+              }
+            }
+            
+            // Method 3: Try DexScreener API (good for pump.fun tokens) - includes rich data
+            if (!tokenData) {
+              try {
+                const dexResponse = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${query}`)
+                if (dexResponse.ok) {
+                  const dexData = await dexResponse.json()
+                  if (dexData?.pairs && dexData.pairs.length > 0) {
+                    // Find the pair where our token is either base or quote
+                    const pair = dexData.pairs[0]
+                    const isBase = pair.baseToken?.address?.toLowerCase() === query.toLowerCase()
+                    const token = isBase ? pair.baseToken : pair.quoteToken
+                    if (token) {
+                      // Pump.fun tokens end with "pump" and have 6 decimals
+                      const isPumpFun = query.toLowerCase().endsWith('pump')
+                      tokenData = {
+                        mint: query,
+                        symbol: token.symbol || 'UNKNOWN',
+                        name: token.name || token.symbol || 'Unknown Token',
+                        logoURI: pair.info?.imageUrl || undefined,
+                        bannerURI: pair.info?.header || undefined,
+                        decimals: isPumpFun ? 6 : 9, // Pump.fun tokens have 6 decimals
+                        price: isBase ? parseFloat(pair.priceUsd || '0') : undefined,
+                        marketCap: pair.marketCap ? parseFloat(pair.marketCap) : (pair.fdv ? parseFloat(pair.fdv) : undefined),
+                        liquidity: pair.liquidity?.usd ? parseFloat(pair.liquidity.usd) : undefined,
+                        volume24h: pair.volume?.h24 ? parseFloat(pair.volume.h24) : undefined,
+                        priceChange24h: pair.priceChange?.h24 ? parseFloat(pair.priceChange.h24) : undefined,
+                        dexId: pair.dexId || undefined,
+                        socials: pair.info?.socials ? {
+                          twitter: pair.info.socials.find((s: any) => s.type === 'twitter')?.url,
+                          telegram: pair.info.socials.find((s: any) => s.type === 'telegram')?.url,
+                          discord: pair.info.socials.find((s: any) => s.type === 'discord')?.url,
+                          website: pair.info.websites?.[0]?.url
+                        } : undefined
+                      }
+                    }
+                  }
+                }
+              } catch (e) {
+                console.log('DexScreener lookup failed...')
+              }
+            }
+            
+            // Method 4: If all else fails, try to get token info from chain
+            if (!tokenData) {
+              try {
+                // At minimum, create a basic entry so user can still try to swap
+                // Jupiter might still be able to route it even if not in their token list
+                // Pump.fun tokens end with "pump" and have 6 decimals
+                const isPumpFun = query.toLowerCase().endsWith('pump')
+                tokenData = {
+                  mint: query,
+                  symbol: query.slice(0, 4).toUpperCase() + '...',
+                  name: `Token ${query.slice(0, 6)}...${query.slice(-4)}`,
+                  logoURI: undefined,
+                  decimals: isPumpFun ? 6 : 9
+                }
+              } catch (e) {
+                console.log('Fallback failed...')
+              }
+            }
+            
+            if (tokenData) {
+              setSearchedToken(tokenData)
+            }
+          } catch (error) {
+            console.error('Error looking up token:', error)
+          }
+          setSearchingToken(false)
+        }
+      }
+
+      return (
+        <div style={styles.container}>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            padding: '16px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          }}>
+            <button 
+              onClick={() => { setSwapSelectingToken(null); setTokenSearchQuery(""); setSearchedToken(null); }}
+              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
             </button>
+            <h3 style={{ flex: 1, textAlign: 'center', margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>
+              {swapSelectingToken === "from" ? "You pay" : "You receive"}
+            </h3>
+            <div style={{ width: 28 }} />
+          </div>
+
+          <div style={{ padding: '16px 20px 0' }}>
+            <div style={{ position: 'relative' }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2" style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)' }}>
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input
+                type="text"
+                value={tokenSearchQuery}
+                onChange={e => {
+                  const val = e.target.value
+                  setTokenSearchQuery(val)
+                  setSearchedToken(null)
+                  // Auto-lookup if it looks like a mint address
+                  if (val.length >= 32) {
+                    handleTokenSearch(val)
+                  }
+                }}
+                placeholder="Search or paste token address..."
+                style={{ width: '100%', padding: '12px 14px 12px 42px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 12, color: '#fff', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ padding: '16px 20px', flex: 1, overflowY: 'auto' }}>
+            {searchingToken && (
+              <div style={{ textAlign: 'center', padding: 20, color: 'rgba(255, 255, 255, 0.5)' }}>
+                <div style={{ marginBottom: 8 }}>Looking up token...</div>
+              </div>
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {displayTokens.map(token => {
+                const hasBanner = 'bannerURI' in token && token.bannerURI
+                return (
+                <button
+                  key={token.mint}
+                  onClick={async () => {
+                    // Set the token first
+                    if (swapSelectingToken === "from") {
+                      setSwapFromToken(token as TokenData)
+                      setSwapFromTokenDetail(null)
+                      // Fetch detail data in background
+                      setLoadingSwapTokenDetail("from")
+                      try {
+                        const detail = await fetchTokenDetailData(token.mint)
+                        if (detail) setSwapFromTokenDetail(detail)
+                      } catch (e) { console.log('Failed to fetch from token detail') }
+                      setLoadingSwapTokenDetail(null)
+                    } else {
+                      setSwapToToken(token)
+                      setSwapToTokenDetail(null)
+                      // Fetch detail data in background
+                      setLoadingSwapTokenDetail("to")
+                      try {
+                        const detail = await fetchTokenDetailData(token.mint)
+                        if (detail) setSwapToTokenDetail(detail)
+                      } catch (e) { console.log('Failed to fetch to token detail') }
+                      setLoadingSwapTokenDetail(null)
+                    }
+                    setSwapSelectingToken(null)
+                    setTokenSearchQuery("")
+                    setSearchedToken(null)
+                    setSwapQuote(null)
+                  }}
+                  style={{
+                    position: 'relative',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '14px 16px',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    border: '1px solid rgba(255, 255, 255, 0.06)',
+                    borderRadius: 16,
+                    cursor: 'pointer',
+                    width: '100%',
+                    textAlign: 'left',
+                    overflow: 'hidden'
+                  }}
+                >
+                  {/* Banner Background */}
+                  {hasBanner && (
+                    <div style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      backgroundImage: `url(${token.bannerURI})`,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center',
+                      opacity: 0.15,
+                      zIndex: 0
+                    }} />
+                  )}
+                  <div style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 10,
+                    background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    position: 'relative',
+                    zIndex: 1,
+                    flexShrink: 0
+                  }}>
+                    {token.logoURI ? (
+                      <img src={token.logoURI} alt={token.symbol} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <span style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>{token.symbol.slice(0, 2)}</span>
+                    )}
+                  </div>
+                  <div style={{ flex: 1, position: 'relative', zIndex: 1 }}>
+                    <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{token.symbol}</div>
+                    <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>{token.name}</div>
+                  </div>
+                  {'amount' in token && (
+                    <div style={{ textAlign: 'right', position: 'relative', zIndex: 1 }}>
+                      <div style={{ fontSize: 14, color: '#fff' }}>{(token as TokenData).amount.toFixed(4)}</div>
+                    </div>
+                  )}
+                  {/* Show price if available */}
+                  {'price' in token && token.price && !('amount' in token) && (
+                    <div style={{ textAlign: 'right', position: 'relative', zIndex: 1 }}>
+                      <div style={{ fontSize: 13, color: '#fff' }}>${token.price < 0.01 ? token.price.toExponential(2) : token.price.toFixed(4)}</div>
+                      {'priceChange24h' in token && token.priceChange24h !== undefined && (
+                        <div style={{ 
+                          fontSize: 11, 
+                          color: token.priceChange24h >= 0 ? '#22c55e' : '#ef4444' 
+                        }}>
+                          {token.priceChange24h >= 0 ? '+' : ''}{token.priceChange24h.toFixed(2)}%
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </button>
+              );
+              })}
+              {!searchingToken && displayTokens.length === 0 && tokenSearchQuery && (
+                <div style={{ textAlign: 'center', padding: 40, color: 'rgba(255, 255, 255, 0.4)' }}>
+                  <div style={{ marginBottom: 8 }}>No tokens found</div>
+                  <div style={{ fontSize: 12 }}>Try pasting a valid token address</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    // Swap Result Screen (Success/Error)
+    if (swapResult) {
+      return (
+        <div style={styles.container}>
+          <div style={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            textAlign: 'center'
+          }}>
+            {/* Status Icon */}
+            <div style={{
+              width: 80,
+              height: 80,
+              borderRadius: '50%',
+              background: swapResult.success 
+                ? 'rgba(34, 197, 94, 0.15)' 
+                : 'rgba(239, 68, 68, 0.15)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 24
+            }}>
+              {swapResult.success ? (
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              ) : (
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/>
+                  <line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              )}
+            </div>
+            
+            <h2 style={{ 
+              margin: '0 0 8px', 
+              fontSize: 22, 
+              fontWeight: 700, 
+              color: swapResult.success ? '#22c55e' : '#ef4444' 
+            }}>
+              {swapResult.success ? 'Swap Successful!' : 'Swap Failed'}
+            </h2>
+            
+            {swapResult.success && swapFromToken && swapToToken && (
+              <p style={{ margin: '0 0 16px', fontSize: 14, color: 'rgba(255, 255, 255, 0.6)' }}>
+                Swapped {swapAmount} {swapFromToken.symbol} for ~{getOutputAmount()} {swapToToken.symbol}
+              </p>
+            )}
+            
+            {swapResult.error && (
+              <p style={{ 
+                margin: '0 0 16px', 
+                fontSize: 14, 
+                color: 'rgba(255, 255, 255, 0.6)',
+                padding: '12px 16px',
+                background: 'rgba(239, 68, 68, 0.1)',
+                borderRadius: 12,
+                maxWidth: 280
+              }}>
+                {swapResult.error}
+              </p>
+            )}
+            
+            {swapResult.signature && (
+              <button
+                onClick={() => window.open(`https://solscan.io/tx/${swapResult.signature}`, '_blank')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '10px 16px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 10,
+                  color: 'rgba(255, 255, 255, 0.7)',
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  marginBottom: 24
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/>
+                  <polyline points="15 3 21 3 21 9"/>
+                  <line x1="10" y1="14" x2="21" y2="3"/>
+                </svg>
+                View Transaction
+              </button>
+            )}
+          </div>
+          
+          <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+            <button
+              onClick={() => { resetSwap(); setView("main"); }}
+              style={{
+                width: '100%',
+                padding: '16px',
+                background: 'rgba(255, 255, 255, 0.9)',
+                border: 'none',
+                borderRadius: 14,
+                color: '#000',
+                fontSize: 16,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    // Swap Confirmation Modal
+    if (swapConfirming && swapQuote) {
+      return (
+        <div style={styles.container}>
+          {/* Header */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '16px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          }}>
+            <button 
+              onClick={() => setSwapConfirming(false)}
+              disabled={swapExecuting}
+              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
+            </button>
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>Confirm Swap</h3>
+            <div style={{ width: 28 }} />
+          </div>
+
+          <div style={{ padding: 20, flex: 1, overflowY: 'auto' }}>
+            {/* Swap Summary */}
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.03)',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: 16,
+              padding: 16,
+              marginBottom: 16
+            }}>
+              {/* From Token */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: swapFromToken?.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden'
+                  }}>
+                    {swapFromToken?.logoURI ? (
+                      <img src={swapFromToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <span style={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>{swapFromToken?.symbol.slice(0, 2)}</span>
+                    )}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>You pay</div>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>{swapFromToken?.symbol}</div>
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: 18, fontWeight: 600, color: '#fff' }}>{swapAmount}</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)' }}>
+                    ~{formatCurrency(parseFloat(swapAmount || '0') * (swapFromToken?.price || 0))}
+                  </div>
+                </div>
+              </div>
+              
+              {/* Arrow */}
+              <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0' }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: 'rgba(255,255,255,0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="2">
+                    <path d="M12 5v14M19 12l-7 7-7-7"/>
+                  </svg>
+                </div>
+              </div>
+              
+              {/* To Token */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: swapToToken?.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden'
+                  }}>
+                    {swapToToken?.logoURI ? (
+                      <img src={swapToToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      <span style={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>{swapToToken?.symbol.slice(0, 2)}</span>
+                    )}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>You receive</div>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>{swapToToken?.symbol}</div>
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: 18, fontWeight: 600, color: '#22c55e' }}>{getOutputAmount()}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Swap Details */}
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 12,
+              padding: '12px 14px',
+              marginBottom: 16
+            }}>
+              {/* Rate */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
+                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Rate</span>
+                <span style={{ color: '#fff' }}>
+                  1 {swapFromToken?.symbol} ≈ {(() => {
+                    const rate = calculateRate(
+                      swapQuote.inAmount, 
+                      swapQuote.outAmount, 
+                      swapFromToken?.decimals || 9, 
+                      swapToToken?.decimals || 9
+                    )
+                    // Format with thousand separators for large rates
+                    if (rate >= 1000) {
+                      return rate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    } else if (rate >= 1) {
+                      return rate.toFixed(4)
+                    } else {
+                      return rate.toFixed(6)
+                    }
+                  })()} {swapToToken?.symbol}
+                </span>
+              </div>
+              
+              {/* Price Impact */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
+                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Price Impact</span>
+                <span style={{ 
+                  color: priceImpactLevel === 'safe' ? '#22c55e' : 
+                         priceImpactLevel === 'warning' ? '#f59e0b' : 
+                         priceImpactLevel === 'danger' ? '#ef4444' : '#ef4444',
+                  fontWeight: priceImpactLevel !== 'safe' ? 600 : 400
+                }}>
+                  {getPriceImpactDisplay()}
+                </span>
+              </div>
+              
+              {/* Minimum Received */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
+                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Minimum Received</span>
+                <span style={{ color: '#fff' }}>{getMinimumReceived()} {swapToToken?.symbol}</span>
+              </div>
+              
+              {/* Slippage */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
+                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Slippage Tolerance</span>
+                <span style={{ color: '#fff' }}>{getSlippageDisplay()}</span>
+              </div>
+              
+              {/* Route */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
+                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Route</span>
+                <span style={{ color: '#fff' }}>{formatRoute(swapQuote.routePlan)}</span>
+              </div>
+              
+              {/* Network Fee */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Network Fee</span>
+                <span style={{ color: '#fff' }}>~{estimateNetworkFee(swapPriorityLevel).toFixed(6)} SOL</span>
+              </div>
+            </div>
+
+            {/* Price Impact Warning */}
+            {priceImpactLevel !== 'safe' && (
+              <div style={{
+                padding: '12px 14px',
+                background: priceImpactLevel === 'warning' ? 'rgba(245, 158, 11, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                border: `1px solid ${priceImpactLevel === 'warning' ? 'rgba(245, 158, 11, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
+                borderRadius: 12,
+                marginBottom: 16
+              }}>
+                <div style={{ 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  gap: 8,
+                  color: priceImpactLevel === 'warning' ? '#f59e0b' : '#ef4444',
+                  fontSize: 13,
+                  fontWeight: 500
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                    <line x1="12" y1="9" x2="12" y2="13"/>
+                    <line x1="12" y1="17" x2="12.01" y2="17"/>
+                  </svg>
+                  {priceImpactLevel === 'warning' 
+                    ? 'Price impact is high. You may receive significantly less.' 
+                    : priceImpactLevel === 'extreme'
+                    ? 'Extremely high price impact! You will lose a significant amount.'
+                    : 'High price impact. Proceed with caution.'}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Confirm Button */}
+          <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+            <button
+              onClick={handleExecuteSwap}
+              disabled={swapExecuting || priceImpactLevel === 'extreme'}
+              style={{
+                width: '100%',
+                padding: '16px',
+                background: swapExecuting 
+                  ? 'rgba(255, 255, 255, 0.1)' 
+                  : priceImpactLevel === 'extreme'
+                  ? 'rgba(239, 68, 68, 0.3)'
+                  : priceImpactLevel === 'danger'
+                  ? 'linear-gradient(135deg, #ef4444, #dc2626)'
+                  : 'rgba(255, 255, 255, 0.9)',
+                border: 'none',
+                borderRadius: 14,
+                color: swapExecuting 
+                  ? 'rgba(255, 255, 255, 0.3)' 
+                  : priceImpactLevel === 'extreme' 
+                  ? 'rgba(255, 255, 255, 0.3)'
+                  : priceImpactLevel === 'danger'
+                  ? '#fff'
+                  : '#000',
+                fontSize: 16,
+                fontWeight: 600,
+                cursor: swapExecuting || priceImpactLevel === 'extreme' ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8
+              }}
+            >
+              {swapExecuting ? (
+                <>
+                  <div style={{
+                    width: 18,
+                    height: 18,
+                    border: '2px solid rgba(255,255,255,0.3)',
+                    borderTopColor: 'rgba(255,255,255,0.8)',
+                    borderRadius: '50%',
+                    animation: 'spin 1s linear infinite'
+                  }} />
+                  Swapping...
+                </>
+              ) : priceImpactLevel === 'extreme' ? (
+                'Price Impact Too High'
+              ) : priceImpactLevel === 'danger' ? (
+                'Swap Anyway'
+              ) : (
+                'Confirm Swap'
+              )}
+            </button>
+            {priceImpactLevel === 'extreme' && (
+              <p style={{ margin: '12px 0 0', fontSize: 11, color: 'rgba(239, 68, 68, 0.7)', textAlign: 'center' }}>
+                Price impact exceeds 15%. This swap is blocked for your protection.
+              </p>
+            )}
+          </div>
+        </div>
+      )
+    }
+
+    // Swap Settings Panel
+    if (swapShowSettings) {
+      return (
+        <div style={styles.container}>
+          {/* Header */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '16px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          }}>
+            <button 
+              onClick={() => setSwapShowSettings(false)}
+              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
+            </button>
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>Swap Settings</h3>
+            <div style={{ width: 28 }} />
+          </div>
+
+          <div style={{ padding: 20, flex: 1 }}>
+            {/* Slippage Tolerance */}
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'space-between',
+                marginBottom: 12
+              }}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#fff', marginBottom: 2 }}>Slippage Tolerance</div>
+                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)' }}>
+                    Maximum price change you're willing to accept
+                  </div>
+                </div>
+              </div>
+              
+              {/* Preset Buttons */}
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                {[
+                  { value: SLIPPAGE_PRESETS.LOW, label: '0.1%' },
+                  { value: SLIPPAGE_PRESETS.NORMAL, label: '0.5%' },
+                  { value: SLIPPAGE_PRESETS.HIGH, label: '1%' },
+                  { value: SLIPPAGE_PRESETS.TURBO, label: '3%' },
+                ].map(({ value, label }) => (
+                  <button
+                    key={value}
+                    onClick={() => { setSwapSlippage(value); setSwapCustomSlippage(""); setSwapQuote(null); }}
+                    style={{
+                      flex: 1,
+                      padding: '10px 8px',
+                      background: swapSlippage === value && !swapCustomSlippage 
+                        ? 'rgba(255,255,255,0.15)' 
+                        : 'rgba(255,255,255,0.05)',
+                      border: swapSlippage === value && !swapCustomSlippage 
+                        ? '1px solid rgba(255,255,255,0.3)' 
+                        : '1px solid rgba(255,255,255,0.1)',
+                      borderRadius: 10,
+                      color: '#fff',
+                      fontSize: 13,
+                      fontWeight: swapSlippage === value && !swapCustomSlippage ? 600 : 400,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              
+              {/* Custom Input */}
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="text"
+                  placeholder="Custom"
+                  value={swapCustomSlippage}
+                  onChange={e => {
+                    const val = e.target.value.replace(/[^0-9.]/g, '')
+                    setSwapCustomSlippage(val)
+                    const num = parseFloat(val)
+                    if (!isNaN(num) && num > 0 && num <= 50) {
+                      setSwapSlippage(Math.round(num * 100))
+                      setSwapQuote(null)
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '12px 40px 12px 14px',
+                    background: 'rgba(255,255,255,0.05)',
+                    border: swapCustomSlippage ? '1px solid rgba(255,255,255,0.3)' : '1px solid rgba(255,255,255,0.1)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 14,
+                    outline: 'none'
+                  }}
+                />
+                <span style={{
+                  position: 'absolute',
+                  right: 14,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'rgba(255,255,255,0.4)',
+                  fontSize: 14
+                }}>%</span>
+              </div>
+              
+              {/* Warning for high slippage */}
+              {swapSlippage > SLIPPAGE_PRESETS.HIGH && (
+                <div style={{
+                  marginTop: 8,
+                  padding: '8px 12px',
+                  background: 'rgba(245, 158, 11, 0.1)',
+                  borderRadius: 8,
+                  fontSize: 12,
+                  color: '#f59e0b',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6
+                }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="8" x2="12" y2="12"/>
+                    <line x1="12" y1="16" x2="12.01" y2="16"/>
+                  </svg>
+                  High slippage may result in an unfavorable trade
+                </div>
+              )}
+            </div>
+
+            {/* Transaction Speed / Priority */}
+            <div>
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#fff', marginBottom: 2 }}>Transaction Speed</div>
+                <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)' }}>
+                  Higher priority = faster confirmation
+                </div>
+              </div>
+              
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {(Object.keys(PRIORITY_LEVELS) as Array<keyof typeof PRIORITY_LEVELS>).map((key) => {
+                  const { label, description, maxLamports } = PRIORITY_LEVELS[key]
+                  const isSelected = swapPriorityLevel === key
+                  const feeInSol = maxLamports / 1_000_000_000
+                  
+                  return (
+                    <button
+                      key={key}
+                      onClick={() => setSwapPriorityLevel(key)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '14px 16px',
+                        background: isSelected ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.03)',
+                        border: isSelected ? '1px solid rgba(255,255,255,0.2)' : '1px solid rgba(255,255,255,0.06)',
+                        borderRadius: 12,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: '50%',
+                          background: isSelected ? '#22c55e' : 'rgba(255,255,255,0.2)'
+                        }} />
+                        <div style={{ textAlign: 'left' }}>
+                          <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>{label}</div>
+                          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>{description}</div>
+                        </div>
+                      </div>
+                      {maxLamports > 0 && (
+                        <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>
+                          +{feeInSol < 0.0001 ? '<0.0001' : feeInSol.toFixed(4)} SOL
+                        </div>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Save Button */}
+          <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+            <button
+              onClick={() => { setSwapShowSettings(false); if (swapFromToken && swapToToken && swapAmount) fetchSwapQuote(); }}
+              style={{
+                width: '100%',
+                padding: '16px',
+                background: 'rgba(255, 255, 255, 0.9)',
+                border: 'none',
+                borderRadius: 14,
+                color: '#000',
+                fontSize: 16,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              Save Settings
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <div style={styles.container}>
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '16px 20px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+        }}>
+          <button 
+            onClick={() => setSwapShowSettings(true)}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.5)', cursor: 'pointer', padding: 4 }}
+            title="Swap Settings"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/>
+            </svg>
+          </button>
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>Swap</h3>
+          <button 
+            onClick={() => { resetSwap(); setView("main"); }}
+            style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.5)', cursor: 'pointer', fontSize: 13 }}
+          >
+            {t('close', lang)}
+          </button>
+        </div>
+
+        <div style={{ padding: '16px', flex: 1, overflowY: 'auto' }}>
+          {/* You Pay Card */}
+          <div style={{
+            position: 'relative',
+            overflow: 'hidden',
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '12px 14px',
+            marginBottom: 6
+          }}>
+            {/* Banner background for "from" token */}
+            {(swapFromTokenDetail?.bannerURI || swapFromToken?.bannerURI) && (
+              <>
+                <div style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  backgroundImage: `url(${swapFromTokenDetail?.bannerURI || swapFromToken?.bannerURI})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  opacity: 0.12
+                }} />
+                <div style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  background: 'linear-gradient(135deg, rgba(10, 15, 10, 0.8) 0%, rgba(10, 15, 10, 0.6) 100%)'
+                }} />
+              </>
+            )}
+            <div style={{ position: 'relative', zIndex: 1 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>You pay</span>
+              {swapFromToken && parseFloat(swapAmount) > swapFromToken.amount && (
+                <span style={{ fontSize: 12, color: '#ef4444' }}>Insufficient balance</span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <input
+                type="text"
+                value={swapAmount}
+                onChange={e => { 
+                  const val = e.target.value
+                  setSwapAmount(val)
+                  swapAmountRef.current = val
+                  setSwapQuote(null)
+                  // Clear previous timeout
+                  if (swapQuoteTimeoutRef.current) {
+                    clearTimeout(swapQuoteTimeoutRef.current)
+                  }
+                  // Auto-fetch quote after short delay (debounce)
+                  if (swapFromToken && swapToToken && val && parseFloat(val) > 0) {
+                    swapQuoteTimeoutRef.current = setTimeout(() => {
+                      // Only fetch if value hasn't changed
+                      if (swapAmountRef.current === val) {
+                        fetchSwapQuote(val)
+                      }
+                    }, 500)
+                  }
+                }}
+                placeholder="0"
+                style={{
+                  flex: 1,
+                  background: 'none',
+                  border: 'none',
+                  color: swapFromToken && parseFloat(swapAmount) > swapFromToken.amount ? '#ef4444' : '#fff',
+                  fontSize: 28,
+                  fontWeight: 600,
+                  outline: 'none',
+                  width: '50%',
+                  caretColor: '#fff'
+                }}
+              />
+              <button
+                onClick={() => setSwapSelectingToken("from")}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 12px',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: 'none',
+                  borderRadius: 12,
+                  cursor: 'pointer'
+                }}
+              >
+                {swapFromToken ? (
+                  <>
+                    <div style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 8,
+                      background: swapFromToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                      overflow: 'hidden',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      {swapFromToken.logoURI ? (
+                        <img src={swapFromToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        <span style={{ fontSize: 10, fontWeight: 600, color: '#fff' }}>{swapFromToken.symbol.slice(0, 2)}</span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{swapFromToken.symbol}</span>
+                  </>
+                ) : (
+                  <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.6)' }}>Select</span>
+                )}
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                ~{formatCurrency(parseFloat(swapAmount || '0') * (swapFromToken?.price || 0))}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {/* Balance display */}
+                {swapFromToken && (
+                  <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
+                    {swapFromToken.amount.toFixed(swapFromToken.amount < 0.01 ? 6 : swapFromToken.amount < 1 ? 4 : 2)}
+                  </span>
+                )}
+                {swapFromToken && ['50%', 'MAX'].map(pct => (
+                  <button
+                    key={pct}
+                    onClick={() => {
+                      const amt = pct === '50%' ? String(swapFromToken.amount / 2) : String(swapFromToken.amount)
+                      setSwapAmount(amt)
+                      setSwapQuote(null)
+                      // Auto-fetch quote after setting amount
+                      setTimeout(fetchSwapQuote, 100)
+                    }}
+                    style={{
+                      padding: '2px 8px',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      border: 'none',
+                      borderRadius: 4,
+                      color: 'rgba(255, 255, 255, 0.5)',
+                      fontSize: 11,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {pct}
+                  </button>
+                ))}
+              </div>
+            </div>
+            </div>
+          </div>
+
+          {/* Swap Direction Button */}
+          <div style={{ display: 'flex', justifyContent: 'center', margin: '-16px 0', position: 'relative', zIndex: 1 }}>
+            <button
+              onClick={() => {
+                // Swap tokens
+                const tempToken = swapFromToken
+                const tempDetail = swapFromTokenDetail
+                setSwapFromToken(swapToToken as TokenData | null)
+                setSwapFromTokenDetail(swapToTokenDetail)
+                setSwapToToken(tempToken)
+                setSwapToTokenDetail(tempDetail)
+                setSwapQuote(null)
+              }}
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                background: '#1a1a1f',
+                border: '3px solid #0a0f0a',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer'
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2">
+                <path d="M7 16V4M7 4L3 8M7 4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/>
+              </svg>
+            </button>
+          </div>
+
+          {/* You Receive Card */}
+          <div style={{
+            position: 'relative',
+            overflow: 'hidden',
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 16,
+            padding: '12px 14px',
+            marginBottom: 10
+          }}>
+            {/* Banner background for "to" token */}
+            {(swapToTokenDetail?.bannerURI || swapToToken?.bannerURI) && (
+              <>
+                <div style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  backgroundImage: `url(${swapToTokenDetail?.bannerURI || swapToToken?.bannerURI})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  opacity: 0.12
+                }} />
+                <div style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  background: 'linear-gradient(135deg, rgba(10, 15, 10, 0.8) 0%, rgba(10, 15, 10, 0.6) 100%)'
+                }} />
+              </>
+            )}
+            <div style={{ position: 'relative', zIndex: 1 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>You receive</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ flex: 1, fontSize: 28, fontWeight: 600, color: swapQuote ? '#22c55e' : 'rgba(255, 255, 255, 0.3)' }}>
+                {swapLoading ? '...' : swapQuote ? getOutputAmount() : '0'}
+              </div>
+              <button
+                onClick={() => setSwapSelectingToken("to")}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 12px',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: 'none',
+                  borderRadius: 12,
+                  cursor: 'pointer'
+                }}
+              >
+                {swapToToken ? (
+                  <>
+                    <div style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 8,
+                      background: swapToToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                      overflow: 'hidden',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      {swapToToken.logoURI ? (
+                        <img src={swapToToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        <span style={{ fontSize: 10, fontWeight: 600, color: '#fff' }}>{swapToToken.symbol.slice(0, 2)}</span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{swapToToken.symbol}</span>
+                  </>
+                ) : (
+                  <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.6)' }}>Select</span>
+                )}
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.5)" strokeWidth="2">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+            </div>
+            
+            {/* Price Impact Warning (inline) */}
+            {swapQuote && priceImpactLevel !== 'safe' && (
+              <div style={{ 
+                marginTop: 8, 
+                fontSize: 12, 
+                color: priceImpactLevel === 'warning' ? '#f59e0b' : '#ef4444',
+                fontWeight: 500 
+              }}>
+                ⚠️ Price impact: {getPriceImpactDisplay()}
+              </div>
+            )}
+            </div>
+          </div>
+
+          {/* Token Info Card - "You receive" token - Elegant design */}
+          {swapToToken && (swapToTokenDetail || swapToToken.marketCap || swapToToken.bannerURI || swapToToken.price) && (
+            <div style={{
+              position: 'relative',
+              overflow: 'hidden',
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 14,
+              marginBottom: 12
+            }}>
+              {/* Banner Background */}
+              {(swapToTokenDetail?.bannerURI || swapToToken.bannerURI) && (
+                <div style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 56,
+                  backgroundImage: `url(${swapToTokenDetail?.bannerURI || swapToToken.bannerURI})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  opacity: 0.4
+                }} />
+              )}
+              <div style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                height: 56,
+                background: 'linear-gradient(to bottom, transparent 0%, rgba(10, 15, 10, 0.95) 100%)'
+              }} />
+              
+              {/* Token Header */}
+              <div style={{
+                position: 'relative',
+                padding: '10px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                borderBottom: '1px solid rgba(255, 255, 255, 0.05)'
+              }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: swapToToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  border: '2px solid rgba(255,255,255,0.1)'
+                }}>
+                  {(swapToTokenDetail?.logoURI || swapToToken.logoURI) ? (
+                    <img src={swapToTokenDetail?.logoURI || swapToToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ fontSize: 11, fontWeight: 600, color: '#fff' }}>{swapToToken.symbol.slice(0, 2)}</span>
+                  )}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>{swapToToken.symbol}</span>
+                    {/* DEX Badge with Logo - Clean elegant style */}
+                    {(swapToTokenDetail?.dexId || swapToToken.dexId) && (() => {
+                      const dexId = swapToTokenDetail?.dexId || swapToToken.dexId || ''
+                      // Get DEX display name
+                      const getDexName = (id: string) => {
+                        if (id.includes('pumpswap') || id.includes('pumpfun') || id.includes('pump')) return 'PumpSwap'
+                        if (id.includes('raydium')) return 'Raydium'
+                        if (id.includes('orca')) return 'Orca'
+                        if (id.includes('meteora')) return 'Meteora'
+                        if (id.includes('jupiter')) return 'Jupiter'
+                        if (id.includes('lifinity')) return 'Lifinity'
+                        if (id.includes('phoenix')) return 'Phoenix'
+                        return id.charAt(0).toUpperCase() + id.slice(1)
+                      }
+                      const dexName = getDexName(dexId)
+                      const logoUrl = `https://dd.dexscreener.com/ds-data/dexes/${dexId}.png`
+                      return (
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '2px 6px 2px 4px',
+                          background: 'rgba(255, 255, 255, 0.05)',
+                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          borderRadius: 6,
+                          fontSize: 9,
+                          fontWeight: 500,
+                          color: 'rgba(255, 255, 255, 0.6)'
+                        }}>
+                          <img 
+                            src={logoUrl} 
+                            alt="" 
+                            style={{ width: 12, height: 12, borderRadius: 2, opacity: 0.8 }}
+                            onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
+                          />
+                          {dexName}
+                        </div>
+                      )
+                    })()}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {swapToTokenDetail?.name || swapToToken.name}
+                  </div>
+                </div>
+                {/* Socials */}
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {(swapToTokenDetail?.socials?.twitter || swapToToken.socials?.twitter) && (
+                    <a 
+                      href={swapToTokenDetail?.socials?.twitter || swapToToken.socials?.twitter}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: 'rgba(255,255,255,0.5)', padding: 3 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+                      </svg>
+                    </a>
+                  )}
+                  {(swapToTokenDetail?.socials?.telegram || swapToToken.socials?.telegram) && (
+                    <a 
+                      href={swapToTokenDetail?.socials?.telegram || swapToToken.socials?.telegram}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: 'rgba(255,255,255,0.5)', padding: 3 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
+                      </svg>
+                    </a>
+                  )}
+                  {(swapToTokenDetail?.socials?.website || swapToToken.socials?.website) && (
+                    <a 
+                      href={swapToTokenDetail?.socials?.website || swapToToken.socials?.website}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: 'rgba(255,255,255,0.5)', padding: 3 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10"/>
+                        <line x1="2" y1="12" x2="22" y2="12"/>
+                        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                      </svg>
+                    </a>
+                  )}
+                </div>
+              </div>
+              
+              {/* Market Data Grid - 4 columns compact */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, 1fr)',
+                gap: 1,
+                background: 'rgba(255,255,255,0.03)'
+              }}>
+                {/* Price */}
+                <div style={{ padding: '8px 10px', background: '#0a0f0a' }}>
+                  <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', marginBottom: 1, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Price</div>
+                  <div style={{ fontSize: 12, color: '#fff', fontWeight: 500 }}>
+                    ${(() => {
+                      const price = swapToTokenDetail?.price || swapToToken.price || 0
+                      if (price === 0) return '–'
+                      if (price < 0.00001) return price.toExponential(1)
+                      if (price < 0.01) return price.toFixed(5)
+                      if (price < 1) return price.toFixed(4)
+                      return price.toFixed(2)
+                    })()}
+                  </div>
+                </div>
+                
+                {/* 24h Change */}
+                <div style={{ padding: '8px 10px', background: '#0a0f0a' }}>
+                  <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', marginBottom: 1, textTransform: 'uppercase', letterSpacing: '0.5px' }}>24h</div>
+                  <div style={{ 
+                    fontSize: 12, 
+                    fontWeight: 500,
+                    color: (() => {
+                      const change = swapToTokenDetail?.priceChange24h || swapToToken.priceChange24h
+                      if (change === undefined) return 'rgba(255,255,255,0.4)'
+                      return change >= 0 ? '#22c55e' : '#ef4444'
+                    })()
+                  }}>
+                    {(() => {
+                      const change = swapToTokenDetail?.priceChange24h || swapToToken.priceChange24h
+                      if (change === undefined) return '–'
+                      return `${change >= 0 ? '+' : ''}${change.toFixed(1)}%`
+                    })()}
+                  </div>
+                </div>
+                
+                {/* Market Cap */}
+                <div style={{ padding: '8px 10px', background: '#0a0f0a' }}>
+                  <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', marginBottom: 1, textTransform: 'uppercase', letterSpacing: '0.5px' }}>MCap</div>
+                  <div style={{ fontSize: 12, color: '#fff', fontWeight: 500 }}>
+                    {(() => {
+                      const mcap = swapToTokenDetail?.marketCap || swapToToken.marketCap
+                      if (!mcap) return '–'
+                      if (mcap >= 1e9) return `$${(mcap / 1e9).toFixed(1)}B`
+                      if (mcap >= 1e6) return `$${(mcap / 1e6).toFixed(1)}M`
+                      if (mcap >= 1e3) return `$${(mcap / 1e3).toFixed(0)}K`
+                      return `$${mcap.toFixed(0)}`
+                    })()}
+                  </div>
+                </div>
+                
+                {/* Liquidity */}
+                <div style={{ padding: '8px 10px', background: '#0a0f0a' }}>
+                  <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', marginBottom: 1, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Liq</div>
+                  <div style={{ fontSize: 12, color: '#fff', fontWeight: 500 }}>
+                    {(() => {
+                      const liq = swapToTokenDetail?.liquidity || swapToToken.liquidity
+                      if (!liq) return '–'
+                      if (liq >= 1e9) return `$${(liq / 1e9).toFixed(1)}B`
+                      if (liq >= 1e6) return `$${(liq / 1e6).toFixed(1)}M`
+                      if (liq >= 1e3) return `$${(liq / 1e3).toFixed(0)}K`
+                      return `$${liq.toFixed(0)}`
+                    })()}
+                  </div>
+                </div>
+              </div>
+              
+              {/* Loading indicator */}
+              {loadingSwapTokenDetail === "to" && (
+                <div style={{
+                  position: 'absolute',
+                  top: 10,
+                  right: 10,
+                  width: 14,
+                  height: 14,
+                  border: '2px solid rgba(255,255,255,0.1)',
+                  borderTopColor: '#fff',
+                  borderRadius: '50%',
+                  animation: 'swapSpin 1s linear infinite'
+                }} />
+              )}
+            </div>
+          )}
+
+          {/* Swap Info Panel */}
+          {swapFromToken && swapToToken && swapQuote && (
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              borderRadius: 12,
+              padding: '12px 14px',
+              marginBottom: 16
+            }}>
+              {/* Rate */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13 }}>
+                <span style={{ color: 'rgba(255, 255, 255, 0.5)' }}>Rate</span>
+                <span style={{ color: '#fff' }}>
+                  1 {swapFromToken.symbol} ≈ {calculateRate(
+                    swapQuote.inAmount, 
+                    swapQuote.outAmount, 
+                    swapFromToken.decimals, 
+                    swapToToken?.decimals || 9
+                  ).toFixed(6)} {swapToToken.symbol}
+                </span>
+              </div>
+              
+              {/* Route */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13 }}>
+                <span style={{ color: 'rgba(255, 255, 255, 0.5)' }}>Route</span>
+                <span style={{ color: 'rgba(255, 255, 255, 0.7)' }}>{formatRoute(swapQuote.routePlan)}</span>
+              </div>
+              
+              {/* Slippage & Settings Link */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'rgba(255, 255, 255, 0.5)' }}>Slippage</span>
+                <button 
+                  onClick={() => setSwapShowSettings(true)}
+                  style={{ 
+                    background: 'none', 
+                    border: 'none', 
+                    color: 'rgba(255, 255, 255, 0.7)', 
+                    cursor: 'pointer',
+                    fontSize: 13,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4
+                  }}
+                >
+                  {getSlippageDisplay()}
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Swap Button */}
+        <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+          <button
+            disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && parseFloat(swapAmount) > swapFromToken.amount)}
+            onClick={() => setSwapConfirming(true)}
+            style={{
+              width: '100%',
+              padding: '16px',
+              background: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount) 
+                ? 'rgba(255, 255, 255, 0.9)' 
+                : 'rgba(255, 255, 255, 0.1)',
+              border: 'none',
+              borderRadius: 14,
+              color: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount) 
+                ? '#000' 
+                : 'rgba(255, 255, 255, 0.3)',
+              fontSize: 16,
+              fontWeight: 600,
+              cursor: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount) 
+                ? 'pointer' 
+                : 'not-allowed'
+            }}
+          >
+            {!swapFromToken || !swapToToken 
+              ? 'Select tokens' 
+              : !swapAmount || parseFloat(swapAmount) <= 0 
+              ? 'Enter amount' 
+              : swapFromToken && parseFloat(swapAmount) > swapFromToken.amount
+              ? 'Insufficient balance'
+              : swapLoading 
+              ? 'Loading...' 
+              : 'Review Swap'}
+          </button>
+          <p style={{ margin: '12px 0 0', fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', textAlign: 'center' }}>
+            Powered by Jupiter · Slippage: {getSlippageDisplay()}
+          </p>
         </div>
       </div>
     )
@@ -8268,7 +11888,7 @@ function IndexPopup() {
               style={{ width: 28, height: 28, objectFit: 'contain' }}
               onError={(e) => { e.currentTarget.style.display = 'none' }}
             />
-            <span style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Wallets</span>
+            <span style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>{t('wallets', lang)}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <button 
@@ -8462,7 +12082,7 @@ function IndexPopup() {
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            Add Wallet
+            {t('addWallet', lang)}
           </button>
         </div>
 
@@ -8504,7 +12124,7 @@ function IndexPopup() {
               <path d="M12 20h9"/>
               <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
             </svg>
-            Manage Wallets
+            {t('manageWallets', lang)}
           </button>
         </div>
       </div>
@@ -8574,11 +12194,11 @@ function IndexPopup() {
                     </button>
                   )}
                   <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>
-                    {addWalletView === 'menu' && 'Add Wallet'}
-                    {addWalletView === 'import-pk' && 'Import Private Key'}
-                    {addWalletView === 'import-seed' && 'Import Seed Phrase'}
-                    {addWalletView === 'create' && 'Create New Wallet'}
-                    {addWalletView === 'track' && 'Track Wallet'}
+                    {addWalletView === 'menu' && t('addWallet', lang)}
+                    {addWalletView === 'import-pk' && t('importPrivateKey', lang)}
+                    {addWalletView === 'import-seed' && t('importSeedPhrase', lang)}
+                    {addWalletView === 'create' && t('createNewWallet', lang)}
+                    {addWalletView === 'track' && t('trackWallet', lang)}
                   </span>
                 </div>
                 <button
@@ -8747,10 +12367,10 @@ function IndexPopup() {
                       </div>
                       <div style={{ flex: 1 }}>
                         <div style={{ fontSize: 14, fontWeight: 500, color: '#fff', marginBottom: 3 }}>
-                          Create New Wallet
+                          {t('createNewWallet', lang)}
                         </div>
                         <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
-                          Derive from seed phrase
+                          {t('deriveFromSeed', lang)}
                         </div>
                       </div>
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
@@ -9564,7 +13184,7 @@ function IndexPopup() {
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
               <circle cx="12" cy="12" r="3" />
             </svg>
-            <span style={{ fontSize: 10, color: '#3b82f6', fontWeight: 500 }}>Watch Only</span>
+            <span style={{ fontSize: 10, color: '#3b82f6', fontWeight: 500 }}>{t('watchOnly', lang)}</span>
           </div>
         )}
         <div style={styles.balanceLabel}>{t('totalBalance', lang)}</div>
@@ -9721,27 +13341,55 @@ function IndexPopup() {
         <div style={styles.actionButtons}>
           <button style={styles.actionButton} onClick={() => setView("receive")}>
             <div style={styles.actionIcon}>↓</div>
-            <span style={styles.actionLabel}>Receive</span>
+            <span style={styles.actionLabel}>{t('receive', lang)}</span>
           </button>
           <button style={styles.actionButton} onClick={() => setView("send")}>
             <div style={styles.actionIcon}>↑</div>
-            <span style={styles.actionLabel}>Send</span>
+            <span style={styles.actionLabel}>{t('send', lang)}</span>
           </button>
-          <button style={styles.actionButton} onClick={() => setView("swap")}>
+          <button style={styles.actionButton} onClick={async () => {
+            // Set default tokens: SOL -> ARGUS
+            const solToken = {
+              mint: "So11111111111111111111111111111111111111112",
+              symbol: "SOL",
+              name: "Solana",
+              amount: activeWallet === "master" ? balance : vaultBalance,
+              decimals: 9,
+              price: solPrice,
+              value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
+              logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+            }
+            setSwapFromToken(solToken)
+            setSwapToToken(ARGUS_TOKEN)
+            setSwapFromTokenDetail(null)
+            setSwapToTokenDetail(null)
+            setView("swap")
+            // Fetch ARGUS detail data in background
+            try {
+              const argusDetail = await fetchTokenDetailData(ARGUS_TOKEN.mint)
+              if (argusDetail) setSwapToTokenDetail(argusDetail)
+            } catch (e) { console.log('Failed to fetch ARGUS detail') }
+          }}>
             <div style={styles.actionIcon}>⇄</div>
-            <span style={styles.actionLabel}>Swap</span>
+            <span style={styles.actionLabel}>{t('swap', lang)}</span>
           </button>
-          <button style={styles.actionButton}>
+          <button style={styles.actionButton} onClick={() => {
+            // Navigate to buy view with Phantom-like selection UI
+            setBuySelectedToken(buyableTokens[0]) // Default to SOL
+            setBuyAmount("50")
+            setBuyPaymentMethod("card")
+            setView("buy")
+          }}>
             <div style={styles.actionIcon}>$</div>
-            <span style={styles.actionLabel}>Buy</span>
+            <span style={styles.actionLabel}>{t('buy', lang)}</span>
           </button>
         </div>
       )}
 
       {/* Tabs */}
       <div style={styles.tabs}>
-        <div style={activeTab === 'tokens' ? styles.tab : styles.inactiveTab} onClick={() => setActiveTab('tokens')}>Tokens</div>
-        <div style={activeTab === 'activity' ? styles.tab : styles.inactiveTab} onClick={() => setActiveTab('activity')}>Activity</div>
+        <div style={activeTab === 'tokens' ? styles.tab : styles.inactiveTab} onClick={() => setActiveTab('tokens')}>{t('tokens', lang)}</div>
+        <div style={activeTab === 'activity' ? styles.tab : styles.inactiveTab} onClick={() => setActiveTab('activity')}>{t('activity', lang)}</div>
       </div>
 
       {/* Content */}
@@ -9766,9 +13414,32 @@ function IndexPopup() {
                 <div style={styles.tokenAmount}>{((activeWallet === "vault" ? vaultBalance : balance) === 0 ? '0.00' : (activeWallet === "vault" ? vaultBalance : balance).toFixed(4))} SOL</div>
             </div>
             <div style={styles.tokenValue}>
-                <div style={styles.tokenValueText}>${((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0)).toFixed(2)}</div>
+                <div style={styles.tokenValueText}>{formatCurrency((activeWallet === "vault" ? vaultBalance : balance) * (solPrice || 0))}</div>
                 <div style={styles.tokenChange}>+0.00%</div>
             </div>
+            </div>
+
+            {/* ARGUS Token - Always visible */}
+            <div style={styles.tokenItem}>
+              <div style={styles.tokenIcon}>
+                <img 
+                  src={chrome.runtime.getURL("assets/arguslogo.png")}
+                  alt="ARGS" 
+                  style={{width: '100%', height: '100%', borderRadius: 12}} 
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                    e.currentTarget.parentElement!.innerHTML = '<div style="width:100%;height:100%;border-radius:12px;background:linear-gradient(135deg, #10b981 0%, #059669 100%);display:flex;align-items:center;justify-content:center;font-weight:600;color:#fff;font-size:12px">ARGS</div>';
+                  }}
+                />
+              </div>
+              <div style={styles.tokenInfo}>
+                <div style={styles.tokenName}>ARGUS</div>
+                <div style={styles.tokenAmount}>0.00 ARGS</div>
+              </div>
+              <div style={styles.tokenValue}>
+                <div style={styles.tokenValueText}>{formatCurrency(0)}</div>
+                <div style={styles.tokenChange}>+0.00%</div>
+              </div>
             </div>
             
             {/* SPL Tokens */}
@@ -9853,7 +13524,7 @@ function IndexPopup() {
         <div style={{ padding: 20 }}>
           {loadingTxs ? (
             <div style={{ textAlign: 'center', color: 'rgba(255, 255, 255, 0.4)', marginTop: 40 }}>
-              <div style={{ fontSize: 14, marginBottom: 16 }}>Loading transactions...</div>
+              <div style={{ fontSize: 14, marginBottom: 16 }}>{t('loadingTransactions', lang)}</div>
             </div>
           ) : transactions.length > 0 ? (
             <div>
@@ -9908,11 +13579,10 @@ function IndexPopup() {
       )}
 
       <div style={{
-          position: "absolute",
-          bottom: 8,
-          right: 12,
+          textAlign: "center",
           fontSize: "10px",
-          color: "rgba(255, 255, 255, 0.2)"
+          color: "rgba(255, 255, 255, 0.15)",
+          padding: "12px 0 8px 0"
         }}>
           V1.2.3
         </div>

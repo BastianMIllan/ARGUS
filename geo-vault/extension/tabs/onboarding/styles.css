@@ -54,7 +54,7 @@ body {
     background: rgba(15, 15, 15, 0.9);
     backdrop-filter: blur(20px);
     border-radius: 24px;
-    padding: 40px;
+    padding: 30px;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
     border: 1px solid rgba(255, 255, 255, 0.1);
     animation: fadeIn 0.3s ease;
@@ -70,18 +70,18 @@ body {
 /* Logo and Orbiting System */
 .logo {
     position: relative;
-    width: 280px;
-    height: 280px;
-    margin: 0 auto 30px;
+    width: 220px;
+    height: 220px;
+    margin: 0 auto 20px;
     display: flex;
     align-items: center;
     justify-content: center;
 }
 
 .logo-img {
-    width: 100px;
-    height: 100px;
-    border-radius: 24px;
+    width: 80px;
+    height: 80px;
+    border-radius: 20px;
     object-fit: contain;
     z-index: 10;
     position: relative;
@@ -97,17 +97,17 @@ body {
 }
 
 .orbit-ring-inner {
-    width: 180px;
-    height: 180px;
-    margin-left: -90px;
-    margin-top: -90px;
+    width: 140px;
+    height: 140px;
+    margin-left: -70px;
+    margin-top: -70px;
 }
 
 .orbit-ring-outer {
-    width: 260px;
-    height: 260px;
-    margin-left: -130px;
-    margin-top: -130px;
+    width: 200px;
+    height: 200px;
+    margin-left: -100px;
+    margin-top: -100px;
 }
 
 /* Orbiting containers */
@@ -119,44 +119,44 @@ body {
 }
 
 .orbit-inner {
-    width: 180px;
-    height: 180px;
-    margin-left: -90px;
-    margin-top: -90px;
+    width: 140px;
+    height: 140px;
+    margin-left: -70px;
+    margin-top: -70px;
     animation: orbitRotate 35s linear infinite;
 }
 
 .orbit-outer {
-    width: 260px;
-    height: 260px;
-    margin-left: -130px;
-    margin-top: -130px;
+    width: 200px;
+    height: 200px;
+    margin-left: -100px;
+    margin-top: -100px;
     animation: orbitRotate 50s linear infinite reverse;
 }
 
 /* Icons positioned at exact center of orbit line */
 .orbit-icon {
     position: absolute;
-    width: 38px;
-    height: 38px;
+    width: 32px;
+    height: 32px;
     display: flex;
     align-items: center;
     justify-content: center;
     background: rgba(20, 20, 20, 0.95);
     border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 10px;
-    font-size: 18px;
+    border-radius: 8px;
+    font-size: 14px;
 }
 
 /* SVG orbit icons */
 .orbit-icon-svg {
     position: absolute;
-    width: 38px;
-    height: 38px;
-    padding: 8px;
+    width: 32px;
+    height: 32px;
+    padding: 7px;
     background: rgba(20, 20, 20, 0.95);
     border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 10px;
+    border-radius: 8px;
     stroke: rgba(255, 255, 255, 0.8);
 }
 
@@ -164,32 +164,32 @@ body {
 .orbit-inner .orbit-icon-svg:nth-child(1) {
     top: 0;
     left: 50%;
-    margin-left: -19px;
-    margin-top: -19px;
+    margin-left: -16px;
+    margin-top: -16px;
     animation: counterRotate 35s linear infinite;
 }
 
 .orbit-inner .orbit-icon-svg:nth-child(2) {
     top: 50%;
     right: 0;
-    margin-right: -19px;
-    margin-top: -19px;
+    margin-right: -16px;
+    margin-top: -16px;
     animation: counterRotate 35s linear infinite;
 }
 
 .orbit-inner .orbit-icon-svg:nth-child(3) {
     bottom: 0;
     left: 50%;
-    margin-left: -19px;
-    margin-bottom: -19px;
+    margin-left: -16px;
+    margin-bottom: -16px;
     animation: counterRotate 35s linear infinite;
 }
 
 .orbit-inner .orbit-icon-svg:nth-child(4) {
     top: 50%;
     left: 0;
-    margin-left: -19px;
-    margin-top: -19px;
+    margin-left: -16px;
+    margin-top: -16px;
     animation: counterRotate 35s linear infinite;
 }
 
@@ -197,32 +197,32 @@ body {
 .orbit-outer .orbit-icon-svg:nth-child(1) {
     top: 0;
     left: 50%;
-    margin-left: -19px;
-    margin-top: -19px;
+    margin-left: -16px;
+    margin-top: -16px;
     animation: counterRotateReverse 50s linear infinite;
 }
 
 .orbit-outer .orbit-icon-svg:nth-child(2) {
     top: 50%;
     right: 0;
-    margin-right: -19px;
-    margin-top: -19px;
+    margin-right: -16px;
+    margin-top: -16px;
     animation: counterRotateReverse 50s linear infinite;
 }
 
 .orbit-outer .orbit-icon-svg:nth-child(3) {
     bottom: 0;
     left: 50%;
-    margin-left: -19px;
-    margin-bottom: -19px;
+    margin-left: -16px;
+    margin-bottom: -16px;
     animation: counterRotateReverse 50s linear infinite;
 }
 
 .orbit-outer .orbit-icon-svg:nth-child(4) {
     top: 50%;
     left: 0;
-    margin-left: -19px;
-    margin-top: -19px;
+    margin-left: -16px;
+    margin-top: -16px;
     animation: counterRotateReverse 50s linear infinite;
 }
 
@@ -243,50 +243,121 @@ body {
 
 h1 {
     text-align: center;
-    font-size: 28px;
-    margin-bottom: 10px;
+    font-size: 26px;
+    margin-bottom: 6px;
     font-weight: 600;
 }
 
 .subtitle {
     text-align: center;
     color: rgba(255, 255, 255, 0.5);
-    margin-bottom: 30px;
-    font-size: 14px;
+    margin-bottom: 20px;
+    font-size: 13px;
 }
 
-.features { margin-bottom: 30px; }
+.features { margin-bottom: 20px; }
 
 .feature {
     display: flex;
-    align-items: center;
-    gap: 15px;
-    padding: 16px;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
     background: rgba(255, 255, 255, 0.03);
     border-radius: 12px;
-    margin-bottom: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    margin-bottom: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    transition: all 0.2s ease;
+}
+
+.feature:hover {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+
+.feature:first-child {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
 }
 
 .feature .icon { font-size: 20px; }
 
-.feature-icon {
-    width: 24px;
-    height: 24px;
+.feature-icon-wrapper {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 8px;
     flex-shrink: 0;
-    stroke: rgba(255, 255, 255, 0.8);
+}
+
+.feature-icon {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    stroke: rgba(255, 255, 255, 0.7);
+}
+
+.feature-content {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+}
+
+.feature-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.95);
+    letter-spacing: -0.01em;
+}
+
+.feature-desc {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.5);
+    line-height: 1.35;
+}
+
+.feature-layers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+    justify-content: flex-start;
+}
+
+.layer {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 5px;
+    font-size: 9px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.75);
+    letter-spacing: 0.03em;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    transition: all 0.2s ease;
+}
+
+.layer:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.12);
 }
 
 .btn-primary, .btn-secondary {
     width: 100%;
-    padding: 16px;
+    padding: 14px;
     border: none;
-    border-radius: 16px;
-    font-size: 16px;
+    border-radius: 14px;
+    font-size: 15px;
     font-weight: 600;
     cursor: pointer;
     transition: all 0.3s ease;
-    margin-top: 12px;
+    margin-top: 8px;
 }
 
 .btn-primary {
@@ -329,6 +400,45 @@ h1 {
     outline: none;
     border-color: rgba(255, 255, 255, 0.3);
     box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.1);
+}
+
+/* Password input with toggle */
+.password-input-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.password-input-wrapper input {
+    width: 100%;
+    padding-right: 48px;
+}
+
+.password-toggle {
+    position: absolute;
+    right: 12px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.password-toggle svg {
+    width: 20px;
+    height: 20px;
+    stroke: rgba(255, 255, 255, 0.4);
+    transition: stroke 0.2s;
+}
+
+.password-toggle:hover svg {
+    stroke: rgba(255, 255, 255, 0.7);
+}
+
+.password-toggle .hidden {
+    display: none;
 }
 
 .password-strength { margin-top: 10px; }

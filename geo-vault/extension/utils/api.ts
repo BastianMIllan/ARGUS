@@ -221,3 +221,55 @@ export const CURRENCY_INFO: Record<string, { symbol: string; name: string; code:
     'Brazilian Real': { symbol: 'R$', name: 'Brazilian Real', code: 'BRL' },
     'Indian Rupee': { symbol: '₹', name: 'Indian Rupee', code: 'INR' }
 };
+
+// ==========================================
+// Voice Authentication
+// ==========================================
+
+// Enroll voice fingerprint for a wallet
+export const enrollVoiceFingerprint = async (publicKey: string, fingerprint: string) => {
+    const res = await fetch(`${API_URL}/auth/voice/enroll`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ publicKey, fingerprint })
+    });
+    
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to enroll voice");
+    return data;
+};
+
+// Get voice fingerprint for a wallet
+export const getVoiceFingerprint = async (publicKey: string) => {
+    const res = await fetch(`${API_URL}/auth/voice/${publicKey}`);
+    
+    if (!res.ok) {
+        return { hasVoice: false, fingerprint: null };
+    }
+    
+    return await res.json();
+};
+
+// Check if wallet has voice unlock enabled
+export const checkVoiceEnabled = async (publicKey: string) => {
+    const res = await fetch(`${API_URL}/auth/voice/check/${publicKey}`);
+    
+    if (!res.ok) {
+        return { enabled: false };
+    }
+    
+    return await res.json();
+};
+
+// Disable voice unlock for a wallet
+export const disableVoiceAuth = async (publicKey: string, password: string) => {
+    const res = await fetch(`${API_URL}/auth/voice/disable`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ publicKey, password })
+    });
+    
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to disable voice auth");
+    return data;
+};

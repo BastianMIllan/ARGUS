@@ -1833,6 +1833,143 @@ app.post('/auth/change-password', async (req, res) => {
     }
 });
 
+// ==========================================
+// Voice Authentication Endpoints
+// ==========================================
+
+// POST /auth/voice/enroll - Enroll voice fingerprint for a wallet
+app.post('/auth/voice/enroll', async (req, res) => {
+    const { publicKey, fingerprint } = req.body;
+    
+    if (!publicKey || !fingerprint) {
+        return res.status(400).json({ error: "Missing publicKey or fingerprint" });
+    }
+    
+    try {
+        // Check if user exists and has a password (required before voice unlock)
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: { passwordHash: true }
+        });
+        
+        if (!user) {
+            return res.status(404).json({ error: "User not found. Register wallet first." });
+        }
+        
+        if (!user.passwordHash) {
+            return res.status(400).json({ error: "Password must be set before enabling voice unlock" });
+        }
+        
+        // Save the voice fingerprint
+        await prisma.user.update({
+            where: { publicKey },
+            data: {
+                voiceEnabled: true,
+                voiceFingerprint: fingerprint,
+                voiceEnrolledAt: new Date()
+            }
+        });
+        
+        console.log(`[VOICE] Voice enrolled for ${publicKey}`);
+        res.json({ success: true, message: "Voice fingerprint enrolled successfully" });
+    } catch (e) {
+        console.error("[VOICE] Enroll Error:", e);
+        res.status(500).json({ error: "Failed to enroll voice fingerprint" });
+    }
+});
+
+// GET /auth/voice/:publicKey - Get voice fingerprint for verification
+app.get('/auth/voice/:publicKey', async (req, res) => {
+    const { publicKey } = req.params;
+    
+    if (!publicKey) {
+        return res.status(400).json({ error: "Missing publicKey" });
+    }
+    
+    try {
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: { voiceEnabled: true, voiceFingerprint: true }
+        });
+        
+        if (!user || !user.voiceEnabled || !user.voiceFingerprint) {
+            return res.status(404).json({ hasVoice: false, fingerprint: null });
+        }
+        
+        res.json({ 
+            hasVoice: true, 
+            fingerprint: user.voiceFingerprint 
+        });
+    } catch (e) {
+        console.error("[VOICE] Get Error:", e);
+        res.status(500).json({ error: "Failed to get voice fingerprint" });
+    }
+});
+
+// GET /auth/voice/check/:publicKey - Check if voice unlock is enabled
+app.get('/auth/voice/check/:publicKey', async (req, res) => {
+    const { publicKey } = req.params;
+    
+    if (!publicKey) {
+        return res.status(400).json({ error: "Missing publicKey" });
+    }
+    
+    try {
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: { voiceEnabled: true }
+        });
+        
+        res.json({ enabled: user?.voiceEnabled || false });
+    } catch (e) {
+        console.error("[VOICE] Check Error:", e);
+        res.status(500).json({ error: "Failed to check voice status" });
+    }
+});
+
+// POST /auth/voice/disable - Disable voice unlock (requires password)
+app.post('/auth/voice/disable', async (req, res) => {
+    const { publicKey, password } = req.body;
+    
+    if (!publicKey || !password) {
+        return res.status(400).json({ error: "Missing publicKey or password" });
+    }
+    
+    try {
+        // Verify password first
+        const user = await prisma.user.findUnique({
+            where: { publicKey },
+            select: { passwordHash: true }
+        });
+        
+        if (!user || !user.passwordHash) {
+            return res.status(404).json({ error: "User not found or no password set" });
+        }
+        
+        const isValid = await bcrypt.compare(password, user.passwordHash);
+        
+        if (!isValid) {
+            return res.status(401).json({ error: "Invalid password" });
+        }
+        
+        // Disable voice unlock
+        await prisma.user.update({
+            where: { publicKey },
+            data: {
+                voiceEnabled: false,
+                voiceFingerprint: null,
+                voiceEnrolledAt: null
+            }
+        });
+        
+        console.log(`[VOICE] Voice disabled for ${publicKey}`);
+        res.json({ success: true, message: "Voice unlock disabled" });
+    } catch (e) {
+        console.error("[VOICE] Disable Error:", e);
+        res.status(500).json({ error: "Failed to disable voice unlock" });
+    }
+});
+
 app.listen(PORT, () => {
     console.log(`GeoVault API running on port ${PORT}`);
 });
