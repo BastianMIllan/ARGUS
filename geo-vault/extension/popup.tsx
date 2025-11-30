@@ -1011,6 +1011,13 @@ function IndexPopup() {
           setLoadingSecuritySettings(false)
         })
       
+      // Check if voice unlock is enabled for this wallet
+      checkVoiceEnabled(editingWallet.publicKey).then(result => {
+        setVoiceUnlockEnabled(result.enabled || false)
+      }).catch(err => {
+        console.error('Failed to check voice unlock status:', err)
+      })
+      
       // Check for pending USB device selection (from when popup closed during USB picker)
       chrome.runtime.sendMessage({ type: 'GET_PENDING_USB_DEVICE' }).then(response => {
         if (response?.success && response?.data) {
@@ -1324,6 +1331,11 @@ function IndexPopup() {
         
         // Ensure user is registered (Retroactive fix for existing users)
         registerUser(kp.publicKey.toBase58()).catch(e => console.error("Background reg failed", e))
+
+        // Check voice unlock status
+        checkVoiceEnabled(kp.publicKey.toBase58()).then(result => {
+          setVoiceUnlockEnabled(result.enabled || false)
+        }).catch(e => console.error("Failed to check voice status:", e))
 
         // Check for existing vault (Recovery Mode)
         if (!multisigPda) {
@@ -13331,6 +13343,32 @@ function IndexPopup() {
               <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
               <line x1="9" y1="9" x2="9.01" y2="9"/>
               <line x1="15" y1="9" x2="15.01" y2="9"/>
+            </svg>
+          </div>
+          {/* Voice Unlock Icon (Microphone) */}
+          <div 
+            onClick={() => {
+              setEditingWallet(walletAccounts[activeAccountIndex])
+              setView("edit-wallet")
+            }}
+            style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              width: 28,
+              height: 28,
+              borderRadius: 8,
+              background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              border: voiceUnlockEnabled ? '1px solid rgba(34, 197, 94, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
             </svg>
           </div>
         </div>
