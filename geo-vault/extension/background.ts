@@ -8,6 +8,18 @@ const storage = new Storage()
 const RPC_URL = "https://api.mainnet-beta.solana.com"
 const API_URL = "https://argus-api-gpcu.onrender.com"
 
+// Enroll voice fingerprint - defined here to avoid dynamic import issues
+async function enrollVoiceFingerprintAPI(publicKey: string, fingerprint: string): Promise<any> {
+  const res = await fetch(`${API_URL}/auth/voice/enroll`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ publicKey, fingerprint })
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || "Failed to enroll voice")
+  return data
+}
+
 // Server-side password functions
 async function setServerPassword(publicKey: string, password: string): Promise<boolean> {
   try {
@@ -134,6 +146,19 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   }
 })
 
+// Forward messages to offscreen document for voice recording
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.target === 'offscreen') {
+    console.log('[Background] Forwarding to offscreen:', message.type)
+    // The offscreen document will also receive this message via its own listener
+    // We need to use a different approach - send via chrome.runtime.sendMessage
+    // but it will broadcast to all contexts including offscreen
+    
+    // Just return false to let other listeners (including offscreen) handle it
+    return false
+  }
+})
+
 // Handle messages from onboarding page
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "CHECK_WALLET_STATUS") {
@@ -239,33 +264,112 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true
   }
 
+  // Relay voice verification complete message to all extension pages (popup)
+  if (message.type === "VOICE_VERIFICATION_COMPLETE") {
+    console.log("[Background] Relaying VOICE_VERIFICATION_COMPLETE:", message)
+    // Broadcast to all extension views (popup, etc.)
+    chrome.runtime.sendMessage(message).catch(() => {
+      // Ignore errors if no listeners
+    })
+    sendResponse({ received: true })
+    return true
+  }
+
   // Voice unlock - verifies voice authentication was done client-side
   if (message.type === "UNLOCK_WALLET_VOICE") {
     (async () => {
       try {
+        console.log("[Background] UNLOCK_WALLET_VOICE received:", message)
+        
         const { walletAddress } = message
-        if (!walletAddress) {
-          sendResponse({ success: false, error: "Wallet address required" })
+        
+        // Get wallet public key from storage (stored as "publicKey" not in array)
+        const storedPublicKey = await storage.get<string>("publicKey")
+        console.log("[Background] Stored publicKey:", storedPublicKey)
+        
+        // Verify the wallet address matches
+        if (walletAddress && walletAddress !== storedPublicKey) {
+          console.error("[Background] Wallet address mismatch")
+          sendResponse({ success: false, error: "Wallet address mismatch" })
           return
         }
         
-        // Get wallet data from storage
-        const wallets = await storage.get<any[]>("wallets")
-        const wallet = wallets?.find(w => w.publicKey === walletAddress)
-        
-        if (!wallet) {
+        if (!storedPublicKey) {
+          console.error("[Background] No wallet found in storage")
           sendResponse({ success: false, error: "Wallet not found" })
           return
         }
         
         // Voice was already verified client-side, so we just unlock
-        // Set session as unlocked
-        await sessionStorage.set("walletUnlocked", true)
-        await sessionStorage.set("unlockedAt", Date.now())
+        // Set session as unlocked - use same key as password unlock
+        console.log("[Background] Setting wallet as unlocked via voice...")
+        await sessionStorage.set("locked", true) // true = unlocked (session exists)
         
+        console.log("[Background] Voice unlock successful!")
         sendResponse({ success: true })
       } catch (error: any) {
+        console.error("[Background] Voice unlock error:", error)
         sendResponse({ success: false, error: error.message || "Voice unlock failed" })
+      }
+    })()
+    return true
+  }
+
+  // Save voice fingerprint after enrollment
+  if (message.type === "SAVE_VOICE_FINGERPRINT") {
+    (async () => {
+      try {
+        console.log("[Background] SAVE_VOICE_FINGERPRINT received:", { 
+          hasFingerprint: !!message.fingerprint, 
+          publicKey: message.publicKey,
+          fingerprintLength: message.fingerprint?.length
+        })
+        
+        const { fingerprint, publicKey } = message
+        if (!fingerprint) {
+          console.error("[Background] No fingerprint provided")
+          sendResponse({ success: false, error: "Fingerprint required" })
+          return
+        }
+        
+        // Try to get wallet public key from multiple sources
+        let walletPublicKey = publicKey
+        
+        if (!walletPublicKey) {
+          // The wallet is stored as "publicKey" directly, not "wallets" array
+          walletPublicKey = await storage.get<string>("publicKey")
+          console.log("[Background] PublicKey from storage:", walletPublicKey)
+        }
+        
+        if (!walletPublicKey) {
+          // Try chrome.storage.local directly
+          const stored = await chrome.storage.local.get(['publicKey', 'wallets'])
+          console.log("[Background] Chrome storage:", stored)
+          
+          walletPublicKey = stored.publicKey
+          
+          if (!walletPublicKey && stored.wallets && Array.isArray(stored.wallets) && stored.wallets.length > 0) {
+            walletPublicKey = stored.wallets[0].publicKey
+          }
+        }
+        
+        console.log("[Background] Final wallet public key:", walletPublicKey)
+        
+        if (!walletPublicKey) {
+          console.error("[Background] No wallet public key found")
+          sendResponse({ success: false, error: "No wallet found" })
+          return
+        }
+        
+        // Save to server via API
+        console.log("[Background] Calling enrollVoiceFingerprint API...")
+        const result = await enrollVoiceFingerprintAPI(walletPublicKey, fingerprint)
+        
+        console.log("[Background] Voice fingerprint saved successfully:", result)
+        sendResponse({ success: true })
+      } catch (error: any) {
+        console.error("[Background] Failed to save voice fingerprint:", error)
+        sendResponse({ success: false, error: error.message || "Failed to save voice fingerprint" })
       }
     })()
     return true
@@ -472,6 +576,90 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ success: true })
     return true
   }
+
+  // USB Verification Complete - from usb-verify tab
+  if (message.type === "USB_VERIFY_COMPLETE") {
+    console.log("[Background] USB_VERIFY_COMPLETE received:", message)
+    
+    // Store the result for popup to retrieve when reopened
+    chrome.storage.session.set({
+      usbVerifyResult: {
+        requestId: message.requestId,
+        success: message.success,
+        error: message.error,
+        timestamp: Date.now()
+      }
+    })
+    
+    // Broadcast to any open popup
+    chrome.runtime.sendMessage({
+      type: "USB_VERIFY_RESULT",
+      requestId: message.requestId,
+      success: message.success,
+      error: message.error
+    }).catch(() => {
+      // Popup might not be open, that's fine
+    })
+    
+    // Try to reopen the popup
+    if (message.reopenPopup) {
+      chrome.action.openPopup().catch((err) => {
+        console.log("[Background] Could not auto-reopen popup:", err)
+      })
+      
+      // Also close the verify tab
+      if (sender.tab?.id) {
+        setTimeout(() => {
+          chrome.tabs.remove(sender.tab!.id!).catch(() => {})
+        }, 300)
+      }
+    }
+    
+    sendResponse({ success: true })
+    return true
+  }
+
+  // Bluetooth Verification Complete - from bluetooth-verify tab
+  if (message.type === "BLUETOOTH_VERIFY_COMPLETE") {
+    console.log("[Background] BLUETOOTH_VERIFY_COMPLETE received:", message)
+    
+    // Store the result for popup to retrieve when reopened
+    chrome.storage.session.set({
+      bluetoothVerifyResult: {
+        requestId: message.requestId,
+        success: message.success,
+        error: message.error,
+        timestamp: Date.now()
+      }
+    })
+    
+    // Broadcast to any open popup
+    chrome.runtime.sendMessage({
+      type: "BLUETOOTH_VERIFY_RESULT",
+      requestId: message.requestId,
+      success: message.success,
+      error: message.error
+    }).catch(() => {
+      // Popup might not be open, that's fine
+    })
+    
+    // Try to reopen the popup
+    if (message.reopenPopup) {
+      chrome.action.openPopup().catch((err) => {
+        console.log("[Background] Could not auto-reopen popup:", err)
+      })
+      
+      // Also close the verify tab
+      if (sender.tab?.id) {
+        setTimeout(() => {
+          chrome.tabs.remove(sender.tab!.id!).catch(() => {})
+        }, 300)
+      }
+    }
+    
+    sendResponse({ success: true })
+    return true
+  }
   
   if (message.type === "LOCK_WALLET") {
     lockWallet()
@@ -497,6 +685,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     })
     sendResponse({ success: true })
+    return true
+  }
+
+  // Open popup and close the calling tab - used by USB/Bluetooth verify pages
+  if (message.type === "OPEN_POPUP_AND_CLOSE_TAB") {
+    console.log("[Background] OPEN_POPUP_AND_CLOSE_TAB called from tab:", sender.tab?.id)
+    
+    // Close the verify tab first
+    if (sender.tab?.id) {
+      chrome.tabs.remove(sender.tab.id).catch(() => {})
+    }
+    
+    // Try to open popup
+    chrome.action.openPopup()
+      .then(() => {
+        console.log("[Background] Popup opened successfully!")
+        sendResponse({ success: true })
+      })
+      .catch((err) => {
+        console.log("[Background] Could not open popup:", err.message)
+        sendResponse({ success: false, error: err.message })
+      })
     return true
   }
 
@@ -1516,6 +1726,20 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
       timestamp: Date.now()
     }
     console.log("[Background] Stored pending Bluetooth device from external:", pendingBluetoothDevice)
+    sendResponse({ success: true })
+    return true
+  }
+  
+  if (message.type === "VOICE_ENROLLMENT_COMPLETE") {
+    // Forward to voice-auth module via internal message
+    console.log("[Background] Voice enrollment complete from external:", message.success)
+    chrome.runtime.sendMessage({
+      type: 'VOICE_ENROLLMENT_COMPLETE',
+      requestId: message.requestId,
+      success: message.success,
+      fingerprint: message.fingerprint,
+      error: message.error
+    })
     sendResponse({ success: true })
     return true
   }

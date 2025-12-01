@@ -1,8 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const sourcePath = path.join(__dirname, 'tabs');
-const destPath = path.join(__dirname, 'build', 'chrome-mv3-dev', 'tabs');
+// Copy to both dev and prod builds
+const buildTargets = ['chrome-mv3-dev', 'chrome-mv3-prod'];
 
 function copyRecursive(src, dest) {
     if (!fs.existsSync(src)) return;
@@ -10,14 +10,29 @@ function copyRecursive(src, dest) {
     const entries = fs.readdirSync(src, { withFileTypes: true });
     for (let entry of entries) {
         const srcPath = path.join(src, entry.name);
-        const destPath = path.join(dest, entry.name);
+        const destPathFull = path.join(dest, entry.name);
         if (entry.isDirectory()) {
-            copyRecursive(srcPath, destPath);
+            copyRecursive(srcPath, destPathFull);
         } else {
-            fs.copyFileSync(srcPath, destPath);
+            // Only copy .html and .js files for offscreen, skip .ts
+            if (entry.name.endsWith('.ts')) continue;
+            fs.copyFileSync(srcPath, destPathFull);
         }
     }
 }
 
-copyRecursive(sourcePath, destPath);
+for (const target of buildTargets) {
+    const buildPath = path.join(__dirname, 'build', target);
+    if (fs.existsSync(buildPath)) {
+        const tabsSource = path.join(__dirname, 'tabs');
+        const tabsDest = path.join(buildPath, 'tabs');
+        copyRecursive(tabsSource, tabsDest);
+        
+        const offscreenSource = path.join(__dirname, 'offscreen');
+        const offscreenDest = path.join(buildPath, 'offscreen');
+        copyRecursive(offscreenSource, offscreenDest);
+    }
+}
+
 console.log('? Tabs copied');
+console.log('? Offscreen copied');

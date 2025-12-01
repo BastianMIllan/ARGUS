@@ -293,6 +293,7 @@ app.post('/approve-transfer', async (req, res) => {
         }
 
         console.log(`[APPROVE] Request for Multisig: ${multisigPda}, TxIndex: ${transactionIndex}`);
+        console.log(`[APPROVE] Location: ${location.latitude}, ${location.longitude}, accuracy: ${location.accuracy || 'unknown'}m`);
         
         // 1. Retrieve Home Location and Geo Range
         const homeLocation = await prisma.user.findUnique({
@@ -303,6 +304,8 @@ app.post('/approve-transfer', async (req, res) => {
             return res.status(404).json({ error: "User not activated. Please set home location first." });
         }
 
+        console.log(`[APPROVE] Home location: ${homeLocation.latitude}, ${homeLocation.longitude}`);
+
         // 2. Calculate Distance (Haversine Formula)
         const distance = getDistanceFromLatLonInKm(
             homeLocation.latitude, homeLocation.longitude,
@@ -311,15 +314,25 @@ app.post('/approve-transfer', async (req, res) => {
 
         console.log(`[VERIFY] Distance from Home: ${distance.toFixed(3)} km`);
 
-        // 3. Enforce Geo-Fence using user's configured range
-        const MAX_DISTANCE_KM = homeLocation.geoRange || 0.5;
+        // 3. Enforce Geo-Fence using ADAPTIVE range based on accuracy
+        // If accuracy is poor (IP-based geolocation), allow larger radius
+        const userGeoRange = homeLocation.geoRange || 0.5; // User's configured range in km
+        const locationAccuracyKm = (location.accuracy || 100) / 1000; // Convert meters to km, default 100m
         
-        if (distance > MAX_DISTANCE_KM) {
-            console.log(`[DENY] User is ${distance.toFixed(3)}km away (Max: ${MAX_DISTANCE_KM}km)`);
+        // Adaptive geo-fence: max of user's setting OR the location accuracy
+        // This prevents locking users out when browser returns low-accuracy location
+        const effectiveGeoRange = Math.max(userGeoRange, locationAccuracyKm);
+        
+        console.log(`[VERIFY] User geoRange: ${userGeoRange}km, Location accuracy: ${locationAccuracyKm.toFixed(2)}km, Effective range: ${effectiveGeoRange.toFixed(2)}km`);
+        
+        if (distance > effectiveGeoRange) {
+            console.log(`[DENY] User is ${distance.toFixed(3)}km away (Max: ${effectiveGeoRange.toFixed(2)}km)`);
             return res.status(403).json({ 
-                error: `Access Denied. You are ${distance.toFixed(2)}km from home. Move within ${MAX_DISTANCE_KM < 1 ? `${(MAX_DISTANCE_KM * 1000).toFixed(0)}m` : `${MAX_DISTANCE_KM.toFixed(1)}km`} to approve.` 
+                error: `Access Denied. You are ${distance.toFixed(2)}km from home. Move within ${effectiveGeoRange < 1 ? `${(effectiveGeoRange * 1000).toFixed(0)}m` : `${effectiveGeoRange.toFixed(1)}km`} to approve.` 
             });
         }
+
+        console.log(`[APPROVE] Location verified! Distance ${distance.toFixed(3)}km within ${effectiveGeoRange.toFixed(2)}km range`);
 
         // 4. Approve the Transaction on-chain
         const multisigKey = new PublicKey(multisigPda);
@@ -1967,6 +1980,36 @@ app.post('/auth/voice/disable', async (req, res) => {
     } catch (e) {
         console.error("[VOICE] Disable Error:", e);
         res.status(500).json({ error: "Failed to disable voice unlock" });
+    }
+});
+
+// GET /debug/home-location/:publicKey - Check stored home location (DEBUG ONLY)
+app.get('/debug/home-location/:publicKey', async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({
+            where: { publicKey: req.params.publicKey },
+            select: { latitude: true, longitude: true, geoRange: true }
+        });
+        if (!user) return res.status(404).json({ error: "User not found" });
+        console.log(`[DEBUG] Home location for ${req.params.publicKey}: ${user.latitude}, ${user.longitude}`);
+        res.json(user);
+    } catch (e) {
+        res.status(500).json({ error: "Database error" });
+    }
+});
+
+// POST /debug/update-home - Update home location (DEBUG ONLY)
+app.post('/debug/update-home', async (req, res) => {
+    const { publicKey, latitude, longitude } = req.body;
+    try {
+        const updated = await prisma.user.update({
+            where: { publicKey },
+            data: { latitude, longitude }
+        });
+        console.log(`[DEBUG] Updated home for ${publicKey}: ${latitude}, ${longitude}`);
+        res.json({ success: true, latitude: updated.latitude, longitude: updated.longitude });
+    } catch (e) {
+        res.status(500).json({ error: "Database error" });
     }
 });
 

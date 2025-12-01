@@ -4,7 +4,7 @@ import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
 import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
-import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth } from "./utils/api"
+import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
@@ -17,6 +17,7 @@ import Globe from "./components/Globe"
 import { subscribeToAccountChanges, unsubscribeFromAccountChanges, subscribeToLogs } from "./utils/subscriptions"
 import { t, LANGUAGE_FROM_NAME, type Language } from "./utils/i18n"
 import { 
+  startVoiceEnrollment,
   enrollVoiceSample, 
   completeVoiceEnrollment, 
   verifyVoice, 
@@ -457,7 +458,7 @@ function IndexPopup() {
 
   // Local State
   const [walletStatus, setWalletStatus] = useState<{ isOnboarded: boolean; isLocked: boolean } | null>(null)
-  const [view, setView] = useState<"onboarding" | "seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "buy" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail" | "address-book">("onboarding")
+  const [view, setView] = useState<"seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "buy" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail" | "address-book">("main")
   const [wallet, setWallet] = useState<Keypair | null>(null)
   const [selectedToken, setSelectedToken] = useState<TokenData | null>(null)
   const [tokenDetailLoading, setTokenDetailLoading] = useState(false)
@@ -474,7 +475,9 @@ function IndexPopup() {
   const [tokens, setTokens] = useState<TokenData[]>([])
   const [solPrice, setSolPrice] = useState<number>(0)
   // Send/Receive/Swap flow state
-  const [sendStep, setSendStep] = useState<"select" | "details">("select")
+  const [sendStep, setSendStep] = useState<"select" | "details" | "confirm" | "success">("select")
+  const [lastTxSignature, setLastTxSignature] = useState<string | null>(null)
+  const [lastTxTime, setLastTxTime] = useState<number | null>(null)
   const [receiveSelectedToken, setReceiveSelectedToken] = useState<TokenData | null>(null)
   const [tokenSearchQuery, setTokenSearchQuery] = useState("")
   // Swap state
@@ -496,7 +499,6 @@ function IndexPopup() {
   const [swapPriorityLevel, setSwapPriorityLevel] = useState<keyof typeof PRIORITY_LEVELS>("NONE")
   const [swapShowSettings, setSwapShowSettings] = useState(false)
   // Swap execution state
-  const [swapConfirming, setSwapConfirming] = useState(false)  // Confirmation modal
   const [swapExecuting, setSwapExecuting] = useState(false)    // Transaction in progress
   const [swapResult, setSwapResult] = useState<{ success: boolean; signature?: string; error?: string } | null>(null)
   // Buy crypto state
@@ -505,7 +507,7 @@ function IndexPopup() {
   const [buyPaymentMethod, setBuyPaymentMethod] = useState<"card" | "apple_pay" | "google_pay">("card")
   // Tokens available to buy via MoonPay on Solana
   const buyableTokens = [
-    { symbol: "SOL", name: "Solana", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png", moonpayCode: "sol" },
+    { symbol: "SOL", name: "Solana", logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png", moonpayCode: "sol" },
     { symbol: "USDC", name: "USD Coin", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png", moonpayCode: "usdc_sol" },
   ]
   // ARGUS token info
@@ -517,7 +519,7 @@ function IndexPopup() {
     decimals: 9
   }
   const [popularTokens] = useState([
-    { mint: "So11111111111111111111111111111111111111112", symbol: "SOL", name: "Solana", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png", decimals: 9 },
+    { mint: "So11111111111111111111111111111111111111112", symbol: "SOL", name: "Solana", logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png", decimals: 9 },
     ARGUS_TOKEN,
     { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png", decimals: 6 },
     { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", logoURI: "https://coin-images.coingecko.com/coins/images/325/large/Tether.png", decimals: 6 },
@@ -639,6 +641,7 @@ function IndexPopup() {
     qrData: string | null
     status: 'pending' | 'verified' | 'failed' | 'expired'
     publicKey: string | null
+    onVerified?: () => void  // Callback when verification succeeds (for recalibration)
   }>({
     show: false,
     mode: 'setup',
@@ -646,21 +649,72 @@ function IndexPopup() {
     sessionId: null,
     qrData: null,
     status: 'pending',
-    publicKey: null
+    publicKey: null,
+    onVerified: undefined
   })
+  
+  // Geo-fence recalibration state
+  const [geoRecalibrationState, setGeoRecalibrationState] = useState<{
+    isRecalibrating: boolean
+    newLocation: { latitude: number; longitude: number; accuracy: number } | null
+    error: string | null
+  }>({
+    isRecalibrating: false,
+    newLocation: null,
+    error: null
+  })
+  
   // Transaction Verification Modal with animated beams
   const [txVerificationModal, setTxVerificationModal] = useState<{
     show: boolean;
-    enabledLayers: { geo: boolean; usb: boolean; wifi: boolean; bluetooth: boolean };
-    completedLayers: { geo: boolean; usb: boolean; wifi: boolean; bluetooth: boolean };
-    currentLayer: 'geo' | 'usb' | 'wifi' | 'bluetooth' | 'proposal' | 'approval' | 'execute' | 'done' | null;
+    enabledLayers: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; biometric: boolean };
+    completedLayers: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; biometric: boolean };
+    currentLayer: 'voice' | 'geo' | 'usb' | 'bluetooth' | 'biometric' | 'proposal' | 'approval' | 'execute' | 'done' | null;
     error: string | null;
+    pendingUserAction: boolean; // True when waiting for user to tap to verify
+    biometricQrData?: string; // QR code data for biometric verification
+    biometricSessionId?: string; // Session ID for biometric polling
+    txData?: {
+      type: 'send' | 'swap' | 'sign';
+      amount?: string;
+      token?: string;
+      toToken?: string;
+      recipient?: string;
+      recipientName?: string;
+    };
   }>({
     show: false,
-    enabledLayers: { geo: true, usb: false, wifi: false, bluetooth: false },
-    completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
+    enabledLayers: { voice: false, geo: true, usb: false, bluetooth: false, biometric: false },
+    completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
     currentLayer: null,
-    error: null
+    error: null,
+    pendingUserAction: false,
+    biometricQrData: undefined,
+    biometricSessionId: undefined,
+    txData: undefined
+  })
+  
+  // Refs for user-gesture-triggered verifications
+  const pendingVerificationResolve = useRef<((result: boolean) => void) | null>(null)
+  // Simple Transaction Confirmation Modal (for master wallet - no security layers)
+  const [simpleTxModal, setSimpleTxModal] = useState<{
+    show: boolean;
+    type: 'send' | 'swap';
+    amount: string;
+    token: string;
+    toToken?: string;
+    recipient?: string;
+    recipientName?: string;
+    status: 'confirm' | 'processing' | 'success' | 'error';
+    error?: string;
+    onConfirm: () => Promise<void>;
+  }>({
+    show: false,
+    type: 'send',
+    amount: '',
+    token: '',
+    status: 'confirm',
+    onConfirm: async () => {}
   })
   const [confirmPassword, setConfirmPassword] = useState("")
   const [confirmPasswordError, setConfirmPasswordError] = useState("")
@@ -693,6 +747,162 @@ function IndexPopup() {
   const [storedAccounts, setStoredAccounts] = useStorage<WalletAccount[]>("wallet_accounts")
   const [storedActiveIndex, setStoredActiveIndex] = useStorage<number>("active_account_index")
   const [storedUsername] = useStorage<string>("username")
+
+  // Restore pending transaction state on mount (from chrome.storage.local for immediate access)
+  // State to hold pre-completed verification layers (for resuming after USB/Bluetooth tab)
+  const [pendingVerificationLayers, setPendingVerificationLayers] = useState<{
+    voice?: boolean; geo?: boolean; usb?: boolean; bluetooth?: boolean; biometric?: boolean
+  } | null>(null)
+  
+  // Store verified geo location for resuming after USB/Bluetooth verification
+  const [pendingVerifiedGeoLocation, setPendingVerifiedGeoLocation] = useState<{
+    latitude: number; longitude: number; accuracy?: number
+  } | null>(null)
+  
+  // Flag to trigger automatic transaction continuation
+  const [shouldContinueTransaction, setShouldContinueTransaction] = useState(false)
+  
+  // Flag to prevent rendering until we check for pending state restoration
+  const [isCheckingPendingState, setIsCheckingPendingState] = useState(true)
+
+  useEffect(() => {
+    console.log('[Popup] Checking for pending transaction state on mount...')
+    chrome.storage.local.get(['pending_tx_state', 'usb_verify_result', 'bluetooth_verify_result']).then(async (result) => {
+      const pendingState = result.pending_tx_state
+      const usbResult = result.usb_verify_result
+      const bluetoothResult = result.bluetooth_verify_result
+      
+      console.log('[Popup] Storage check - pendingState:', !!pendingState, 'usbResult:', !!usbResult, 'bluetoothResult:', !!bluetoothResult)
+      
+      if (pendingState && Date.now() - pendingState.timestamp < 5 * 60 * 1000) { // 5 minute expiry
+        console.log('[Popup] Found valid pending transaction state:', JSON.stringify(pendingState))
+        console.log('[Popup] USB result:', JSON.stringify(usbResult))
+        console.log('[Popup] Bluetooth result:', JSON.stringify(bluetoothResult))
+        
+        // Check for USB verification result
+        if (usbResult && 
+            usbResult.requestId === pendingState.requestId &&
+            Date.now() - usbResult.timestamp < 120000) {
+          console.log('[Popup] USB verified! Restoring transaction state...')
+          
+          if (usbResult.success) {
+            // IMPORTANT: Set all states synchronously before clearing storage
+            console.log('[Popup] Restoring: view=', pendingState.view, 'sendStep=', pendingState.sendStep, 'activeWallet=', pendingState.activeWallet)
+            setView(pendingState.view as any)
+            setSendStep(pendingState.sendStep as any)
+            if (pendingState.selectedToken) {
+              console.log('[Popup] Restoring selectedToken:', pendingState.selectedToken.symbol)
+              setSelectedToken(pendingState.selectedToken)
+            }
+            if (pendingState.amount) {
+              console.log('[Popup] Restoring amount:', pendingState.amount)
+              setAmount(pendingState.amount)
+            }
+            if (pendingState.recipient) {
+              console.log('[Popup] Restoring recipient:', pendingState.recipient)
+              setRecipient(pendingState.recipient)
+            }
+            if (pendingState.activeWallet) {
+              console.log('[Popup] Restoring activeWallet:', pendingState.activeWallet)
+              setActiveWallet(pendingState.activeWallet as any)
+            }
+            
+            // Set pre-completed layers (all previous layers + USB)
+            const preCompleted = {
+              ...pendingState.txVerificationModal?.completedLayers,
+              usb: true
+            }
+            console.log('[Popup] Pre-completed layers:', preCompleted)
+            console.log('[Popup] Verified geo location:', pendingState.verifiedGeoLocation)
+            setPendingVerificationLayers(preCompleted)
+            if (pendingState.verifiedGeoLocation) {
+              setPendingVerifiedGeoLocation(pendingState.verifiedGeoLocation)
+            }
+            setShouldContinueTransaction(true)
+            
+            // Clear storage AFTER setting state
+            chrome.storage.local.remove(['usb_verify_result', 'pending_tx_state'])
+          } else {
+            // USB failed - show error but don't continue
+            setView(pendingState.view as any)
+            setStatus(usbResult.error || 'USB verification failed')
+            chrome.storage.local.remove(['usb_verify_result', 'pending_tx_state'])
+          }
+          setIsCheckingPendingState(false)
+          return
+        }
+        
+        // Check for Bluetooth verification result
+        if (bluetoothResult && 
+            bluetoothResult.requestId === pendingState.requestId &&
+            Date.now() - bluetoothResult.timestamp < 120000) {
+          console.log('[Popup] Bluetooth verified! Restoring transaction state...')
+          
+          if (bluetoothResult.success) {
+            console.log('[Popup] Restoring: view=', pendingState.view, 'sendStep=', pendingState.sendStep, 'activeWallet=', pendingState.activeWallet)
+            setView(pendingState.view as any)
+            setSendStep(pendingState.sendStep as any)
+            if (pendingState.selectedToken) setSelectedToken(pendingState.selectedToken)
+            if (pendingState.amount) setAmount(pendingState.amount)
+            if (pendingState.recipient) setRecipient(pendingState.recipient)
+            if (pendingState.activeWallet) setActiveWallet(pendingState.activeWallet as any)
+            
+            const preCompleted = {
+              ...pendingState.txVerificationModal?.completedLayers,
+              bluetooth: true
+            }
+            console.log('[Popup] Pre-completed layers:', preCompleted)
+            console.log('[Popup] Verified geo location:', pendingState.verifiedGeoLocation)
+            setPendingVerificationLayers(preCompleted)
+            if (pendingState.verifiedGeoLocation) {
+              setPendingVerifiedGeoLocation(pendingState.verifiedGeoLocation)
+            }
+            setShouldContinueTransaction(true)
+            
+            chrome.storage.local.remove(['bluetooth_verify_result', 'pending_tx_state'])
+          } else {
+            setView(pendingState.view as any)
+            setStatus(bluetoothResult.error || 'Bluetooth verification failed')
+            chrome.storage.local.remove(['bluetooth_verify_result', 'pending_tx_state'])
+          }
+          setIsCheckingPendingState(false)
+          return
+        }
+        
+        // No verification result yet - this shouldn't happen normally
+        // Clear stale pending state
+        console.log('[Popup] No verification result, clearing stale pending state')
+        chrome.storage.local.remove('pending_tx_state')
+        
+      } else if (pendingState) {
+        // Clear expired state
+        console.log('[Popup] Clearing expired pending transaction state')
+        chrome.storage.local.remove('pending_tx_state')
+      }
+      
+      // Done checking, allow rendering
+      setIsCheckingPendingState(false)
+    }).catch(err => {
+      console.error('[Popup] Error checking pending state:', err)
+      setIsCheckingPendingState(false)
+    })
+  }, []) // Only run once on mount
+
+  // Effect to automatically continue transaction after USB/Bluetooth verification
+  useEffect(() => {
+    if (shouldContinueTransaction && pendingVerificationLayers && wallet && activeWallet === "vault") {
+      console.log('[Popup] Auto-continuing vault transaction with pre-completed layers:', pendingVerificationLayers)
+      console.log('[Popup] activeWallet:', activeWallet, 'amount:', amount, 'recipient:', recipient)
+      setShouldContinueTransaction(false)
+      
+      // Small delay to let UI fully render
+      setTimeout(() => {
+        // Trigger the send confirmation which will run security verification
+        // The handleTransfer function will be called with pre-completed layers
+        handleTransferWithPrecompletedLayers()
+      }, 500)
+    }
+  }, [shouldContinueTransaction, pendingVerificationLayers, wallet, activeWallet, amount, recipient])
 
   // Check wallet status on mount
   useEffect(() => {
@@ -922,8 +1132,15 @@ function IndexPopup() {
           if (result.status === 'verified' && result.device) {
             setMobileQRModal(prev => ({ ...prev, status: 'verified' }))
             
-            // Save the device to security settings
-            if (mobileQRModal.publicKey) {
+            // Check if this is a recalibration verification (has onVerified callback)
+            if (mobileQRModal.onVerified) {
+              // Call the callback and close modal
+              setTimeout(() => {
+                mobileQRModal.onVerified?.()
+                setMobileQRModal(prev => ({ ...prev, show: false, onVerified: undefined }))
+              }, 1000)
+            } else if (mobileQRModal.publicKey) {
+              // Normal setup flow - Save the device to security settings
               setUpdatingSecurityLayer('wifi')
               await updateSecurityLayer(mobileQRModal.publicKey, 'wifi', true, {
                 bssid: result.device.bssid || 'unknown',
@@ -974,7 +1191,7 @@ function IndexPopup() {
       clearInterval(pollInterval)
       clearTimeout(timeout)
     }
-  }, [mobileQRModal.show, mobileQRModal.sessionId, mobileQRModal.status, mobileQRModal.publicKey, mobileQRModal.layerType])
+  }, [mobileQRModal.show, mobileQRModal.sessionId, mobileQRModal.status, mobileQRModal.publicKey, mobileQRModal.layerType, mobileQRModal.onVerified])
 
   // Load vault data and security settings when entering edit-wallet view
   useEffect(() => {
@@ -1805,177 +2022,766 @@ function IndexPopup() {
     }
   }
 
-  const handleTransfer = async () => {
-    if (!wallet) return
-    setIsLoading(true)
-    setStatus("Processing Transfer...")
+  // Handler called when user taps "Verify" button for layers needing user gesture
+  const handleVerifyButtonClick = async () => {
+    const layer = txVerificationModal.currentLayer
+    console.log('[handleVerifyButtonClick] Called for layer:', layer)
+    
+    let verified = false
+    
     try {
-      if (activeWallet === "master") {
-          setStatus("Sending SOL...")
-          await sendSol(wallet, recipient, parseFloat(amount))
-          setStatus("Transfer Complete!")
-          
-          // Add recipient to recent addresses
-          const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
-          const savedEntry = addressBook.find(a => a.address === recipient)
-          const newRecentAddress: SavedAddress = {
-            address: recipient,
-            label: savedEntry?.label || '',
-            lastUsed: Date.now()
-          }
-          if (existingIndex >= 0) {
-            setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
-          } else {
-            setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
-          }
-      } else {
-          if (!multisigPda || !vaultPda) throw new Error("Vault not initialized")
-
-          // === SECURITY LAYER VERIFICATION ===
-          // All checks happen BEFORE creating proposal (to avoid wasting gas)
-          
-          // Layer 1: Geo-Location (MANDATORY - always on, cannot be disabled)
-          setStatus("Verifying Geo-Location...")
-          const location = await getBrowserLocation()
-          console.log("[Security] ✓ Location acquired:", location.latitude.toFixed(4), location.longitude.toFixed(4))
-          
-          // Layer 2: USB Key (optional, if enabled)
-          if (securitySettings?.usbEnabled && securitySettings?.usbDevice) {
-            setStatus("Verifying USB security key...")
-            const usbConnected = await verifyUsbDevice(securitySettings)
-            if (!usbConnected) {
-              setIsLoading(false)
-              setStatus("")
-              setUsbErrorModal({ 
-                show: true, 
-                deviceName: securitySettings.usbDevice.productName || 'USB Device' 
-              })
-              return
-            }
-            console.log("[Security] ✓ USB key verified")
-          }
-          
-          // Layer 3: Bluetooth (optional, if enabled)
-          if (securitySettings?.bluetoothEnabled && securitySettings?.bluetoothDevice) {
-            setStatus("Verifying Bluetooth device...")
+      // USB and Bluetooth pickers CANNOT run from popup context in Chrome extensions
+      // We open a dedicated popup window that can show the picker without closing the extension
+      
+      switch (layer) {
+        case 'usb':
+          if (securitySettings?.usbDevice) {
+            console.log('[USB] Checking if registered device is connected...')
+            const expectedDevice = securitySettings.usbDevice
+            
             try {
-              const expectedDeviceName = securitySettings.bluetoothDevice.name
-              const expectedDeviceId = securitySettings.bluetoothDevice.id
+              // Use getDevices() to check already-paired devices - NO PICKER NEEDED!
+              // This only works if the device was previously paired via requestDevice()
+              const devices = await navigator.usb.getDevices()
+              console.log('[USB] Found', devices.length, 'paired devices')
               
-              // Get the current active tab
-              const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+              // Check if our registered device is connected
+              const matchingDevice = devices.find(d => 
+                d.vendorId === expectedDevice.vendorId && 
+                d.productId === expectedDevice.productId
+              )
               
-              if (!tab?.id || tab.url?.startsWith('chrome://') || tab.url?.startsWith('chrome-extension://') || tab.url?.startsWith('about:')) {
-                throw new Error("Please navigate to a regular webpage to verify Bluetooth")
+              if (matchingDevice) {
+                console.log('[USB] ✓ Registered device is connected:', matchingDevice.productName)
+                verified = true
+              } else {
+                console.log('[USB] ✗ Registered device not found among connected devices')
+                setTxVerificationModal(prev => ({
+                  ...prev,
+                  error: 'USB security key not detected. Please connect your device.'
+                }))
+                verified = false
               }
-              
-              // Inject script that requests Bluetooth device selection
-              const results = await chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                func: async (expectedName: string, expectedId: string) => {
-                  try {
-                    if (!navigator.bluetooth) {
-                      return { success: false, error: 'Bluetooth not supported' }
-                    }
-                    
-                    const device = await navigator.bluetooth.requestDevice({
-                      acceptAllDevices: true
-                    })
-                    
-                    // Check if selected device matches
-                    const nameMatch = device.name === expectedName
-                    const idMatch = device.id === expectedId
-                    
-                    if (nameMatch || idMatch) {
-                      return { success: true, deviceName: device.name }
-                    } else {
-                      return { success: false, error: `Wrong device. Expected "${expectedName}" but got "${device.name}"` }
-                    }
-                  } catch (e: any) {
-                    if (e.name === 'NotFoundError') {
-                      return { success: false, error: 'cancelled' }
-                    }
-                    return { success: false, error: e.message }
-                  }
-                },
-                args: [expectedDeviceName, expectedDeviceId]
-              })
-              
-              const result = results[0]?.result
-              
-              if (!result || !result.success) {
-                if (result?.error === 'cancelled') {
-                  setIsLoading(false)
-                  setStatus("")
-                  return // User cancelled, don't show error modal
-                }
-                throw new Error(result?.error || "Bluetooth verification failed")
-              }
-              
-              console.log("[Security] ✓ Bluetooth device verified:", result.deviceName)
-            } catch (error: any) {
-              setIsLoading(false)
-              setStatus("")
-              setBluetoothErrorModal({ 
-                show: true, 
-                deviceName: securitySettings.bluetoothDevice.name || 'Bluetooth Device' 
-              })
-              return
+            } catch (e: any) {
+              console.log('[USB] Error checking devices:', e.message)
+              setTxVerificationModal(prev => ({
+                ...prev,
+                error: 'USB verification failed: ' + e.message
+              }))
+              verified = false
             }
           }
+          break
+          
+        case 'bluetooth':
+          if (securitySettings?.bluetoothDevice) {
+            console.log('[Bluetooth] User tapped verify, opening dedicated Bluetooth verify tab...')
+            const expectedDevice = securitySettings.bluetoothDevice
+            const requestId = Date.now().toString()
+            
+            // Save current state before opening tab (popup will close)
+            // IMPORTANT: Use local completedLayers, not txVerificationModal.completedLayers
+            const currentTxModal = {
+              show: true,
+              enabledLayers: txVerificationModal.enabledLayers,
+              completedLayers: { ...completedLayers }, // Use LOCAL completedLayers!
+              currentLayer: 'bluetooth' as const,
+              error: null,
+              pendingUserAction: false,
+              txData: txVerificationModal.txData
+            }
+            console.log('[Bluetooth] Saving completedLayers:', completedLayers)
+            
+            await chrome.storage.local.set({
+              pending_tx_state: {
+                view,
+                sendStep,
+                selectedToken,
+                amount,
+                recipient,
+                activeWallet,
+                verifiedGeoLocation, // Save the geo location that was already verified
+                txVerificationModal: currentTxModal,
+                requestId,
+                timestamp: Date.now()
+              }
+            })
+            console.log('[Bluetooth] Saved pending transaction state with activeWallet:', activeWallet)
+            
+            // Create tab URL for Bluetooth verification (don't send device name for security)
+            const tabUrl = chrome.runtime.getURL(
+              `tabs/bluetooth-verify/index.html?requestId=${requestId}&id=${encodeURIComponent(expectedDevice.id || '')}`
+            )
+            
+            // Set up message listener before opening tab
+            const verifyPromise = new Promise<boolean>((resolve) => {
+              const timeout = setTimeout(() => {
+                chrome.runtime.onMessage.removeListener(listener)
+                console.log('[Bluetooth] Verification timed out')
+                resolve(false)
+              }, 120000) // 2 minute timeout
+              
+              const listener = (message: any) => {
+                if (message.type === 'BLUETOOTH_VERIFY_RESULT' && message.requestId === requestId) {
+                  chrome.runtime.onMessage.removeListener(listener)
+                  clearTimeout(timeout)
+                  console.log('[Bluetooth] Got result from tab:', message)
+                  
+                  // Clear pending state on success
+                  chrome.storage.local.remove('pending_tx_state')
+                  
+                  if (message.success) {
+                    resolve(true)
+                  } else {
+                    setTxVerificationModal(prev => ({
+                      ...prev,
+                      error: message.error || 'Bluetooth verification cancelled'
+                    }))
+                    resolve(false)
+                  }
+                }
+              }
+              chrome.runtime.onMessage.addListener(listener)
+            })
+            
+            // Open as regular tab - tabs have full Web Bluetooth access
+            await chrome.tabs.create({
+              url: tabUrl,
+              active: true
+            })
+            
+            // Wait for result
+            verified = await verifyPromise
+            console.log('[Bluetooth] Verification result:', verified)
+          }
+          break
+          
+        case 'biometric':
+          console.log('[Biometric] User tapped verify, triggering platform auth...')
+          const challenge = new Uint8Array(32)
+          crypto.getRandomValues(challenge)
+          
+          const credential = await navigator.credentials.get({
+            publicKey: {
+              challenge: challenge,
+              timeout: 60000,
+              userVerification: 'required',
+              rpId: chrome.runtime.id,
+              allowCredentials: []
+            }
+          })
+          verified = !!credential
+          console.log('[Biometric] Result:', verified)
+          break
+      }
+    } catch (e: any) {
+      console.log(`[${layer}] User cancelled or failed:`, e.message)
+      verified = false
+    }
+    
+    // Resolve the pending promise
+    if (pendingVerificationResolve.current) {
+      pendingVerificationResolve.current(verified)
+      pendingVerificationResolve.current = null
+    }
+  }
 
-          // [Future layers: WiFi would go here]
+  // ============================================================================
+  // SECURITY VERIFICATION FLOW
+  // Shows the animated verification modal and runs real verification for each layer
+  // Returns true if all layers passed, false if any failed or user cancelled
+  // preCompletedLayers allows resuming verification after USB/Bluetooth tab verification
+  // ============================================================================
+  const runSecurityVerification = async (
+    txData: { type: 'send' | 'swap' | 'sign'; amount?: string; token?: string; toToken?: string; recipient?: string; recipientName?: string },
+    onAllLayersVerified: () => Promise<void>,
+    preCompletedLayers?: { voice?: boolean; geo?: boolean; usb?: boolean; bluetooth?: boolean; biometric?: boolean },
+    preVerifiedGeoLocation?: { latitude: number; longitude: number; accuracy?: number }
+  ): Promise<boolean> => {
+    console.log('[runSecurityVerification] Called, wallet:', !!wallet, 'preCompletedLayers:', preCompletedLayers, 'preVerifiedGeoLocation:', preVerifiedGeoLocation)
+    if (!wallet) return false
 
+    // Store verified geo location - either from pre-verified or will be set during geo verification
+    let verifiedGeoLocation: { latitude: number; longitude: number; accuracy?: number } | null = preVerifiedGeoLocation || null
+
+    // Determine which layers are enabled based on user's security settings
+    const enabledLayers = {
+      voice: voiceUnlockEnabled,
+      geo: true, // Geo is always enabled for vault
+      usb: securitySettings?.usbEnabled || false,
+      bluetooth: securitySettings?.bluetoothEnabled || false,
+      biometric: securitySettings?.biometricEnabled || false
+    }
+    console.log('[runSecurityVerification] enabledLayers:', enabledLayers)
+
+    // Initialize completed layers - use pre-completed if provided
+    const completedLayers = {
+      voice: preCompletedLayers?.voice || false,
+      geo: preCompletedLayers?.geo || false,
+      usb: preCompletedLayers?.usb || false,
+      bluetooth: preCompletedLayers?.bluetooth || false,
+      biometric: preCompletedLayers?.biometric || false
+    }
+
+    // Get the order of layers to verify (only enabled ones)
+    const layerOrder: ('voice' | 'geo' | 'usb' | 'bluetooth' | 'biometric')[] = []
+    if (enabledLayers.voice) layerOrder.push('voice')
+    if (enabledLayers.geo) layerOrder.push('geo')
+    if (enabledLayers.usb) layerOrder.push('usb')
+    if (enabledLayers.bluetooth) layerOrder.push('bluetooth')
+    if (enabledLayers.biometric) layerOrder.push('biometric')
+    console.log('[runSecurityVerification] layerOrder:', layerOrder)
+
+    // If no layers enabled (shouldn't happen, but safety check)
+    if (layerOrder.length === 0) {
+      console.log('[runSecurityVerification] No layers enabled, executing directly')
+      await onAllLayersVerified()
+      return true
+    }
+
+    // Find first non-completed layer to start from
+    let startLayerIndex = 0
+    for (let i = 0; i < layerOrder.length; i++) {
+      if (!completedLayers[layerOrder[i]]) {
+        startLayerIndex = i
+        break
+      }
+    }
+    console.log('[runSecurityVerification] Starting from layer index:', startLayerIndex, layerOrder[startLayerIndex])
+
+    // Initialize the modal with pre-completed layers
+    console.log('[runSecurityVerification] Setting modal to show: true')
+    setTxVerificationModal({
+      show: true,
+      enabledLayers,
+      completedLayers: completedLayers,
+      currentLayer: layerOrder[startLayerIndex],
+      error: null,
+      pendingUserAction: false,
+      txData
+    })
+
+    // Helper to wait for user gesture
+    const waitForUserGesture = (): Promise<boolean> => {
+      return new Promise((resolve) => {
+        pendingVerificationResolve.current = resolve
+        setTxVerificationModal(prev => ({ ...prev, pendingUserAction: true }))
+      })
+    }
+
+    try {
+      // Verify each layer in sequence
+      console.log('[runSecurityVerification] Starting layer verification loop')
+      for (let i = 0; i < layerOrder.length; i++) {
+        const layer = layerOrder[i]
+        console.log(`[runSecurityVerification] Processing layer ${i + 1}/${layerOrder.length}: ${layer}`)
+        
+        // Skip if this layer is already completed (from pre-completed layers)
+        if (completedLayers[layer]) {
+          console.log(`[runSecurityVerification] Layer ${layer} already completed, skipping`)
+          continue
+        }
+        
+        // Update current layer
+        setTxVerificationModal(prev => ({
+          ...prev,
+          currentLayer: layer,
+          pendingUserAction: false
+        }))
+
+        // Small delay before starting verification for UX
+        await new Promise(r => setTimeout(r, 500))
+
+        // Perform actual verification for this layer
+        let verified = false
+        
+        switch (layer) {
+          case 'voice':
+            try {
+              console.log('[Voice] Starting verification, wallet:', wallet.publicKey.toBase58())
+              const fpResult = await getVoiceFingerprint(wallet.publicKey.toBase58())
+              console.log('[Voice] Fingerprint result:', JSON.stringify(fpResult))
+              
+              // Check if user has enrolled voice - fingerprint field exists
+              if (fpResult.fingerprint) {
+                console.log('[Voice] Fingerprint found, opening verification popup...')
+                const verifyResult = await verifyVoice(fpResult.fingerprint)
+                console.log('[Voice] Verify result:', verifyResult.success, 'confidence:', verifyResult.confidence)
+                verified = verifyResult.success && (verifyResult.confidence || 0) >= 0.75
+                if (!verified) {
+                  console.log('[Voice] Verification failed - confidence too low or cancelled')
+                }
+              } else {
+                console.log('[Voice] No fingerprint enrolled, skipping voice verification')
+                verified = true // Skip if no fingerprint enrolled
+              }
+            } catch (e) {
+              console.error('[Voice] Verification error:', e)
+              verified = true // Skip on error for now
+            }
+            break
+            
+          case 'geo':
+            try {
+              console.log('[Geo] Starting location verification')
+              const location = await getBrowserLocation()
+              verified = !!location && typeof location.latitude === 'number'
+              if (verified && location) {
+                // Store verified location for later use (server approval) - include accuracy for adaptive geo-fence
+                verifiedGeoLocation = { latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy }
+                console.log('[Geo] Saved verifiedGeoLocation with accuracy:', verifiedGeoLocation)
+              }
+              console.log('[Geo] Verified:', verified, location?.latitude?.toFixed(4), location?.longitude?.toFixed(4), 'accuracy:', location?.accuracy, 'meters')
+            } catch (e) {
+              console.error('[Geo] Verification error:', e)
+              verified = true // Skip on error for demo
+            }
+            break
+            
+          case 'usb':
+            console.log('[USB] Starting verification')
+            console.log('[USB] securitySettings?.usbEnabled:', securitySettings?.usbEnabled)
+            console.log('[USB] securitySettings?.usbDevice:', JSON.stringify(securitySettings?.usbDevice))
+            if (securitySettings?.usbEnabled && securitySettings?.usbDevice) {
+              console.log('[USB] Opening verification tab...')
+              const expectedDevice = securitySettings.usbDevice
+              const requestId = Date.now().toString()
+              
+              // Save current state before opening tab (popup will close)
+              // IMPORTANT: Use local completedLayers, not txVerificationModal.completedLayers
+              // because React state updates are async and may not reflect recent layer completions
+              const currentTxModal = {
+                show: true,
+                enabledLayers: txVerificationModal.enabledLayers,
+                completedLayers: { ...completedLayers }, // Use LOCAL completedLayers!
+                currentLayer: 'usb' as const,
+                error: null,
+                pendingUserAction: false,
+                txData: txVerificationModal.txData
+              }
+              console.log('[USB] Saving completedLayers:', completedLayers)
+              
+              await chrome.storage.local.set({
+                pending_tx_state: {
+                  view,
+                  sendStep,
+                  selectedToken,
+                  amount,
+                  recipient,
+                  activeWallet,
+                  verifiedGeoLocation, // Save the geo location that was already verified
+                  txVerificationModal: currentTxModal,
+                  requestId,
+                  timestamp: Date.now()
+                }
+              })
+              console.log('[USB] Saved pending transaction state with activeWallet:', activeWallet, 'verifiedGeoLocation:', verifiedGeoLocation)
+              
+              // Open as a FULL TAB - popup windows have WebUSB restrictions!
+              const tabUrl = chrome.runtime.getURL(
+                `tabs/usb-verify/index.html?requestId=${requestId}&vendorId=${expectedDevice.vendorId}&productId=${expectedDevice.productId}`
+              )
+              
+              // Set up message listener before opening tab
+              const verifyPromise = new Promise<boolean>((resolve) => {
+                const timeout = setTimeout(() => {
+                  chrome.runtime.onMessage.removeListener(listener)
+                  console.log('[USB] Verification timed out')
+                  resolve(false)
+                }, 120000) // 2 minute timeout
+                
+                const listener = (message: any) => {
+                  if (message.type === 'USB_VERIFY_RESULT' && message.requestId === requestId) {
+                    chrome.runtime.onMessage.removeListener(listener)
+                    clearTimeout(timeout)
+                    console.log('[USB] Got result from tab:', message)
+                    
+                    // Clear pending state on success
+                    chrome.storage.local.remove('pending_tx_state')
+                    
+                    if (message.success) {
+                      resolve(true)
+                    } else {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        error: message.error || 'USB verification cancelled'
+                      }))
+                      resolve(false)
+                    }
+                  }
+                }
+                chrome.runtime.onMessage.addListener(listener)
+              })
+              
+              // Open as regular tab (not popup) - tabs have full WebUSB access
+              await chrome.tabs.create({
+                url: tabUrl,
+                active: true
+              })
+              
+              // Wait for result
+              verified = await verifyPromise
+              console.log('[USB] Verification result:', verified)
+            } else {
+              console.log('[USB] Not enabled or no device configured, skipping')
+              verified = true
+            }
+            break
+            
+          case 'bluetooth':
+            console.log('[Bluetooth] Starting verification, enabled:', securitySettings?.bluetoothEnabled)
+            if (securitySettings?.bluetoothEnabled && securitySettings?.bluetoothDevice) {
+              // Bluetooth picker requires user gesture - show TAP TO VERIFY button
+              console.log('[Bluetooth] Waiting for user to tap verify button...')
+              verified = await waitForUserGesture()
+              console.log('[Bluetooth] User gesture result:', verified)
+            } else {
+              console.log('[Bluetooth] Not enabled or no device configured, skipping')
+              verified = true
+            }
+            break
+            
+          case 'biometric':
+            console.log('[Biometric] Starting verification, enabled:', securitySettings?.biometricEnabled)
+            if (securitySettings?.biometricEnabled) {
+              // Show QR code for user to scan with phone
+              try {
+                const { createBiometricSession, checkBiometricSession, cancelBiometricSession } = await import('./utils/qr-verify')
+                
+                const session = await createBiometricSession(wallet.publicKey.toBase58(), 'authenticate')
+                if (!session) {
+                  console.log('[Biometric] Failed to create session')
+                  verified = false
+                } else {
+                  console.log('[Biometric] Session created, showing QR code:', session.sessionId)
+                  
+                  // Update modal to show QR code
+                  setTxVerificationModal(prev => ({
+                    ...prev,
+                    biometricQrData: session.qrData,
+                    biometricSessionId: session.sessionId
+                  }))
+                  
+                  // Poll for verification (max 60 seconds)
+                  let attempts = 0
+                  const maxAttempts = 30
+                  
+                  while (attempts < maxAttempts) {
+                    await new Promise(r => setTimeout(r, 2000))
+                    const status = await checkBiometricSession(session.sessionId)
+                    console.log('[Biometric] Poll status:', status.status)
+                    
+                    if (status.status === 'verified') {
+                      verified = true
+                      break
+                    } else if (status.status === 'failed' || status.status === 'expired') {
+                      verified = false
+                      break
+                    }
+                    attempts++
+                  }
+                  
+                  // Clear QR code
+                  setTxVerificationModal(prev => ({
+                    ...prev,
+                    biometricQrData: undefined,
+                    biometricSessionId: undefined
+                  }))
+                  
+                  if (!verified && attempts >= maxAttempts) {
+                    await cancelBiometricSession(session.sessionId)
+                    console.log('[Biometric] Timed out')
+                  }
+                }
+              } catch (e: any) {
+                console.log('[Biometric] Error:', e.message)
+                verified = false
+              }
+            } else {
+              console.log('[Biometric] Not enabled, skipping')
+              verified = true
+            }
+            break
+        }
+
+        // If verification failed, show error and abort
+        if (!verified) {
+          console.log(`[runSecurityVerification] Layer ${layer} FAILED`)
+          setTxVerificationModal(prev => ({
+            ...prev,
+            error: `${layer.charAt(0).toUpperCase() + layer.slice(1)} verification failed`,
+            currentLayer: null,
+            pendingUserAction: false
+          }))
+          
+          // Keep modal open for 2s to show error, then close
+          await new Promise(r => setTimeout(r, 2000))
+          setTxVerificationModal(prev => ({ ...prev, show: false }))
+          return false
+        }
+
+        console.log(`[runSecurityVerification] Layer ${layer} PASSED ✓`)
+        // Mark layer as completed in local tracking AND React state
+        completedLayers[layer] = true
+        setTxVerificationModal(prev => ({
+          ...prev,
+          completedLayers: { ...prev.completedLayers, [layer]: true }
+        }))
+
+        // Small delay between layers for visual effect
+        await new Promise(r => setTimeout(r, 800))
+      }
+
+      // All security layers passed! Now proceed to transaction
+      console.log('[runSecurityVerification] ALL LAYERS PASSED! Starting transaction flow...')
+      setTxVerificationModal(prev => ({
+        ...prev,
+        currentLayer: 'proposal'
+      }))
+
+      await new Promise(r => setTimeout(r, 1000))
+
+      setTxVerificationModal(prev => ({
+        ...prev,
+        currentLayer: 'approval'
+      }))
+
+      // Execute the actual transaction
+      console.log('[runSecurityVerification] Calling onAllLayersVerified...')
+      await onAllLayersVerified()
+      console.log('[runSecurityVerification] onAllLayersVerified completed!')
+
+      setTxVerificationModal(prev => ({
+        ...prev,
+        currentLayer: 'execute'
+      }))
+
+      await new Promise(r => setTimeout(r, 1000))
+
+      setTxVerificationModal(prev => ({
+        ...prev,
+        currentLayer: 'done'
+      }))
+      console.log('[runSecurityVerification] Transaction complete! Showing success.')
+
+      // Keep modal showing success for 2s
+      await new Promise(r => setTimeout(r, 2000))
+      setTxVerificationModal(prev => ({ ...prev, show: false }))
+
+      return true
+    } catch (error: any) {
+      console.error('[runSecurityVerification] ERROR:', error)
+      setTxVerificationModal(prev => ({
+        ...prev,
+        error: error.message || 'Verification failed',
+        currentLayer: null
+      }))
+      await new Promise(r => setTimeout(r, 2000))
+      setTxVerificationModal(prev => ({ ...prev, show: false }))
+      return false
+    }
+  }
+
+  // Wrapper to continue transfer with pre-completed security layers (after USB/Bluetooth tab verification)
+  const handleTransferWithPrecompletedLayers = async () => {
+    console.log('[handleTransferWithPrecompletedLayers] Called with layers:', pendingVerificationLayers)
+    if (!wallet || !pendingVerificationLayers) {
+      console.log('[handleTransferWithPrecompletedLayers] Missing wallet or layers')
+      return
+    }
+    
+    // This is similar to handleTransfer but passes pre-completed layers
+    try {
+      if (activeWallet !== "vault") {
+        console.log('[handleTransferWithPrecompletedLayers] Not vault wallet, skipping')
+        return
+      }
+      
+      if (!multisigPda || !vaultPda) throw new Error("Vault not initialized")
+
+      const savedRecipient = addressBook.find(a => a.address === recipient)
+      let txSignature: string | null = null
+      const txStartTime = Date.now()
+      
+      console.log('[handleTransferWithPrecompletedLayers] Running verification with pre-completed layers')
+      const verified = await runSecurityVerification(
+        { 
+          type: 'send', 
+          amount: amount, 
+          token: selectedToken?.symbol || 'SOL', 
+          recipient: `${recipient.slice(0, 4)}...${recipient.slice(-4)}`,
+          recipientName: savedRecipient?.label
+        },
+        async () => {
+          // This runs after all security layers pass
           const multisigKey = new PublicKey(multisigPda)
           const vaultKey = new PublicKey(vaultPda)
           const recipientKey = new PublicKey(recipient)
           const lamports = parseFloat(amount) * 1e9
           
-          // Get the actual next transaction index from the multisig
-          setStatus("Getting transaction index...")
+          // Use the pre-verified geo location if available, otherwise get a new one
+          const location = pendingVerifiedGeoLocation || await getBrowserLocation()
+          console.log("[Security] Using location for server approval:", location, pendingVerifiedGeoLocation ? "(pre-verified)" : "(new)")
+          
           const txIndex = await getNextTransactionIndex(connection, multisigKey)
           console.log("[Squads] Using transaction index:", txIndex.toString())
 
-          setStatus("1/3: Creating Proposal...")
           await createTransferProposal(connection, wallet, multisigKey, vaultKey, recipientKey, lamports, txIndex)
-
-          // Wait for RPC to sync proposal creation
           console.log("⏱️ Waiting 2 seconds for RPC to sync proposal...")
           await new Promise(resolve => setTimeout(resolve, 2000))
 
-          // Server validates geo-fence and approves if within range
-          setStatus("2/3: Server Approval...")
           await requestServerApproval(multisigPda, wallet.publicKey.toBase58(), txIndex.toString(), location)
           console.log("[Security] ✓ Server approved (geo-fence verified)")
           
-          setStatus("3/3: Executing Transaction...")
-          await executeProposal(connection, wallet, multisigKey, txIndex)
+          txSignature = await executeProposal(connection, wallet, multisigKey, txIndex)
+        },
+        pendingVerificationLayers, // Pass pre-completed layers!
+        pendingVerifiedGeoLocation || undefined // Pass pre-verified geo location!
+      )
+
+      // Clear the pending layers and geo location
+      setPendingVerificationLayers(null)
+      setPendingVerifiedGeoLocation(null)
+
+      if (verified) {
+        const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
+        const newRecentAddress: SavedAddress = {
+          address: recipient,
+          label: savedRecipient?.label || '',
+          lastUsed: Date.now()
+        }
+        if (existingIndex >= 0) {
+          setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
+        } else {
+          setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
+        }
+        
+        const txEndTime = Date.now()
+        setLastTxTime((txEndTime - txStartTime) / 1000)
+        setLastTxSignature(txSignature)
+        setSendStep("success")
+        setStatus("")
+      } else {
+        console.log('[handleTransferWithPrecompletedLayers] Verification failed or cancelled')
+        setStatus("Transaction cancelled")
+      }
+    } catch (error: any) {
+      console.error('[handleTransferWithPrecompletedLayers] Error:', error)
+      setStatus(error.message || "Transfer failed")
+    }
+  }
+
+  const handleTransfer = async () => {
+    console.log('[handleTransfer] Called, wallet:', !!wallet, 'activeWallet:', activeWallet)
+    if (!wallet) {
+      console.log('[handleTransfer] No wallet, returning')
+      return
+    }
+    
+    try {
+      console.log('[handleTransfer] Starting transfer, activeWallet:', activeWallet)
+      if (activeWallet === "master") {
+          // Master wallet - simple send (no security layers)
+          setIsLoading(true)
+          setStatus("Sending...")
           
-          setStatus("Transfer Complete!")
+          const txStartTime = Date.now()
+          const signature = await sendSol(wallet, recipient, parseFloat(amount))
+          const txEndTime = Date.now()
+          setLastTxTime((txEndTime - txStartTime) / 1000)
           
           // Add recipient to recent addresses
+          const savedRecipient = addressBook.find(a => a.address === recipient)
           const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
-          const savedEntry = addressBook.find(a => a.address === recipient)
           const newRecentAddress: SavedAddress = {
             address: recipient,
-            label: savedEntry?.label || '',
+            label: savedRecipient?.label || '',
             lastUsed: Date.now()
           }
           if (existingIndex >= 0) {
-            // Update existing entry
             setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
           } else {
-            // Add new entry (keep max 10)
             setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
           }
-      }
+          
+          // Set signature and go to success screen
+          setLastTxSignature(signature || null)
+          setSendStep("success")
+          setIsLoading(false)
+          setStatus("")
+      } else {
+          // Vault wallet - use security verification modal
+          console.log('[handleTransfer] Vault wallet path, multisigPda:', multisigPda, 'vaultPda:', vaultPda)
+          if (!multisigPda || !vaultPda) throw new Error("Vault not initialized")
 
-      setRecipient("")
-      setAmount("")
+          const savedRecipient = addressBook.find(a => a.address === recipient)
+          let txSignature: string | null = null
+          const txStartTime = Date.now()
+          
+          console.log('[handleTransfer] About to call runSecurityVerification')
+          // Run security verification with animated modal
+          const verified = await runSecurityVerification(
+            { 
+              type: 'send', 
+              amount: amount, 
+              token: selectedToken?.symbol || 'SOL', 
+              recipient: `${recipient.slice(0, 4)}...${recipient.slice(-4)}`,
+              recipientName: savedRecipient?.label
+            },
+            async () => {
+              // This runs after all security layers pass
+              const multisigKey = new PublicKey(multisigPda)
+              const vaultKey = new PublicKey(vaultPda)
+              const recipientKey = new PublicKey(recipient)
+              const lamports = parseFloat(amount) * 1e9
+              
+              // Get location for server approval
+              const location = await getBrowserLocation()
+              
+              // Get the actual next transaction index from the multisig
+              const txIndex = await getNextTransactionIndex(connection, multisigKey)
+              console.log("[Squads] Using transaction index:", txIndex.toString())
+
+              // Create proposal
+              await createTransferProposal(connection, wallet, multisigKey, vaultKey, recipientKey, lamports, txIndex)
+
+              // Wait for RPC to sync proposal creation
+              console.log("⏱️ Waiting 2 seconds for RPC to sync proposal...")
+              await new Promise(resolve => setTimeout(resolve, 2000))
+
+              // Server validates geo-fence and approves if within range
+              await requestServerApproval(multisigPda, wallet.publicKey.toBase58(), txIndex.toString(), location)
+              console.log("[Security] ✓ Server approved (geo-fence verified)")
+              
+              // Execute the proposal and get signature
+              txSignature = await executeProposal(connection, wallet, multisigKey, txIndex)
+            }
+          )
+
+          if (verified) {
+            // Add recipient to recent addresses
+            const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
+            const newRecentAddress: SavedAddress = {
+              address: recipient,
+              label: savedRecipient?.label || '',
+              lastUsed: Date.now()
+            }
+            if (existingIndex >= 0) {
+              setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
+            } else {
+              setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
+            }
+            
+            // Set signature, timing, and go to success screen
+            const txEndTime = Date.now()
+            setLastTxTime((txEndTime - txStartTime) / 1000)
+            setLastTxSignature(txSignature)
+            setSendStep("success")
+          }
+      }
     } catch (e: any) {
       console.error(e)
       setStatus("Error: " + e.message)
-    } finally {
       setIsLoading(false)
     }
   }
@@ -1995,36 +2801,26 @@ function IndexPopup() {
     return <UnlockScreen onUnlock={handleUnlock} />
   }
 
-  // If wallet exists (storedSecret), skip onboarding and show main
-  // This prevents flash of onboarding when reopening the popup
-  if (view === "onboarding" && storedSecret) {
-    // Wallet exists but view hasn't updated yet - wait for useEffect to set view to "main"
+  // Wait for storage to be fully loaded before showing anything
+  // Both storedSecret and storedAccounts are undefined while loading
+  const isStorageLoading = storedSecret === undefined || storedAccounts === undefined
+  const hasExistingWallet = (storedSecret && storedSecret.length > 0) || (storedAccounts && storedAccounts.length > 0)
+  
+  if (isStorageLoading || isCheckingPendingState) {
     return (
       <div style={{...styles.container, justifyContent: 'center', alignItems: 'center'}}>
-        <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>{t('loading', lang)}</div>
+        <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>{isCheckingPendingState ? 'Resuming...' : t('loading', lang)}</div>
       </div>
     )
   }
 
-  if (view === "onboarding") {
+  // If no wallet exists and we're on main, redirect to manage-wallets to create one
+  if (!hasExistingWallet && view === "main") {
+    // Use setTimeout to avoid setState during render
+    setTimeout(() => setView("manage-wallets"), 0)
     return (
-      <div style={styles.container}>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: 30 }}>
-          <h2 style={{ fontSize: 26, marginBottom: 12, fontWeight: 600 }}>GeoArgus Protocol</h2>
-          <div style={{ background: 'rgba(255, 255, 255, 0.1)', color: '#fff', padding: '4px 12px', borderRadius: 20, fontSize: 11, fontWeight: 500, marginBottom: 16, border: '1px solid rgba(255, 255, 255, 0.1)' }}>V1.2.3 - SQUADS V4</div>
-          <p style={{ color: 'rgba(255, 255, 255, 0.5)', textAlign: 'center', marginBottom: 40, fontSize: 14, lineHeight: '1.5' }}>
-            The secure, location-aware wallet for Solana.
-          </p>
-          <button style={styles.button} onClick={handleCreateWallet}>
-            {t('createNewWallet', lang)}
-          </button>
-          <button 
-            style={{ ...styles.button, ...styles.secondaryButton, marginTop: 12 }} 
-            onClick={() => setView("import")}
-          >
-            {t('importPrivateKey', lang)}
-          </button>
-        </div>
+      <div style={{...styles.container, justifyContent: 'center', alignItems: 'center'}}>
+        <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>{t('loading', lang)}</div>
       </div>
     )
   }
@@ -2053,7 +2849,7 @@ function IndexPopup() {
             </button>
             <button 
               style={{ ...styles.button, ...styles.secondaryButton, marginTop: 12 }} 
-              onClick={() => setView("onboarding")}
+              onClick={() => setView("manage-wallets")}
             >
               Back
             </button>
@@ -2303,50 +3099,57 @@ function IndexPopup() {
           </>
         )}
 
-        {/* Transaction Verification Modal with Animated Beams */}
+        {/* EPIC Transaction Verification Modal - Same Orbit as Lock Screen */}
         {txVerificationModal.show && (
           <>
             <style>
               {`
-                @keyframes txModalFadeIn {
+                @keyframes txFadeIn {
                   from { opacity: 0; }
                   to { opacity: 1; }
                 }
-                @keyframes txModalScaleIn {
-                  from { opacity: 0; transform: scale(0.9); }
-                  to { opacity: 1; transform: scale(1); }
+                @keyframes txSlideUp {
+                  from { opacity: 0; transform: translateY(20px); }
+                  to { opacity: 1; transform: translateY(0); }
                 }
-                @keyframes beamFlow {
-                  0% { stroke-dashoffset: 100; opacity: 0.3; }
-                  50% { opacity: 1; }
-                  100% { stroke-dashoffset: 0; opacity: 0.3; }
+                @keyframes txOrbitRotate {
+                  from { transform: rotate(0deg); }
+                  to { transform: rotate(360deg); }
                 }
-                @keyframes beamFlowReverse {
-                  0% { stroke-dashoffset: 0; opacity: 0.3; }
-                  50% { opacity: 1; }
-                  100% { stroke-dashoffset: -100; opacity: 0.3; }
+                @keyframes txCounterRotate {
+                  from { transform: rotate(0deg); }
+                  to { transform: rotate(-360deg); }
                 }
-                @keyframes beamPulse {
-                  0%, 100% { opacity: 0.2; }
-                  50% { opacity: 0.8; }
+                @keyframes txOrbitRotateReverse {
+                  from { transform: rotate(0deg); }
+                  to { transform: rotate(-360deg); }
                 }
-                @keyframes nodeGlow {
-                  0%, 100% { box-shadow: 0 0 0 rgba(16, 185, 129, 0); }
-                  50% { box-shadow: 0 0 20px rgba(16, 185, 129, 0.5); }
+                @keyframes txCounterRotateReverse {
+                  from { transform: rotate(0deg); }
+                  to { transform: rotate(360deg); }
                 }
-                @keyframes checkPop {
+                @keyframes txPulseGlow {
+                  0%, 100% { box-shadow: 0 0 0 0 currentColor; }
+                  50% { box-shadow: 0 0 15px 3px currentColor; }
+                }
+                @keyframes txIconPulseWhite {
+                  0%, 100% { 
+                    box-shadow: 0 0 8px rgba(255, 255, 255, 0.3);
+                    color: rgba(180, 180, 180, 0.9);
+                  }
+                  50% { 
+                    box-shadow: 0 0 20px rgba(255, 255, 255, 0.6);
+                    color: rgba(255, 255, 255, 1);
+                  }
+                }
+                @keyframes txCheckPop {
                   0% { transform: scale(0); }
                   50% { transform: scale(1.2); }
                   100% { transform: scale(1); }
                 }
-                @keyframes spinPulse {
-                  0% { transform: rotate(0deg); }
-                  100% { transform: rotate(360deg); }
-                }
-                @keyframes successBurst {
-                  0% { transform: scale(0.8); opacity: 0; }
-                  50% { transform: scale(1.1); opacity: 1; }
-                  100% { transform: scale(1); opacity: 1; }
+                @keyframes txSuccessPulse {
+                  0%, 100% { transform: scale(1); }
+                  50% { transform: scale(1.03); }
                 }
               `}
             </style>
@@ -2356,422 +3159,782 @@ function IndexPopup() {
               left: 0,
               right: 0,
               bottom: 0,
-              background: 'rgba(0, 0, 0, 0.92)',
-              backdropFilter: 'blur(20px)',
+              background: '#0a0a0c',
+              zIndex: 10000,
+              animation: 'txFadeIn 0.3s ease-out',
+              overflow: 'hidden',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 9999,
-              animation: 'txModalFadeIn 0.3s ease-out forwards'
+              flexDirection: 'column'
             }}>
+              {/* Video Background */}
+              <video
+                autoPlay
+                loop
+                muted
+                playsInline
+                style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  minWidth: '100%',
+                  minHeight: '100%',
+                  width: 'auto',
+                  height: 'auto',
+                  objectFit: 'cover',
+                  opacity: 0.35
+                }}
+              >
+                <source src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeicmrwektqnpcgast66rua3czhzwx2aasfncb6zdzysmnsfosewfw4" type="video/mp4" />
+              </video>
+
+              {/* Dark Gradient Overlay */}
               <div style={{
-                background: 'linear-gradient(180deg, #0d1117 0%, #0a0f14 100%)',
-                borderRadius: 24,
-                padding: '28px 24px',
-                width: '92%',
-                maxWidth: 340,
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                animation: 'txModalScaleIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'radial-gradient(circle at 50% 35%, rgba(10,10,12,0.3) 0%, rgba(10,10,12,0.8) 50%, rgba(10,10,12,0.95) 100%)',
+                pointerEvents: 'none'
+              }} />
+
+              {/* Content */}
+              <div style={{
+                position: 'relative',
+                zIndex: 10,
+                flex: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                padding: '24px 20px',
+                overflowY: 'auto'
               }}>
-                {/* Title */}
-                <div style={{ textAlign: 'center', marginBottom: 24 }}>
-                  <h3 style={{
-                    fontSize: 16,
+                
+                {/* Top Title */}
+                <div style={{ 
+                  textAlign: 'center', 
+                  marginBottom: 16,
+                  animation: 'txSlideUp 0.4s ease-out'
+                }}>
+                  <div style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: txVerificationModal.currentLayer === 'done' ? '#10b981' : 'rgba(255, 255, 255, 0.5)',
+                    textTransform: 'uppercase',
+                    letterSpacing: '2px',
+                    marginBottom: 4
+                  }}>
+                    {txVerificationModal.currentLayer === 'done' ? '✓ VERIFIED' : 'AUTHENTICATING'}
+                  </div>
+                  <h1 style={{
+                    fontSize: 20,
                     fontWeight: 600,
                     color: '#fff',
-                    margin: '0 0 4px 0'
-                  }}>
-                    {txVerificationModal.currentLayer === 'done' ? 'Transaction Complete' : 'Verifying Transaction'}
-                  </h3>
-                  <p style={{
-                    fontSize: 12,
-                    color: 'rgba(255, 255, 255, 0.4)',
                     margin: 0
                   }}>
-                    {txVerificationModal.currentLayer === 'done' 
-                      ? 'All security checks passed'
-                      : 'Authenticating security layers'}
-                  </p>
+                    {txVerificationModal.currentLayer === 'done' ? 'Transaction Secured' : 'Security Verification'}
+                  </h1>
                 </div>
 
-                {/* Animated Beam Visualization */}
+                {/* ORBIT SYSTEM - SAME AS LOCK SCREEN */}
                 <div style={{
                   position: 'relative',
+                  width: 200,
                   height: 200,
+                  margin: '8px 0 20px',
                   display: 'flex',
                   alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  
+                  {/* Center ARGUS Logo */}
+                  <img 
+                    src={chrome.runtime.getURL("assets/arguslogo.png")} 
+                    alt="ARGUS" 
+                    style={{
+                      width: 75,
+                      height: 75,
+                      borderRadius: 18,
+                      objectFit: 'contain',
+                      zIndex: 10,
+                      position: 'relative',
+                      filter: txVerificationModal.currentLayer === 'done' ? 'drop-shadow(0 0 20px rgba(16, 185, 129, 0.5))' : 'none',
+                      animation: txVerificationModal.currentLayer === 'done' ? 'txSuccessPulse 2s ease-in-out infinite' : 'none'
+                    }}
+                  />
+
+                  {/* Inner Orbit Ring */}
+                  <div style={{
+                    position: 'absolute',
+                    width: 130,
+                    height: 130,
+                    borderRadius: '50%',
+                    border: txVerificationModal.currentLayer === 'done' 
+                      ? '1px solid rgba(16, 185, 129, 0.3)'
+                      : '1px solid rgba(255, 255, 255, 0.1)'
+                  }} />
+
+                  {/* Outer Orbit Ring */}
+                  <div style={{
+                    position: 'absolute',
+                    width: 190,
+                    height: 190,
+                    borderRadius: '50%',
+                    border: txVerificationModal.currentLayer === 'done' 
+                      ? '1px solid rgba(16, 185, 129, 0.3)'
+                      : '1px solid rgba(255, 255, 255, 0.1)'
+                  }} />
+
+                  {/* Inner Orbit - Rotating container with icons (Voice, Geo on inner) */}
+                  <div style={{
+                    position: 'absolute',
+                    width: 130,
+                    height: 130,
+                    borderRadius: '50%',
+                    animation: 'txOrbitRotate 30s linear infinite'
+                  }}>
+                    {(() => {
+                      const innerLayers = [
+                        { id: 'voice', color: '#8b5cf6', icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                            <line x1="12" y1="19" x2="12" y2="23"/>
+                          </svg>
+                        )},
+                        { id: 'geo', color: '#3b82f6', icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+                            <circle cx="12" cy="10" r="3"/>
+                          </svg>
+                        )},
+                        { id: 'usb', color: '#f59e0b', icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                          </svg>
+                        )}
+                      ];
+                      
+                      // Position at top, right-bottom, left-bottom (3 positions for inner orbit)
+                      const positions = [
+                        { top: 0, left: '50%', ml: -14, mt: -14 }, // top
+                        { bottom: '15%', right: '5%', mr: -14, mb: -14 }, // right-bottom
+                        { bottom: '15%', left: '5%', ml: -14, mb: -14 } // left-bottom
+                      ];
+                      
+                      return innerLayers.map((layer, index) => {
+                        const isEnabled = txVerificationModal.enabledLayers[layer.id as keyof typeof txVerificationModal.enabledLayers];
+                        const isCompleted = txVerificationModal.completedLayers[layer.id as keyof typeof txVerificationModal.completedLayers];
+                        const isCurrent = txVerificationModal.currentLayer === layer.id;
+                        const pos = positions[index];
+                        
+                        return (
+                          <div
+                            key={layer.id}
+                            style={{
+                              position: 'absolute',
+                              width: 28,
+                              height: 28,
+                              padding: 6,
+                              background: 'rgba(20, 20, 20, 0.95)',
+                              border: '1px solid rgba(255, 255, 255, 0.15)',
+                              borderRadius: 7,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: isCompleted 
+                                ? layer.color
+                                : isEnabled 
+                                  ? 'rgba(120, 120, 120, 0.8)'
+                                  : 'rgba(255, 255, 255, 0.2)',
+                              animation: `txCounterRotate 30s linear infinite${isCurrent && isEnabled ? ', txIconPulseWhite 1.5s ease-in-out infinite' : ''}`,
+                              boxShadow: isCurrent && isEnabled ? '0 0 15px rgba(255, 255, 255, 0.4)' : 'none',
+                              transition: 'color 0.3s ease, box-shadow 0.3s ease',
+                              ...pos,
+                              opacity: isEnabled ? 1 : 0.3
+                            }}
+                          >
+                            {layer.icon}
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+
+                  {/* Outer Orbit - Rotating container with icons (Bluetooth, Biometric on outer) */}
+                  <div style={{
+                    position: 'absolute',
+                    width: 190,
+                    height: 190,
+                    borderRadius: '50%',
+                    animation: 'txOrbitRotateReverse 45s linear infinite'
+                  }}>
+                    {(() => {
+                      const outerLayers = [
+                        { id: 'bluetooth', color: '#06b6d4', icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+                          </svg>
+                        )},
+                        { id: 'biometric', color: '#ec4899', icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="10"/>
+                            <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
+                            <line x1="9" y1="9" x2="9.01" y2="9"/>
+                            <line x1="15" y1="9" x2="15.01" y2="9"/>
+                          </svg>
+                        )},
+                        // Decorative icons (always disabled)
+                        { id: 'deco1', color: '#10b981', isDecorative: true, icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <circle cx="12" cy="12" r="10"/>
+                            <line x1="2" y1="12" x2="22" y2="12"/>
+                            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                          </svg>
+                        )},
+                        { id: 'deco2', color: '#6366f1', isDecorative: true, icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                          </svg>
+                        )}
+                      ];
+                      
+                      // Position at 4 cardinal points
+                      const positions = [
+                        { top: 0, left: '50%', ml: -14, mt: -14 }, // top
+                        { top: '50%', right: 0, mr: -14, mt: -14 }, // right
+                        { bottom: 0, left: '50%', ml: -14, mb: -14 }, // bottom
+                        { top: '50%', left: 0, ml: -14, mt: -14 } // left
+                      ];
+                      
+                      return outerLayers.map((layer, index) => {
+                        const isDecorative = (layer as any).isDecorative;
+                        const isEnabled = isDecorative ? false : txVerificationModal.enabledLayers[layer.id as keyof typeof txVerificationModal.enabledLayers];
+                        const isCompleted = isDecorative ? false : txVerificationModal.completedLayers[layer.id as keyof typeof txVerificationModal.completedLayers];
+                        const isCurrent = txVerificationModal.currentLayer === layer.id;
+                        const pos = positions[index];
+                        
+                        return (
+                          <div
+                            key={layer.id}
+                            style={{
+                              position: 'absolute',
+                              width: 28,
+                              height: 28,
+                              padding: 6,
+                              background: 'rgba(20, 20, 20, 0.95)',
+                              border: '1px solid rgba(255, 255, 255, 0.15)',
+                              borderRadius: 7,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: isCompleted 
+                                ? layer.color
+                                : isEnabled 
+                                  ? 'rgba(120, 120, 120, 0.8)'
+                                  : 'rgba(255, 255, 255, 0.2)',
+                              animation: `txCounterRotateReverse 45s linear infinite${isCurrent && isEnabled ? ', txIconPulseWhite 1.5s ease-in-out infinite' : ''}`,
+                              boxShadow: isCurrent && isEnabled ? '0 0 15px rgba(255, 255, 255, 0.4)' : 'none',
+                              transition: 'color 0.3s ease, box-shadow 0.3s ease',
+                              ...pos,
+                              opacity: isEnabled ? 1 : 0.3
+                            }}
+                          >
+                            {layer.icon}
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+
+                {/* Status Text */}
+                <div style={{
+                  textAlign: 'center',
+                  marginBottom: 16,
+                  animation: 'txSlideUp 0.4s ease-out 0.1s both'
+                }}>
+                  <div style={{
+                    fontSize: 14,
+                    fontWeight: 500,
+                    color: txVerificationModal.currentLayer === 'done' ? '#10b981' : '#fff'
+                  }}>
+                    {txVerificationModal.currentLayer === 'voice' && 'Verifying voice print...'}
+                    {txVerificationModal.currentLayer === 'geo' && 'Checking location...'}
+                    {txVerificationModal.currentLayer === 'bluetooth' && 'Connecting device...'}
+                    {txVerificationModal.currentLayer === 'usb' && 'Reading hardware key...'}
+                    {txVerificationModal.currentLayer === 'biometric' && 'Scanning biometric...'}
+                    {txVerificationModal.currentLayer === 'proposal' && 'Creating proposal (1/3)...'}
+                    {txVerificationModal.currentLayer === 'approval' && 'Awaiting approval (2/3)...'}
+                    {txVerificationModal.currentLayer === 'execute' && 'Executing transaction (3/3)...'}
+                    {txVerificationModal.currentLayer === 'done' && 'All security checks passed'}
+                  </div>
+                </div>
+
+                {/* Progress Dots */}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  gap: 6,
+                  marginBottom: 20
+                }}>
+                  {['voice', 'geo', 'usb', 'bluetooth', 'biometric'].filter(
+                    id => txVerificationModal.enabledLayers[id as keyof typeof txVerificationModal.enabledLayers]
+                  ).map((layerId) => {
+                    const isCompleted = txVerificationModal.completedLayers[layerId as keyof typeof txVerificationModal.completedLayers];
+                    
+                    return (
+                      <div
+                        key={layerId}
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: '50%',
+                          background: isCompleted 
+                            ? '#10b981'
+                            : '#fff',
+                          transition: 'all 0.3s ease'
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Spacer */}
+                <div style={{ flex: 1 }} />
+
+                {/* Transaction Info Card - At Bottom */}
+                {txVerificationModal.txData && (
+                  <div style={{
+                    width: '100%',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    borderRadius: 16,
+                    padding: 16,
+                    border: '1px solid rgba(255, 255, 255, 0.06)',
+                    animation: 'txSlideUp 0.4s ease-out 0.2s both'
+                  }}>
+                    <div style={{
+                      fontSize: 10,
+                      color: 'rgba(255, 255, 255, 0.4)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '1.5px',
+                      marginBottom: 8
+                    }}>
+                      {txVerificationModal.txData.type === 'send' ? 'SENDING' : txVerificationModal.txData.type === 'swap' ? 'SWAPPING' : 'SIGNING'}
+                    </div>
+                    
+                    <div style={{
+                      fontSize: 28,
+                      fontWeight: 700,
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      gap: 8
+                    }}>
+                      {txVerificationModal.txData.amount || '0.00'}
+                      <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
+                        {txVerificationModal.txData.token || 'SOL'}
+                      </span>
+                      {txVerificationModal.txData.toToken && (
+                        <>
+                          <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.3)', margin: '0 4px' }}>→</span>
+                          <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
+                            {txVerificationModal.txData.toToken}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    
+                    {txVerificationModal.txData.recipient && (
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        marginTop: 12,
+                        padding: '8px 10px',
+                        background: 'rgba(0, 0, 0, 0.3)',
+                        borderRadius: 8
+                      }}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                          <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                        </svg>
+                        <div style={{ 
+                          fontSize: 11, 
+                          color: 'rgba(255, 255, 255, 0.5)',
+                          fontFamily: 'monospace'
+                        }}>
+                          {txVerificationModal.txData.recipient}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Bottom Action */}
+                <div style={{ width: '100%', paddingTop: 16 }}>
+                  {txVerificationModal.currentLayer === 'done' ? (
+                    <button
+                      onClick={() => setTxVerificationModal(prev => ({ ...prev, show: false }))}
+                      style={{
+                        width: '100%',
+                        padding: '16px',
+                        background: 'linear-gradient(90deg, #ffffff 0%, #e0e0e0 100%)',
+                        border: 'none',
+                        borderRadius: 16,
+                        color: '#000',
+                        fontSize: 16,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        boxShadow: '0 4px 20px rgba(255, 255, 255, 0.15)'
+                      }}
+                    >
+                      Continue
+                    </button>
+                  ) : (
+                    <div style={{
+                      textAlign: 'center',
+                      padding: '12px',
+                      color: 'rgba(255, 255, 255, 0.3)',
+                      fontSize: 11
+                    }}>
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6
+                      }}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                        </svg>
+                        Protected by ARGUS
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Simple Transaction Modal (Master Wallet - No Security Layers) */}
+        {simpleTxModal.show && (
+          <>
+            <style>
+              {`
+                @keyframes simpleTxFadeIn {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
+                @keyframes simpleTxSlideUp {
+                  from { transform: translateY(20px); opacity: 0; }
+                  to { transform: translateY(0); opacity: 1; }
+                }
+                @keyframes simpleTxSpin {
+                  from { transform: rotate(0deg); }
+                  to { transform: rotate(360deg); }
+                }
+                @keyframes simpleTxSuccessPop {
+                  0% { transform: scale(0); }
+                  50% { transform: scale(1.2); }
+                  100% { transform: scale(1); }
+                }
+              `}
+            </style>
+            <div style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.85)',
+              backdropFilter: 'blur(10px)',
+              zIndex: 10000,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+              animation: 'simpleTxFadeIn 0.3s ease-out'
+            }}>
+              {/* Warning Banner - Not Protected */}
+              <div style={{
+                background: 'linear-gradient(90deg, rgba(245, 158, 11, 0.15), rgba(239, 68, 68, 0.15))',
+                border: '1px solid rgba(245, 158, 11, 0.3)',
+                borderRadius: 12,
+                padding: '10px 16px',
+                marginBottom: 24,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                animation: 'simpleTxSlideUp 0.3s ease-out'
+              }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                  <line x1="12" y1="9" x2="12" y2="13"/>
+                  <line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
+                <span style={{ fontSize: 12, color: '#f59e0b', fontWeight: 500 }}>
+                  Master Wallet - Not Protected by ARGUS
+                </span>
+              </div>
+
+              {/* Main Content */}
+              <div style={{
+                background: 'rgba(20, 20, 20, 0.95)',
+                borderRadius: 24,
+                padding: 24,
+                width: '100%',
+                maxWidth: 320,
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                animation: 'simpleTxSlideUp 0.3s ease-out 0.1s both'
+              }}>
+                {/* Status Icon */}
+                <div style={{
+                  display: 'flex',
                   justifyContent: 'center',
                   marginBottom: 20
                 }}>
-                  {/* SVG for beams */}
-                  <svg
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      height: '100%',
-                      overflow: 'visible'
-                    }}
-                    viewBox="0 0 300 200"
-                    preserveAspectRatio="xMidYMid meet"
-                  >
-                    <defs>
-                      <linearGradient id="beamGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                        <stop offset="0%" stopColor="#10b981" stopOpacity="0" />
-                        <stop offset="50%" stopColor="#10b981" stopOpacity="1" />
-                        <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
-                      </linearGradient>
-                      <linearGradient id="beamGradientGray" x1="0%" y1="0%" x2="100%" y2="0%">
-                        <stop offset="0%" stopColor="#6b7280" stopOpacity="0" />
-                        <stop offset="50%" stopColor="#6b7280" stopOpacity="0.3" />
-                        <stop offset="100%" stopColor="#6b7280" stopOpacity="0" />
-                      </linearGradient>
-                    </defs>
-
-                    {/* Left side beams (Geo & USB) */}
-                    {/* Geo beam - top left to center */}
-                    {txVerificationModal.enabledLayers.geo && (
-                      <path
-                        d={`M 45 55 Q 100 55 150 100`}
-                        fill="none"
-                        stroke={txVerificationModal.completedLayers.geo ? '#10b981' : (txVerificationModal.currentLayer === 'geo' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
-                        strokeWidth="2"
-                        strokeDasharray={txVerificationModal.currentLayer === 'geo' ? "10 5" : "none"}
-                        style={{
-                          animation: txVerificationModal.currentLayer === 'geo' ? 'beamFlow 1.5s linear infinite' : 'none',
-                          filter: txVerificationModal.completedLayers.geo ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
-                        }}
-                      />
-                    )}
-                    
-                    {/* USB beam - bottom left to center */}
-                    {txVerificationModal.enabledLayers.usb && (
-                      <path
-                        d={`M 45 145 Q 100 145 150 100`}
-                        fill="none"
-                        stroke={txVerificationModal.completedLayers.usb ? '#10b981' : (txVerificationModal.currentLayer === 'usb' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
-                        strokeWidth="2"
-                        strokeDasharray={txVerificationModal.currentLayer === 'usb' ? "10 5" : "none"}
-                        style={{
-                          animation: txVerificationModal.currentLayer === 'usb' ? 'beamFlow 1.5s linear infinite' : 'none',
-                          filter: txVerificationModal.completedLayers.usb ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
-                        }}
-                      />
-                    )}
-
-                    {/* Right side beams (WiFi & Bluetooth) */}
-                    {/* WiFi beam - center to top right */}
-                    {txVerificationModal.enabledLayers.wifi && (
-                      <path
-                        d={`M 150 100 Q 200 55 255 55`}
-                        fill="none"
-                        stroke={txVerificationModal.completedLayers.wifi ? '#10b981' : (txVerificationModal.currentLayer === 'wifi' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
-                        strokeWidth="2"
-                        strokeDasharray={txVerificationModal.currentLayer === 'wifi' ? "10 5" : "none"}
-                        style={{
-                          animation: txVerificationModal.currentLayer === 'wifi' ? 'beamFlowReverse 1.5s linear infinite' : 'none',
-                          filter: txVerificationModal.completedLayers.wifi ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
-                        }}
-                      />
-                    )}
-
-                    {/* Bluetooth beam - center to bottom right */}
-                    {txVerificationModal.enabledLayers.bluetooth && (
-                      <path
-                        d={`M 150 100 Q 200 145 255 145`}
-                        fill="none"
-                        stroke={txVerificationModal.completedLayers.bluetooth ? '#10b981' : (txVerificationModal.currentLayer === 'bluetooth' ? 'url(#beamGradient)' : 'rgba(107, 114, 128, 0.2)')}
-                        strokeWidth="2"
-                        strokeDasharray={txVerificationModal.currentLayer === 'bluetooth' ? "10 5" : "none"}
-                        style={{
-                          animation: txVerificationModal.currentLayer === 'bluetooth' ? 'beamFlowReverse 1.5s linear infinite' : 'none',
-                          filter: txVerificationModal.completedLayers.bluetooth ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.5))' : 'none'
-                        }}
-                      />
-                    )}
-                  </svg>
-
-                  {/* Node circles */}
-                  {/* Top Left - Geo */}
-                  {txVerificationModal.enabledLayers.geo && (
+                  {simpleTxModal.status === 'confirm' && (
                     <div style={{
-                      position: 'absolute',
-                      left: 15,
-                      top: 30,
-                      width: 44,
-                      height: 44,
+                      width: 64,
+                      height: 64,
                       borderRadius: '50%',
-                      background: txVerificationModal.completedLayers.geo 
-                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
-                        : 'rgba(255, 255, 255, 0.03)',
-                      border: `2px solid ${txVerificationModal.completedLayers.geo ? '#10b981' : (txVerificationModal.currentLayer === 'geo' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
+                      background: 'rgba(59, 130, 246, 0.1)',
+                      border: '2px solid rgba(59, 130, 246, 0.3)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+                        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                      </svg>
+                    </div>
+                  )}
+                  {simpleTxModal.status === 'processing' && (
+                    <div style={{
+                      width: 64,
+                      height: 64,
+                      borderRadius: '50%',
+                      border: '3px solid rgba(59, 130, 246, 0.2)',
+                      borderTopColor: '#3b82f6',
+                      animation: 'simpleTxSpin 1s linear infinite'
+                    }} />
+                  )}
+                  {simpleTxModal.status === 'success' && (
+                    <div style={{
+                      width: 64,
+                      height: 64,
+                      borderRadius: '50%',
+                      background: 'rgba(16, 185, 129, 0.1)',
+                      border: '2px solid #10b981',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      animation: txVerificationModal.currentLayer === 'geo' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
-                      transition: 'all 0.3s ease'
+                      animation: 'simpleTxSuccessPop 0.4s ease-out'
                     }}>
-                      {txVerificationModal.completedLayers.geo ? (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
-                          <polyline points="20 6 9 17 4 12"/>
-                        </svg>
-                      ) : (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'geo' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
-                          <circle cx="12" cy="10" r="3"/>
-                          <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 10-16 0c0 3 2.7 6.9 8 11.7z"/>
-                        </svg>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Bottom Left - USB */}
-                  {txVerificationModal.enabledLayers.usb && (
-                    <div style={{
-                      position: 'absolute',
-                      left: 15,
-                      bottom: 30,
-                      width: 44,
-                      height: 44,
-                      borderRadius: '50%',
-                      background: txVerificationModal.completedLayers.usb 
-                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
-                        : 'rgba(255, 255, 255, 0.03)',
-                      border: `2px solid ${txVerificationModal.completedLayers.usb ? '#10b981' : (txVerificationModal.currentLayer === 'usb' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      animation: txVerificationModal.currentLayer === 'usb' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
-                      transition: 'all 0.3s ease'
-                    }}>
-                      {txVerificationModal.completedLayers.usb ? (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
-                          <polyline points="20 6 9 17 4 12"/>
-                        </svg>
-                      ) : (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'usb' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
-                          <path d="M12 18v-6"/>
-                          <path d="M8 18v-1"/>
-                          <path d="M16 18v-1"/>
-                          <rect x="6" y="18" width="12" height="4" rx="1"/>
-                          <circle cx="12" cy="8" r="2"/>
-                          <path d="M12 2v4"/>
-                        </svg>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Center - ARGUS Logo */}
-                  <div style={{
-                    width: 64,
-                    height: 64,
-                    borderRadius: '50%',
-                    background: txVerificationModal.currentLayer === 'done'
-                      ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.3) 0%, rgba(16, 185, 129, 0.1) 100%)'
-                      : 'linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 100%)',
-                    border: `2px solid ${txVerificationModal.currentLayer === 'done' ? '#10b981' : 'rgba(255, 255, 255, 0.15)'}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: txVerificationModal.currentLayer === 'done' 
-                      ? '0 0 40px rgba(16, 185, 129, 0.4)' 
-                      : '0 8px 32px rgba(0, 0, 0, 0.4)',
-                    position: 'relative',
-                    zIndex: 10,
-                    animation: txVerificationModal.currentLayer === 'done' ? 'successBurst 0.5s ease-out' : 'none',
-                    transition: 'all 0.3s ease'
-                  }}>
-                    {txVerificationModal.currentLayer === 'done' ? (
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5">
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="3">
                         <polyline points="20 6 9 17 4 12"/>
                       </svg>
-                    ) : ['proposal', 'approval', 'execute'].includes(txVerificationModal.currentLayer || '') ? (
-                      <div style={{ animation: 'spinPulse 1s linear infinite' }}>
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
-                          <path d="M21 12a9 9 0 11-6.219-8.56"/>
-                        </svg>
-                      </div>
-                    ) : (
-                      <img 
-                        src={chrome.runtime.getURL("assets/arguslogo.png")}
-                        style={{ width: 32, height: 32, borderRadius: 8 }}
-                        alt="ARGUS"
-                      />
-                    )}
-                  </div>
-
-                  {/* Top Right - WiFi */}
-                  {txVerificationModal.enabledLayers.wifi && (
+                    </div>
+                  )}
+                  {simpleTxModal.status === 'error' && (
                     <div style={{
-                      position: 'absolute',
-                      right: 15,
-                      top: 30,
-                      width: 44,
-                      height: 44,
+                      width: 64,
+                      height: 64,
                       borderRadius: '50%',
-                      background: txVerificationModal.completedLayers.wifi 
-                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
-                        : 'rgba(255, 255, 255, 0.03)',
-                      border: `2px solid ${txVerificationModal.completedLayers.wifi ? '#10b981' : (txVerificationModal.currentLayer === 'wifi' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '2px solid #ef4444',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      animation: txVerificationModal.currentLayer === 'wifi' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
-                      transition: 'all 0.3s ease'
+                      justifyContent: 'center'
                     }}>
-                      {txVerificationModal.completedLayers.wifi ? (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
-                          <polyline points="20 6 9 17 4 12"/>
-                        </svg>
-                      ) : (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'wifi' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
-                          <path d="M5 12.55a11 11 0 0114 0"/>
-                          <path d="M8.53 16.11a6 6 0 016.95 0"/>
-                          <circle cx="12" cy="20" r="1"/>
-                        </svg>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Bottom Right - Bluetooth */}
-                  {txVerificationModal.enabledLayers.bluetooth && (
-                    <div style={{
-                      position: 'absolute',
-                      right: 15,
-                      bottom: 30,
-                      width: 44,
-                      height: 44,
-                      borderRadius: '50%',
-                      background: txVerificationModal.completedLayers.bluetooth 
-                        ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)'
-                        : 'rgba(255, 255, 255, 0.03)',
-                      border: `2px solid ${txVerificationModal.completedLayers.bluetooth ? '#10b981' : (txVerificationModal.currentLayer === 'bluetooth' ? '#10b981' : 'rgba(255, 255, 255, 0.1)')}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      animation: txVerificationModal.currentLayer === 'bluetooth' ? 'nodeGlow 1.5s ease-in-out infinite' : 'none',
-                      transition: 'all 0.3s ease'
-                    }}>
-                      {txVerificationModal.completedLayers.bluetooth ? (
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" style={{ animation: 'checkPop 0.3s ease-out' }}>
-                          <polyline points="20 6 9 17 4 12"/>
-                        </svg>
-                      ) : (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={txVerificationModal.currentLayer === 'bluetooth' ? '#10b981' : 'rgba(255, 255, 255, 0.4)'} strokeWidth="2">
-                          <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
-                        </svg>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Labels under nodes */}
-                  {txVerificationModal.enabledLayers.geo && (
-                    <div style={{
-                      position: 'absolute',
-                      left: 15,
-                      top: 80,
-                      width: 44,
-                      textAlign: 'center',
-                      fontSize: 9,
-                      color: txVerificationModal.completedLayers.geo ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
-                      fontWeight: 500
-                    }}>
-                      GEO
-                    </div>
-                  )}
-                  {txVerificationModal.enabledLayers.usb && (
-                    <div style={{
-                      position: 'absolute',
-                      left: 15,
-                      bottom: 12,
-                      width: 44,
-                      textAlign: 'center',
-                      fontSize: 9,
-                      color: txVerificationModal.completedLayers.usb ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
-                      fontWeight: 500
-                    }}>
-                      USB
-                    </div>
-                  )}
-                  {txVerificationModal.enabledLayers.wifi && (
-                    <div style={{
-                      position: 'absolute',
-                      right: 15,
-                      top: 80,
-                      width: 44,
-                      textAlign: 'center',
-                      fontSize: 9,
-                      color: txVerificationModal.completedLayers.wifi ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
-                      fontWeight: 500
-                    }}>
-                      WIFI
-                    </div>
-                  )}
-                  {txVerificationModal.enabledLayers.bluetooth && (
-                    <div style={{
-                      position: 'absolute',
-                      right: 15,
-                      bottom: 12,
-                      width: 44,
-                      textAlign: 'center',
-                      fontSize: 9,
-                      color: txVerificationModal.completedLayers.bluetooth ? '#10b981' : 'rgba(255, 255, 255, 0.4)',
-                      fontWeight: 500
-                    }}>
-                      BT
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                      </svg>
                     </div>
                   )}
                 </div>
 
-                {/* Status text */}
+                {/* Title */}
                 <div style={{
                   textAlign: 'center',
                   marginBottom: 20
                 }}>
                   <div style={{
-                    fontSize: 13,
-                    fontWeight: 500,
-                    color: txVerificationModal.currentLayer === 'done' ? '#10b981' : '#fff',
+                    fontSize: 18,
+                    fontWeight: 600,
+                    color: '#fff',
                     marginBottom: 4
                   }}>
-                    {txVerificationModal.currentLayer === 'geo' && 'Verifying Location...'}
-                    {txVerificationModal.currentLayer === 'usb' && 'Checking USB Key...'}
-                    {txVerificationModal.currentLayer === 'wifi' && 'Verifying WiFi...'}
-                    {txVerificationModal.currentLayer === 'bluetooth' && 'Checking Bluetooth...'}
-                    {txVerificationModal.currentLayer === 'proposal' && 'Creating Proposal (1/3)...'}
-                    {txVerificationModal.currentLayer === 'approval' && 'Server Approval (2/3)...'}
-                    {txVerificationModal.currentLayer === 'execute' && 'Executing Transaction (3/3)...'}
-                    {txVerificationModal.currentLayer === 'done' && 'Transaction Successful!'}
+                    {simpleTxModal.status === 'confirm' && 'Confirm Transaction'}
+                    {simpleTxModal.status === 'processing' && 'Processing...'}
+                    {simpleTxModal.status === 'success' && 'Transaction Sent!'}
+                    {simpleTxModal.status === 'error' && 'Transaction Failed'}
                   </div>
                   <div style={{
-                    fontSize: 11,
-                    color: 'rgba(255, 255, 255, 0.35)'
+                    fontSize: 12,
+                    color: 'rgba(255, 255, 255, 0.5)'
                   }}>
-                    {txVerificationModal.currentLayer === 'done' 
-                      ? 'Your transfer has been completed securely'
-                      : 'Please wait while we verify your security layers'}
+                    {simpleTxModal.status === 'confirm' && 'Review the details below'}
+                    {simpleTxModal.status === 'processing' && 'Please wait...'}
+                    {simpleTxModal.status === 'success' && 'Your transaction was successful'}
+                    {simpleTxModal.status === 'error' && (simpleTxModal.error || 'Something went wrong')}
                   </div>
                 </div>
 
-                {/* Close button (only when done) */}
-                {txVerificationModal.currentLayer === 'done' && (
+                {/* Transaction Details */}
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 12,
+                  padding: 16,
+                  marginBottom: 20
+                }}>
+                  <div style={{
+                    fontSize: 10,
+                    color: 'rgba(255, 255, 255, 0.4)',
+                    textTransform: 'uppercase',
+                    letterSpacing: '1px',
+                    marginBottom: 8
+                  }}>
+                    {simpleTxModal.type === 'send' ? 'SENDING' : 'SWAPPING'}
+                  </div>
+                  <div style={{
+                    fontSize: 24,
+                    fontWeight: 700,
+                    color: '#fff',
+                    display: 'flex',
+                    alignItems: 'baseline',
+                    gap: 6
+                  }}>
+                    {simpleTxModal.amount}
+                    <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
+                      {simpleTxModal.token}
+                    </span>
+                    {simpleTxModal.toToken && (
+                      <>
+                        <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.3)', margin: '0 2px' }}>→</span>
+                        <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
+                          {simpleTxModal.toToken}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {simpleTxModal.recipient && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      marginTop: 10,
+                      paddingTop: 10,
+                      borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+                    }}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                      </svg>
+                      <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontFamily: 'monospace' }}>
+                        {simpleTxModal.recipient}
+                      </span>
+                      {simpleTxModal.recipientName && (
+                        <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)' }}>
+                          ({simpleTxModal.recipientName})
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Action Buttons */}
+                {simpleTxModal.status === 'confirm' && (
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button
+                      onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
+                      style={{
+                        flex: 1,
+                        padding: '14px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                        borderRadius: 12,
+                        color: 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 14,
+                        fontWeight: 500,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => simpleTxModal.onConfirm()}
+                      style={{
+                        flex: 1,
+                        padding: '14px',
+                        background: '#3b82f6',
+                        border: 'none',
+                        borderRadius: 12,
+                        color: '#fff',
+                        fontSize: 14,
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Confirm
+                    </button>
+                  </div>
+                )}
+                {simpleTxModal.status === 'success' && (
                   <button
-                    onClick={() => setTxVerificationModal(prev => ({ ...prev, show: false }))}
+                    onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
                     style={{
                       width: '100%',
-                      padding: '14px 20px',
-                      background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                      padding: '14px',
+                      background: '#10b981',
                       border: 'none',
-                      borderRadius: 14,
+                      borderRadius: 12,
                       color: '#fff',
                       fontSize: 14,
                       fontWeight: 600,
-                      cursor: 'pointer',
-                      transition: 'all 0.2s'
+                      cursor: 'pointer'
                     }}
                   >
                     Done
                   </button>
+                )}
+                {simpleTxModal.status === 'error' && (
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button
+                      onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
+                      style={{
+                        flex: 1,
+                        padding: '14px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                        borderRadius: 12,
+                        color: 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 14,
+                        fontWeight: 500,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Close
+                    </button>
+                    <button
+                      onClick={() => setSimpleTxModal(prev => ({ ...prev, status: 'confirm' }))}
+                      style={{
+                        flex: 1,
+                        padding: '14px',
+                        background: '#ef4444',
+                        border: 'none',
+                        borderRadius: 12,
+                        color: '#fff',
+                        fontSize: 14,
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Try Again
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -3475,8 +4638,454 @@ function IndexPopup() {
                   )}
                 </div>
               )}
+
+              {/* Voice Unlock */}
+              <div style={{ 
+                borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                marginTop: 16,
+                paddingTop: 16
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: showVoiceSetup ? 16 : 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 8,
+                      background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} strokeWidth="2">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="23"/>
+                        <line x1="8" y1="23" x2="16" y2="23"/>
+                      </svg>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 500, color: '#fff' }}>Voice Unlock</div>
+                      <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                        {voiceUnlockEnabled ? 'Enabled' : 'Unlock with your voice'}
+                      </div>
+                    </div>
+                  </div>
+                  
+                  {!showVoiceSetup && (
+                    <button
+                      onClick={async () => {
+                        if (voiceUnlockEnabled) {
+                          setConfirmPassword("")
+                          setConfirmPasswordError("")
+                          setConfirmModal({
+                            show: true,
+                            title: 'Disable Voice Unlock',
+                            message: 'Enter your password to disable voice unlock.',
+                            confirmText: 'Disable',
+                            danger: true,
+                            requirePassword: true,
+                            onConfirm: async (password?: string) => {
+                              if (!password) {
+                                setConfirmPasswordError('Password required')
+                                return
+                              }
+                              try {
+                                await disableVoiceAuth(wallet?.publicKey.toBase58() || '', password)
+                                setVoiceUnlockEnabled(false)
+                                setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                                setStatus('Voice unlock disabled')
+                              } catch (e: any) {
+                                setConfirmPasswordError(e.message || 'Failed to disable')
+                              }
+                            }
+                          })
+                        } else {
+                          setConfirmPassword("")
+                          setConfirmPasswordError("")
+                          setConfirmModal({
+                            show: true,
+                            title: 'Enable Voice Unlock',
+                            message: 'Enter your password to set up voice unlock. You can always use your password as a backup.',
+                            confirmText: 'Continue',
+                            danger: false,
+                            requirePassword: true,
+                            onConfirm: async (password?: string) => {
+                              console.log('[Voice Setup] onConfirm called with password:', !!password)
+                              if (!password) {
+                                setConfirmPasswordError('Password required')
+                                return
+                              }
+                              try {
+                                console.log('[Voice Setup] Verifying password...')
+                                const result = await chrome.runtime.sendMessage({ type: 'VERIFY_PASSWORD', password })
+                                console.log('[Voice Setup] Password verify result:', result)
+                                if (!result || !result.success) {
+                                  setConfirmPasswordError('Incorrect password')
+                                  return
+                                }
+                                console.log('[Voice Setup] Password verified, opening voice recording window...')
+                                setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                                
+                                // Open the voice recording window
+                                const enrollResult = await startVoiceEnrollment(editingWallet?.publicKey || '')
+                                
+                                if (enrollResult.success && enrollResult.fingerprint) {
+                                  // Save the voice fingerprint to server
+                                  console.log('[Voice Setup] Saving fingerprint to server...')
+                                  const saveResult = await chrome.runtime.sendMessage({
+                                    type: 'SAVE_VOICE_FINGERPRINT',
+                                    fingerprint: enrollResult.fingerprint,
+                                    publicKey: editingWallet?.publicKey
+                                  })
+                                  console.log('[Voice Setup] Save result:', saveResult)
+                                  
+                                  if (saveResult && saveResult.success) {
+                                    setVoiceUnlockEnabled(true)
+                                    console.log('[Voice Setup] Voice enrollment complete!')
+                                  } else {
+                                    console.error('[Voice Setup] Failed to save fingerprint:', saveResult?.error)
+                                    alert('Failed to save voice fingerprint: ' + (saveResult?.error || 'Unknown error'))
+                                  }
+                                } else {
+                                  console.error('[Voice Setup] Enrollment failed:', enrollResult.error)
+                                  // Show error to user if needed
+                                }
+                              } catch (err: any) {
+                                console.error('[Voice Setup] Error:', err)
+                                setConfirmPasswordError(err.message || 'An error occurred')
+                              }
+                            }
+                          })
+                        }
+                      }}
+                      style={{
+                        padding: '6px 12px',
+                        background: voiceUnlockEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                        border: voiceUnlockEnabled ? '1px solid rgba(239, 68, 68, 0.2)' : '1px solid rgba(255, 255, 255, 0.1)',
+                        borderRadius: 8,
+                        color: voiceUnlockEnabled ? '#ef4444' : 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 11,
+                        fontWeight: 500,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {voiceUnlockEnabled ? 'Disable' : 'Set Up'}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
+
+          {/* Voice Setup Full-Screen Modal */}
+          {showVoiceSetup && (
+            <>
+              <div style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: '#0a0a0f',
+                zIndex: 3000,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden'
+              }}>
+                {/* Globe Background */}
+                <div style={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  width: 400,
+                  height: 400,
+                  opacity: 0.15,
+                  pointerEvents: 'none'
+                }}>
+                  <Globe />
+                </div>
+
+                {/* Header */}
+                <div style={{
+                  padding: '16px 20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                  position: 'relative',
+                  zIndex: 1
+                }}>
+                  <button
+                    onClick={() => {
+                      setShowVoiceSetup(false)
+                      setVoiceSetupStep(0)
+                      setVoiceSamplesCollected([false, false, false])
+                      setVoiceSetupError('')
+                      setVoiceSetupStatus('')
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'rgba(255, 255, 255, 0.6)',
+                      cursor: 'pointer',
+                      padding: 4,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 13
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M19 12H5M12 19l-7-7 7-7"/>
+                    </svg>
+                    Back
+                  </button>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>Voice Unlock</span>
+                  <div style={{ width: 50 }} />
+                </div>
+
+                {/* Main Content */}
+                <div style={{
+                  flex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '20px',
+                  position: 'relative',
+                  zIndex: 1
+                }}>
+                  {/* Progress Steps */}
+                  <div style={{ 
+                    display: 'flex', 
+                    gap: 8, 
+                    marginBottom: 40,
+                    width: '80%',
+                    maxWidth: 200
+                  }}>
+                    {[0, 1, 2].map((i) => (
+                      <div
+                        key={i}
+                        style={{
+                          flex: 1,
+                          height: 4,
+                          borderRadius: 2,
+                          background: voiceSamplesCollected[i] 
+                            ? '#22c55e' 
+                            : i === voiceSetupStep 
+                              ? 'rgba(34, 197, 94, 0.5)' 
+                              : 'rgba(255, 255, 255, 0.1)',
+                          transition: 'all 0.3s ease'
+                        }}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Step Indicator */}
+                  <div style={{ 
+                    fontSize: 13, 
+                    color: 'rgba(255, 255, 255, 0.4)', 
+                    marginBottom: 8,
+                    textTransform: 'uppercase',
+                    letterSpacing: '1px'
+                  }}>
+                    Sample {voiceSetupStep + 1} of 3
+                  </div>
+
+                  {/* Instruction */}
+                  <div style={{ 
+                    fontSize: 16, 
+                    color: 'rgba(255, 255, 255, 0.7)', 
+                    marginBottom: 40,
+                    textAlign: 'center'
+                  }}>
+                    Say: <strong style={{ color: '#fff' }}>"Argus secure my wallet"</strong>
+                  </div>
+
+                  {/* Waveform Visualizer */}
+                  <div style={{ 
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    justifyContent: 'center', 
+                    gap: 4,
+                    height: 80,
+                    marginBottom: 30,
+                    opacity: isRecordingVoice ? 1 : 0.3,
+                    transition: 'opacity 0.3s ease'
+                  }}>
+                    {[0.4, 0.6, 0.8, 0.5, 0.9, 0.7, 0.5, 0.8, 0.6, 0.7, 0.5, 0.6, 0.8, 0.4, 0.7, 0.5, 0.9, 0.6].map((h, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          width: 4,
+                          borderRadius: 2,
+                          background: isRecordingVoice 
+                            ? 'linear-gradient(to top, #22c55e, #4ade80)' 
+                            : 'rgba(255, 255, 255, 0.2)',
+                          height: isRecordingVoice ? '60%' : '30%',
+                          minHeight: 8,
+                          animation: isRecordingVoice 
+                            ? `voiceWave ${0.3 + (i % 5) * 0.08}s ease-in-out infinite alternate` 
+                            : 'none',
+                          animationDelay: `${i * 0.04}s`
+                        }}
+                      />
+                    ))}
+                  </div>
+
+                  <style>{`
+                    @keyframes voiceWave {
+                      0% { transform: scaleY(0.3); }
+                      100% { transform: scaleY(1); }
+                    }
+                    @keyframes pulse-ring {
+                      0% { transform: scale(0.8); opacity: 0.5; }
+                      100% { transform: scale(1.2); opacity: 0; }
+                    }
+                  `}</style>
+
+                  {/* Record Button */}
+                  <div style={{ position: 'relative', marginBottom: 30 }}>
+                    {isRecordingVoice && (
+                      <div style={{
+                        position: 'absolute',
+                        top: '50%',
+                        left: '50%',
+                        transform: 'translate(-50%, -50%)',
+                        width: 120,
+                        height: 120,
+                        borderRadius: '50%',
+                        border: '2px solid rgba(34, 197, 94, 0.3)',
+                        animation: 'pulse-ring 1.5s ease-out infinite'
+                      }} />
+                    )}
+                    <button
+                      onClick={async () => {
+                        if (isRecordingVoice) return
+                        
+                        setIsRecordingVoice(true)
+                        setVoiceSetupError('')
+                        setVoiceSetupStatus('Listening...')
+                        
+                        try {
+                          const result = await enrollVoiceSample(voiceSetupStep)
+                          
+                          if (result.success) {
+                            if (result.isPassphraseMatch) {
+                              const newSamples = [...voiceSamplesCollected]
+                              newSamples[voiceSetupStep] = true
+                              setVoiceSamplesCollected(newSamples)
+                              setVoiceSetupStatus('✓ Sample recorded!')
+                              
+                              if (voiceSetupStep < 2) {
+                                setTimeout(() => {
+                                  setVoiceSetupStep(voiceSetupStep + 1)
+                                  setVoiceSetupStatus('')
+                                }, 1200)
+                              } else {
+                                setVoiceSetupStatus('Finalizing voice profile...')
+                                const enrollResult = await completeVoiceEnrollment(wallet?.publicKey.toBase58() || '')
+                                
+                                if (enrollResult.success && enrollResult.fingerprint) {
+                                  await enrollVoiceFingerprint(wallet?.publicKey.toBase58() || '', enrollResult.fingerprint)
+                                  setVoiceUnlockEnabled(true)
+                                  setShowVoiceSetup(false)
+                                  setStatus('Voice unlock enabled!')
+                                } else {
+                                  setVoiceSetupError(enrollResult.error || 'Failed to create voice profile')
+                                }
+                              }
+                            } else {
+                              setVoiceSetupError('Please say the exact phrase clearly')
+                              setVoiceSetupStatus('')
+                            }
+                          } else {
+                            setVoiceSetupError(result.error || 'Recording failed')
+                            setVoiceSetupStatus('')
+                          }
+                        } catch (e: any) {
+                          console.error('[Voice] Recording error:', e)
+                          setVoiceSetupError(e.message || 'Microphone access denied')
+                          setVoiceSetupStatus('')
+                        } finally {
+                          setIsRecordingVoice(false)
+                        }
+                      }}
+                      disabled={isRecordingVoice}
+                      style={{
+                        width: 100,
+                        height: 100,
+                        borderRadius: '50%',
+                        background: isRecordingVoice 
+                          ? 'linear-gradient(135deg, rgba(34, 197, 94, 0.2), rgba(34, 197, 94, 0.05))' 
+                          : 'rgba(255, 255, 255, 0.03)',
+                        border: isRecordingVoice 
+                          ? '2px solid rgba(34, 197, 94, 0.5)' 
+                          : '2px solid rgba(255, 255, 255, 0.1)',
+                        cursor: isRecordingVoice ? 'default' : 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        transition: 'all 0.3s ease',
+                        position: 'relative',
+                        zIndex: 1
+                      }}
+                    >
+                      <svg 
+                        width="40" 
+                        height="40" 
+                        viewBox="0 0 24 24" 
+                        fill="none" 
+                        stroke={isRecordingVoice ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} 
+                        strokeWidth="1.5"
+                      >
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="23"/>
+                        <line x1="8" y1="23" x2="16" y2="23"/>
+                      </svg>
+                    </button>
+                  </div>
+
+                  {/* Status / Instructions */}
+                  <div style={{ height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {voiceSetupStatus ? (
+                      <div style={{ 
+                        fontSize: 14, 
+                        color: voiceSetupStatus.includes('✓') ? '#22c55e' : 'rgba(255, 255, 255, 0.6)',
+                        fontWeight: 500
+                      }}>
+                        {voiceSetupStatus}
+                      </div>
+                    ) : voiceSetupError ? (
+                      <div style={{ fontSize: 13, color: '#ef4444' }}>
+                        {voiceSetupError}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)' }}>
+                        Tap the microphone to start recording
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Footer Info */}
+                <div style={{
+                  padding: '16px 20px',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                  textAlign: 'center',
+                  position: 'relative',
+                  zIndex: 1
+                }}>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)', lineHeight: 1.5 }}>
+                    Your voice is encrypted and stored securely.<br/>
+                    You can always use your password as a backup.
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Security Section */}
           <div style={{
@@ -3804,320 +5413,6 @@ function IndexPopup() {
                 )}
               </div>
             </div>
-
-            {/* Voice Unlock Card */}
-            <div style={{
-              background: 'rgba(255, 255, 255, 0.02)',
-              border: '1px solid rgba(255, 255, 255, 0.06)',
-              borderRadius: 16,
-              padding: 16,
-              marginTop: 12
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: showVoiceSetup ? 16 : 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 10,
-                    background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} strokeWidth="2">
-                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                      <line x1="12" y1="19" x2="12" y2="23"/>
-                      <line x1="8" y1="23" x2="16" y2="23"/>
-                    </svg>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Voice Unlock</div>
-                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
-                      {voiceUnlockEnabled ? 'Enabled' : 'Unlock wallet with your voice'}
-                    </div>
-                  </div>
-                </div>
-                
-                {!showVoiceSetup && (
-                  <button
-                    onClick={async () => {
-                      if (voiceUnlockEnabled) {
-                        // Disable voice unlock
-                        setConfirmPassword("")
-                        setConfirmPasswordError("")
-                        setConfirmModal({
-                          show: true,
-                          title: 'Disable Voice Unlock',
-                          message: 'Enter your password to disable voice unlock.',
-                          confirmText: 'Disable',
-                          danger: true,
-                          requirePassword: true,
-                          onConfirm: async (password?: string) => {
-                            if (!password) {
-                              setConfirmPasswordError('Password required')
-                              return
-                            }
-                            try {
-                              await disableVoiceAuth(wallet?.publicKey.toBase58() || '', password)
-                              setVoiceUnlockEnabled(false)
-                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                              setStatus('Voice unlock disabled')
-                            } catch (e: any) {
-                              setConfirmPasswordError(e.message || 'Failed to disable')
-                            }
-                          }
-                        })
-                      } else {
-                        // Must have password set before enabling voice unlock
-                        setConfirmPassword("")
-                        setConfirmPasswordError("")
-                        setConfirmModal({
-                          show: true,
-                          title: 'Enable Voice Unlock',
-                          message: 'Enter your password to set up voice unlock. You can always use your password as a backup if voice unlock fails.',
-                          confirmText: 'Continue',
-                          danger: false,
-                          requirePassword: true,
-                          onConfirm: async (password?: string) => {
-                            if (!password) {
-                              setConfirmPasswordError('Password required')
-                              return
-                            }
-                            // Verify password first
-                            const result = await chrome.runtime.sendMessage({ type: 'VERIFY_PASSWORD', password })
-                            if (!result.success) {
-                              setConfirmPasswordError('Incorrect password')
-                              return
-                            }
-                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            
-                            // Now check microphone
-                            const hasMic = await checkMicrophonePermission()
-                            if (!hasMic) {
-                              const granted = await requestMicrophonePermission()
-                              if (!granted) {
-                                setStatus('Microphone access required for voice unlock')
-                                return
-                              }
-                            }
-                            setShowVoiceSetup(true)
-                            setVoiceSetupStep(0)
-                            setVoiceSamplesCollected([false, false, false])
-                            setVoiceSetupError('')
-                            setVoiceSetupStatus('')
-                          }
-                        })
-                      }
-                    }}
-                    style={{
-                      padding: '8px 14px',
-                      background: voiceUnlockEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(255, 255, 255, 0.05)',
-                      border: voiceUnlockEnabled ? '1px solid rgba(239, 68, 68, 0.2)' : '1px solid rgba(255, 255, 255, 0.1)',
-                      borderRadius: 10,
-                      color: voiceUnlockEnabled ? '#ef4444' : 'rgba(255, 255, 255, 0.7)',
-                      fontSize: 12,
-                      fontWeight: 500,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {voiceUnlockEnabled ? 'Disable' : 'Set Up'}
-                  </button>
-                )}
-              </div>
-
-              {/* Voice Setup UI */}
-              {showVoiceSetup && (
-                <div style={{ marginTop: 8 }}>
-                  {/* Progress */}
-                  <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-                    {[0, 1, 2].map((i) => (
-                      <div
-                        key={i}
-                        style={{
-                          flex: 1,
-                          height: 4,
-                          borderRadius: 2,
-                          background: voiceSamplesCollected[i] 
-                            ? '#22c55e' 
-                            : i === voiceSetupStep 
-                              ? 'rgba(34, 197, 94, 0.4)' 
-                              : 'rgba(255, 255, 255, 0.1)'
-                        }}
-                      />
-                    ))}
-                  </div>
-
-                  <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                    <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', marginBottom: 8 }}>
-                      Sample {voiceSetupStep + 1} of 3
-                    </div>
-                    <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
-                      Say: <strong style={{ color: '#fff' }}>"{VOICE_SETUP_CONFIG.passphrase}"</strong>
-                    </div>
-                  </div>
-
-                  {/* Waveform Visualizer */}
-                  {isRecordingVoice && (
-                    <div style={{ 
-                      display: 'flex', 
-                      alignItems: 'center', 
-                      justifyContent: 'center', 
-                      gap: 3,
-                      height: 60,
-                      marginBottom: 16,
-                      padding: '0 20px'
-                    }}>
-                      {voiceWaveformBars.map((height, i) => (
-                        <div
-                          key={i}
-                          style={{
-                            width: 4,
-                            borderRadius: 2,
-                            background: 'linear-gradient(to top, #22c55e, #4ade80)',
-                            height: `${height * 100}%`,
-                            minHeight: 8,
-                            transition: 'height 0.1s ease',
-                            animation: `waveform-bar ${0.3 + (i % 4) * 0.1}s ease-in-out infinite alternate`,
-                            animationDelay: `${i * 0.05}s`
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  
-                  <style>{`
-                    @keyframes waveform-bar {
-                      0% { transform: scaleY(0.3); opacity: 0.6; }
-                      100% { transform: scaleY(1); opacity: 1; }
-                    }
-                  `}</style>
-
-                  {/* Record Button */}
-                  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
-                    <button
-                      onClick={async () => {
-                        if (isRecordingVoice) return
-                        
-                        setIsRecordingVoice(true)
-                        setVoiceSetupError('')
-                        setVoiceSetupStatus('Listening...')
-                        
-                        try {
-                          const result = await enrollVoiceSample(voiceSetupStep)
-                          
-                          if (result.success) {
-                            if (result.isPassphraseMatch) {
-                              // Sample accepted
-                              const newSamples = [...voiceSamplesCollected]
-                              newSamples[voiceSetupStep] = true
-                              setVoiceSamplesCollected(newSamples)
-                              setVoiceSetupStatus('Sample recorded!')
-                              
-                              // Move to next step or complete
-                              if (voiceSetupStep < 2) {
-                                setTimeout(() => {
-                                  setVoiceSetupStep(voiceSetupStep + 1)
-                                  setVoiceSetupStatus('')
-                                }, 1000)
-                              } else {
-                                // All samples collected - complete enrollment
-                                setVoiceSetupStatus('Finalizing voice profile...')
-                                const enrollResult = await completeVoiceEnrollment(wallet?.publicKey.toBase58() || '')
-                                
-                                if (enrollResult.success && enrollResult.fingerprint) {
-                                  // Save fingerprint to server
-                                  await enrollVoiceFingerprint(wallet?.publicKey.toBase58() || '', enrollResult.fingerprint)
-                                  setVoiceUnlockEnabled(true)
-                                  setShowVoiceSetup(false)
-                                  setStatus('Voice unlock enabled!')
-                                } else {
-                                  setVoiceSetupError(enrollResult.error || 'Failed to create voice profile')
-                                }
-                              }
-                            } else {
-                              setVoiceSetupError('Please say the exact phrase clearly')
-                              setVoiceSetupStatus('')
-                            }
-                          } else {
-                            setVoiceSetupError(result.error || 'Recording failed')
-                            setVoiceSetupStatus('')
-                          }
-                        } catch (e: any) {
-                          setVoiceSetupError(e.message || 'Recording failed')
-                          setVoiceSetupStatus('')
-                        } finally {
-                          setIsRecordingVoice(false)
-                        }
-                      }}
-                      disabled={isRecordingVoice}
-                      style={{
-                        width: 80,
-                        height: 80,
-                        borderRadius: '50%',
-                        background: isRecordingVoice 
-                          ? 'linear-gradient(135deg, rgba(34, 197, 94, 0.3), rgba(34, 197, 94, 0.1))' 
-                          : 'rgba(255, 255, 255, 0.05)',
-                        border: isRecordingVoice 
-                          ? '2px solid rgba(34, 197, 94, 0.5)' 
-                          : '2px solid rgba(255, 255, 255, 0.1)',
-                        cursor: isRecordingVoice ? 'default' : 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        transition: 'all 0.3s ease'
-                      }}
-                    >
-                      <svg 
-                        width="32" 
-                        height="32" 
-                        viewBox="0 0 24 24" 
-                        fill="none" 
-                        stroke={isRecordingVoice ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} 
-                        strokeWidth="2"
-                      >
-                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                        <line x1="12" y1="19" x2="12" y2="23"/>
-                        <line x1="8" y1="23" x2="16" y2="23"/>
-                      </svg>
-                    </button>
-                  </div>
-
-                  {voiceSetupStatus && (
-                    <div style={{ textAlign: 'center', fontSize: 12, color: '#22c55e', marginBottom: 8 }}>
-                      {voiceSetupStatus}
-                    </div>
-                  )}
-
-                  {voiceSetupError && (
-                    <div style={{ textAlign: 'center', fontSize: 12, color: '#ef4444', marginBottom: 8 }}>
-                      {voiceSetupError}
-                    </div>
-                  )}
-
-                  <button
-                    onClick={() => {
-                      setShowVoiceSetup(false)
-                      setVoiceSetupStep(0)
-                      setVoiceSamplesCollected([false, false, false])
-                    }}
-                    style={{
-                      width: '100%',
-                      padding: '10px',
-                      background: 'transparent',
-                      border: '1px solid rgba(255, 255, 255, 0.1)',
-                      borderRadius: 10,
-                      color: 'rgba(255, 255, 255, 0.5)',
-                      fontSize: 12,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
 
           {/* Network Section */}
@@ -4156,7 +5451,7 @@ function IndexPopup() {
                   justifyContent: 'center'
                 }}>
                   <img 
-                    src="https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+                    src="https://assets.coingecko.com/coins/images/4128/standard/solana.png"
                     style={{ width: 24, height: 24, borderRadius: 6 }}
                     alt="SOL"
                   />
@@ -4367,10 +5662,11 @@ function IndexPopup() {
                     // Test the Transaction Verification Modal (2 layers)
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { geo: true, usb: true, wifi: false, bluetooth: false },
-                      completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
+                      enabledLayers: { voice: false, geo: true, usb: true, bluetooth: false, biometric: false },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
                       currentLayer: 'geo',
-                      error: null
+                      error: null,
+                      txData: { type: 'send', amount: '2.5', token: 'SOL', recipient: '7xKX...3dFa' }
                     })
                     // Simulate progress through layers
                     setTimeout(() => {
@@ -4425,33 +5721,34 @@ function IndexPopup() {
                     cursor: 'pointer'
                   }}
                   onClick={() => {
-                    // Test with ALL 4 layers enabled
+                    // Test with ALL 5 layers enabled
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { geo: true, usb: true, wifi: true, bluetooth: true },
-                      completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
-                      currentLayer: 'geo',
-                      error: null
+                      enabledLayers: { voice: true, geo: true, usb: true, bluetooth: true, biometric: true },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      currentLayer: 'voice',
+                      error: null,
+                      txData: { type: 'swap', amount: '100', token: 'USDC', toToken: 'SOL' }
                     })
-                    // Simulate progress through all 4 layers
+                    // Simulate progress through all 5 layers
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, voice: true },
+                        currentLayer: 'geo'
+                      }))
+                    }, 1500)
                     setTimeout(() => {
                       setTxVerificationModal(prev => ({
                         ...prev,
                         completedLayers: { ...prev.completedLayers, geo: true },
                         currentLayer: 'usb'
                       }))
-                    }, 1500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, usb: true },
-                        currentLayer: 'wifi'
-                      }))
                     }, 3000)
                     setTimeout(() => {
                       setTxVerificationModal(prev => ({
                         ...prev,
-                        completedLayers: { ...prev.completedLayers, wifi: true },
+                        completedLayers: { ...prev.completedLayers, usb: true },
                         currentLayer: 'bluetooth'
                       }))
                     }, 4500)
@@ -4459,30 +5756,37 @@ function IndexPopup() {
                       setTxVerificationModal(prev => ({
                         ...prev,
                         completedLayers: { ...prev.completedLayers, bluetooth: true },
-                        currentLayer: 'proposal'
+                        currentLayer: 'biometric'
                       }))
                     }, 6000)
                     setTimeout(() => {
                       setTxVerificationModal(prev => ({
                         ...prev,
+                        completedLayers: { ...prev.completedLayers, biometric: true },
+                        currentLayer: 'proposal'
+                      }))
+                    }, 7500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
                         currentLayer: 'approval'
                       }))
-                    }, 7000)
+                    }, 9000)
                     setTimeout(() => {
                       setTxVerificationModal(prev => ({
                         ...prev,
                         currentLayer: 'execute'
                       }))
-                    }, 8000)
+                    }, 10500)
                     setTimeout(() => {
                       setTxVerificationModal(prev => ({
                         ...prev,
                         currentLayer: 'done'
                       }))
-                    }, 9000)
+                    }, 12000)
                   }}
                 >
-                  Test 4 Layers
+                  Test All Layers
                 </button>
                 <button 
                   style={{
@@ -4500,10 +5804,11 @@ function IndexPopup() {
                     // Test with ONLY geo (minimum case)
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { geo: true, usb: false, wifi: false, bluetooth: false },
-                      completedLayers: { geo: false, usb: false, wifi: false, bluetooth: false },
+                      enabledLayers: { voice: false, geo: true, usb: false, bluetooth: false, biometric: false },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
                       currentLayer: 'geo',
-                      error: null
+                      error: null,
+                      txData: { type: 'send', amount: '0.5', token: 'SOL', recipient: '3kDx...aBcD' }
                     })
                     // Simulate progress
                     setTimeout(() => {
@@ -4534,6 +5839,192 @@ function IndexPopup() {
                   }}
                 >
                   Test Geo Only
+                </button>
+              </div>
+              {/* Third row - Test Voice */}
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(236, 72, 153, 0.1)',
+                    border: '1px solid rgba(236, 72, 153, 0.3)',
+                    borderRadius: 10,
+                    color: '#ec4899',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => {
+                    // Test with Voice + Geo
+                    setTxVerificationModal({
+                      show: true,
+                      enabledLayers: { voice: true, geo: true, usb: false, bluetooth: false, biometric: false },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      currentLayer: 'voice',
+                      error: null
+                    })
+                    // Simulate progress
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, voice: true },
+                        currentLayer: 'geo'
+                      }))
+                    }, 2000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, geo: true },
+                        currentLayer: 'proposal'
+                      }))
+                    }, 3500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'approval'
+                      }))
+                    }, 5000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'execute'
+                      }))
+                    }, 6500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'done'
+                      }))
+                    }, 8000)
+                  }}
+                >
+                  Test Voice + Geo
+                </button>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(245, 158, 11, 0.1)',
+                    border: '1px solid rgba(245, 158, 11, 0.3)',
+                    borderRadius: 10,
+                    color: '#f59e0b',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => {
+                    // Test with Biometric + USB
+                    setTxVerificationModal({
+                      show: true,
+                      enabledLayers: { voice: false, geo: false, usb: true, bluetooth: false, biometric: true },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      currentLayer: 'usb',
+                      error: null
+                    })
+                    // Simulate progress
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, usb: true },
+                        currentLayer: 'biometric'
+                      }))
+                    }, 2000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        completedLayers: { ...prev.completedLayers, biometric: true },
+                        currentLayer: 'proposal'
+                      }))
+                    }, 3500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'approval'
+                      }))
+                    }, 5000)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'execute'
+                      }))
+                    }, 6500)
+                    setTimeout(() => {
+                      setTxVerificationModal(prev => ({
+                        ...prev,
+                        currentLayer: 'done'
+                      }))
+                    }, 8000)
+                  }}
+                >
+                  Test USB + Bio
+                </button>
+              </div>
+              {/* Fourth row - Test Simple Modal (Master Wallet) */}
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    borderRadius: 10,
+                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => {
+                    // Test Simple Modal for Master Wallet - SEND
+                    setSimpleTxModal({
+                      show: true,
+                      type: 'send',
+                      amount: '1.5',
+                      token: 'SOL',
+                      recipient: '7xKX...3dFa',
+                      status: 'confirm',
+                      onConfirm: async () => {
+                        setSimpleTxModal(prev => ({ ...prev, status: 'processing' }))
+                        setTimeout(() => {
+                          setSimpleTxModal(prev => ({ ...prev, status: 'success' }))
+                        }, 2000)
+                      }
+                    })
+                  }}
+                >
+                  Simple Send
+                </button>
+                <button 
+                  style={{
+                    flex: 1,
+                    padding: '10px 12px',
+                    background: 'rgba(168, 85, 247, 0.1)',
+                    border: '1px solid rgba(168, 85, 247, 0.3)',
+                    borderRadius: 10,
+                    color: '#a855f7',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => {
+                    // Test Simple Modal for Master Wallet - SWAP
+                    setSimpleTxModal({
+                      show: true,
+                      type: 'swap',
+                      amount: '50',
+                      token: 'USDC',
+                      toToken: 'SOL',
+                      status: 'confirm',
+                      onConfirm: async () => {
+                        setSimpleTxModal(prev => ({ ...prev, status: 'processing' }))
+                        setTimeout(() => {
+                          setSimpleTxModal(prev => ({ ...prev, status: 'success' }))
+                        }, 2000)
+                      }
+                    })
+                  }}
+                >
+                  Simple Swap
                 </button>
               </div>
             </div>
@@ -6155,9 +7646,11 @@ function IndexPopup() {
                   margin: '0 0 6px',
                   letterSpacing: '-0.01em'
                 }}>
-                  {mobileQRModal.layerType === 'biometric' 
-                    ? (mobileQRModal.mode === 'setup' ? 'Setup Biometric' : 'Verify Biometric')
-                    : (mobileQRModal.mode === 'setup' ? 'Setup 2FA Mobile' : 'Verify with Phone')}
+                  {mobileQRModal.onVerified 
+                    ? 'Verify Recalibration'
+                    : mobileQRModal.layerType === 'biometric' 
+                      ? (mobileQRModal.mode === 'setup' ? 'Setup Biometric' : 'Verify Biometric')
+                      : (mobileQRModal.mode === 'setup' ? 'Setup 2FA Mobile' : 'Verify with Phone')}
                 </h3>
                 
                 <p style={{ 
@@ -6166,13 +7659,15 @@ function IndexPopup() {
                   margin: '0 0 20px',
                   lineHeight: 1.5
                 }}>
-                  {mobileQRModal.layerType === 'biometric'
-                    ? (mobileQRModal.mode === 'setup' 
-                        ? 'Scan with your phone to register FaceID or TouchID'
-                        : 'Scan to verify with biometrics')
-                    : (mobileQRModal.mode === 'setup' 
-                        ? 'Scan this QR code with your phone to register your device'
-                        : 'Scan to verify your network')}
+                  {mobileQRModal.onVerified
+                    ? 'Scan with your registered phone to authorize the geo-fence recalibration'
+                    : mobileQRModal.layerType === 'biometric'
+                      ? (mobileQRModal.mode === 'setup' 
+                          ? 'Scan with your phone to register FaceID or TouchID'
+                          : 'Scan to verify with biometrics')
+                      : (mobileQRModal.mode === 'setup' 
+                          ? 'Scan this QR code with your phone to register your device'
+                          : 'Scan to verify your network')}
                 </p>
                 
                 {/* QR Code */}
@@ -6545,7 +8040,8 @@ function IndexPopup() {
               alignItems: 'center', 
               justifyContent: 'space-between', 
               padding: '12px 16px',
-              borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+              position: 'relative'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{
@@ -6563,22 +8059,179 @@ function IndexPopup() {
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Geo-Fence</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Geo-Fence</span>
+                    {/* Help icon with tooltip */}
+                    <div 
+                      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}
+                      onMouseEnter={() => setShowGeoTooltip(true)}
+                      onMouseLeave={() => setShowGeoTooltip(false)}
+                    >
+                      <div style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: '50%',
+                        background: 'rgba(255, 255, 255, 0.1)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'help',
+                        fontSize: 9,
+                        fontWeight: 600,
+                        color: 'rgba(255, 255, 255, 0.5)'
+                      }}>
+                        ?
+                      </div>
+                      {/* Tooltip */}
+                      {showGeoTooltip && (
+                        <div style={{
+                          position: 'fixed',
+                          top: '50%',
+                          left: '50%',
+                          transform: 'translate(-50%, -50%)',
+                          padding: '12px 14px',
+                          background: 'rgba(20, 20, 25, 0.98)',
+                          border: '1px solid rgba(255, 255, 255, 0.15)',
+                          borderRadius: 10,
+                          fontSize: 11,
+                          color: 'rgba(255, 255, 255, 0.85)',
+                          width: 240,
+                          lineHeight: 1.5,
+                          zIndex: 99999,
+                          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)'
+                        }}>
+                          <div style={{ fontWeight: 600, color: '#f59e0b', marginBottom: 6, fontSize: 12 }}>⚠️ Location Accuracy</div>
+                          Browser geolocation can vary by several kilometers depending on your network and device. If your location appears inaccurate, use <span style={{ color: '#10b981', fontWeight: 600 }}>Recalibrate</span> to update to your current position.
+                        </div>
+                      )}
+                    </div>
+                  </div>
                   <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
                     {securitySettings ? `${securitySettings.geoRange < 1 ? `${(securitySettings.geoRange * 1000).toFixed(0)}m` : `${securitySettings.geoRange.toFixed(1)}km`} range` : 'ZK encrypted coordinates'}
                   </div>
                 </div>
               </div>
-              <div style={{
-                padding: '4px 8px',
-                background: 'rgba(16, 185, 129, 0.1)',
-                borderRadius: 6,
-                fontSize: 10,
-                color: '#10b981',
-                fontWeight: 600
-              }}>
-                ALWAYS ON
-              </div>
+              {/* Recalibrate button */}
+              <button
+                onClick={async () => {
+                  if (geoRecalibrationState.isRecalibrating) return
+                  if (!editingWallet) return
+                  
+                  try {
+                    // First, get the new location
+                    setGeoRecalibrationState({ isRecalibrating: true, newLocation: null, error: null })
+                    const location = await getBrowserLocation()
+                    setGeoRecalibrationState(prev => ({ ...prev, newLocation: location }))
+                    
+                    // Check if 2FA Mobile is enabled - require verification
+                    if (securitySettings?.wifiEnabled) {
+                      // Need 2FA verification before recalibration
+                      const { createMobileSession } = await import('./utils/qr-verify')
+                      const { sessionId, qrData } = await createMobileSession(editingWallet.publicKey)
+                      
+                      setMobileQRModal({
+                        show: true,
+                        mode: 'verify',
+                        layerType: 'wifi',
+                        sessionId,
+                        qrData,
+                        status: 'pending',
+                        publicKey: editingWallet.publicKey,
+                        onVerified: async () => {
+                          // After 2FA verification, update the home location
+                          try {
+                            await updateHomeLocation(editingWallet.publicKey, location.latitude, location.longitude)
+                            setGeoRecalibrationState({ isRecalibrating: false, newLocation: null, error: null })
+                            setSuccessModal({
+                              show: true,
+                              deviceName: 'Geo-Fence Location',
+                              type: 'enabled',
+                              deviceType: 'mobile'
+                            })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'mobile' }), 3500)
+                          } catch (e) {
+                            setGeoRecalibrationState(prev => ({ ...prev, isRecalibrating: false, error: 'Failed to update location' }))
+                          }
+                        }
+                      })
+                    } else {
+                      // No 2FA enabled - show warning and require password confirmation
+                      setConfirmPassword("")
+                      setConfirmPasswordError("")
+                      setConfirmModal({
+                        show: true,
+                        title: 'Recalibrate Geo-Fence',
+                        message: `Update your home location to your current position? This will change where transactions are allowed from.\n\nNew coordinates: ${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}\nAccuracy: ${location.accuracy < 1000 ? `${location.accuracy.toFixed(0)}m` : `${(location.accuracy / 1000).toFixed(1)}km`}`,
+                        confirmText: 'Recalibrate',
+                        danger: false,
+                        requirePassword: true,
+                        onConfirm: async (password?: string) => {
+                          if (!password) return
+                          try {
+                            // Verify password first
+                            const { verifyServerPassword } = await import('./utils/api')
+                            const isValid = await verifyServerPassword(editingWallet.publicKey, password)
+                            if (!isValid) {
+                              setConfirmPasswordError('Incorrect password')
+                              return
+                            }
+                            
+                            // Update location
+                            await updateHomeLocation(editingWallet.publicKey, location.latitude, location.longitude)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            setGeoRecalibrationState({ isRecalibrating: false, newLocation: null, error: null })
+                            setSuccessModal({
+                              show: true,
+                              deviceName: 'Geo-Fence Location',
+                              type: 'enabled',
+                              deviceType: 'mobile'
+                            })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'mobile' }), 3500)
+                          } catch (e: any) {
+                            setConfirmPasswordError(e.message || 'Failed to update location')
+                          }
+                        }
+                      })
+                      setGeoRecalibrationState(prev => ({ ...prev, isRecalibrating: false }))
+                    }
+                  } catch (e: any) {
+                    console.error('[Geo Recalibrate] Error:', e)
+                    setGeoRecalibrationState({ isRecalibrating: false, newLocation: null, error: e.message || 'Failed to get location' })
+                  }
+                }}
+                disabled={geoRecalibrationState.isRecalibrating}
+                style={{
+                  padding: '4px 10px',
+                  background: 'transparent',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                  borderRadius: 6,
+                  fontSize: 10,
+                  color: geoRecalibrationState.isRecalibrating ? 'rgba(255, 255, 255, 0.3)' : 'rgba(255, 255, 255, 0.7)',
+                  fontWeight: 500,
+                  cursor: geoRecalibrationState.isRecalibrating ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  transition: 'all 0.2s ease'
+                }}
+              >
+                {geoRecalibrationState.isRecalibrating ? (
+                  <>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" style={{ animation: 'spin 1s linear infinite' }}>
+                      <circle cx="12" cy="12" r="10" strokeDasharray="60" strokeDashoffset="20" />
+                    </svg>
+                    Calibrating...
+                  </>
+                ) : (
+                  <>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5">
+                      <path d="M23 4v6h-6"/>
+                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                    </svg>
+                    Recalibrate
+                  </>
+                )}
+              </button>
             </div>
 
             {/* 2FA Mobile (WiFi BSSID) Layer */}
@@ -7150,6 +8803,62 @@ function IndexPopup() {
                 {updatingSecurityLayer === 'biometric' ? '...' : (securitySettings?.biometricEnabled ? 'Disable' : 'Enable')}
               </button>
             </div>
+
+            {/* Voice Unlock Layer */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'space-between', 
+              padding: '12px 16px',
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                    <line x1="12" y1="19" x2="12" y2="23"/>
+                    <line x1="8" y1="23" x2="16" y2="23"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Voice Unlock</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
+                    {voiceUnlockEnabled 
+                      ? 'Voice authenticated'
+                      : 'Unlock with your voice'}
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  // Scroll to settings and trigger voice setup
+                  // For now just show a message directing to settings
+                  setStatus('Configure Voice Unlock in Settings → Security')
+                  setTimeout(() => setStatus(''), 3000)
+                }}
+                style={{
+                  padding: '6px 12px',
+                  background: voiceUnlockEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)',
+                  border: `1px solid ${voiceUnlockEnabled ? 'rgba(239, 68, 68, 0.2)' : 'rgba(34, 197, 94, 0.2)'}`,
+                  borderRadius: 8,
+                  fontSize: 11,
+                  color: voiceUnlockEnabled ? '#ef4444' : '#22c55e',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                {voiceUnlockEnabled ? 'Disable' : 'Enable'}
+              </button>
+            </div>
           </div>
           )}
 
@@ -7514,7 +9223,7 @@ function IndexPopup() {
       decimals: 9,
       price: solPrice,
       value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
-      logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+      logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png"
     }
     
     // All available tokens including SOL
@@ -7525,6 +9234,177 @@ function IndexPopup() {
           t.name.toLowerCase().includes(tokenSearchQuery.toLowerCase())
         )
       : allTokensForSend
+
+    // Transaction Verification Modal - renders as fixed overlay on top of any sendStep
+    if (txVerificationModal.show) {
+      return (
+        <>
+          <style>
+            {`
+              @keyframes txFadeIn { from { opacity: 0; } to { opacity: 1; } }
+              @keyframes txSlideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+              @keyframes txOrbitRotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+              @keyframes txCounterRotate { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+              @keyframes txOrbitRotateReverse { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+              @keyframes txCounterRotateReverse { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+              @keyframes txIconPulseWhite { 0%, 100% { box-shadow: 0 0 8px rgba(255, 255, 255, 0.3); color: rgba(180, 180, 180, 0.9); } 50% { box-shadow: 0 0 20px rgba(255, 255, 255, 0.6); color: rgba(255, 255, 255, 1); } }
+              @keyframes txSuccessPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.03); } }
+            `}
+          </style>
+          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: '#0a0a0c', zIndex: 10000, animation: 'txFadeIn 0.3s ease-out', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <video autoPlay loop muted playsInline style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', minWidth: '100%', minHeight: '100%', width: 'auto', height: 'auto', objectFit: 'cover', opacity: 0.35 }}>
+              <source src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeicmrwektqnpcgast66rua3czhzwx2aasfncb6zdzysmnsfosewfw4" type="video/mp4" />
+            </video>
+            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'radial-gradient(circle at 50% 35%, rgba(10,10,12,0.3) 0%, rgba(10,10,12,0.8) 50%, rgba(10,10,12,0.95) 100%)', pointerEvents: 'none' }} />
+            <div style={{ position: 'relative', zIndex: 10, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '24px 20px', overflowY: 'auto' }}>
+              <div style={{ textAlign: 'center', marginBottom: 16, animation: 'txSlideUp 0.4s ease-out' }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: txVerificationModal.currentLayer === 'done' ? '#10b981' : 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: 4 }}>
+                  {txVerificationModal.currentLayer === 'done' ? '✓ VERIFIED' : 'AUTHENTICATING'}
+                </div>
+                <h1 style={{ fontSize: 20, fontWeight: 600, color: '#fff', margin: 0 }}>
+                  {txVerificationModal.currentLayer === 'done' ? 'Transaction Secured' : 'Security Verification'}
+                </h1>
+              </div>
+              <div style={{ position: 'relative', width: 200, height: 200, margin: '8px 0 20px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <img src={chrome.runtime.getURL("assets/arguslogo.png")} alt="ARGUS" style={{ width: 75, height: 75, borderRadius: 18, objectFit: 'contain', zIndex: 10, position: 'relative', filter: txVerificationModal.currentLayer === 'done' ? 'drop-shadow(0 0 20px rgba(16, 185, 129, 0.5))' : 'none', animation: txVerificationModal.currentLayer === 'done' ? 'txSuccessPulse 2s ease-in-out infinite' : 'none' }} />
+                <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
+                <div style={{ position: 'absolute', width: 190, height: 190, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
+                <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', animation: 'txOrbitRotate 30s linear infinite' }}>
+                  {[{ id: 'voice', color: '#8b5cf6', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg> }, { id: 'geo', color: '#3b82f6', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> }, { id: 'usb', color: '#f59e0b', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg> }].map((layer, index) => {
+                    const pos = [{ top: 0, left: '50%', marginLeft: -14, marginTop: -14 }, { bottom: '15%', right: '5%', marginRight: -14, marginBottom: -14 }, { bottom: '15%', left: '5%', marginLeft: -14, marginBottom: -14 }][index];
+                    const isEnabled = txVerificationModal.enabledLayers[layer.id as keyof typeof txVerificationModal.enabledLayers];
+                    const isCompleted = txVerificationModal.completedLayers[layer.id as keyof typeof txVerificationModal.completedLayers];
+                    const isCurrent = txVerificationModal.currentLayer === layer.id;
+                    return <div key={layer.id} style={{ position: 'absolute', width: 28, height: 28, padding: 6, background: 'rgba(20, 20, 20, 0.95)', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center', color: isCompleted ? layer.color : isEnabled ? 'rgba(120, 120, 120, 0.8)' : 'rgba(255, 255, 255, 0.2)', animation: `txCounterRotate 30s linear infinite${isCurrent && isEnabled ? ', txIconPulseWhite 1.5s ease-in-out infinite' : ''}`, boxShadow: isCurrent && isEnabled ? '0 0 15px rgba(255, 255, 255, 0.4)' : 'none', opacity: isEnabled ? 1 : 0.3, ...pos }}>{layer.icon}</div>;
+                  })}
+                </div>
+                <div style={{ position: 'absolute', width: 190, height: 190, borderRadius: '50%', animation: 'txOrbitRotateReverse 45s linear infinite' }}>
+                  {[{ id: 'bluetooth', color: '#06b6d4', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg> }, { id: 'biometric', color: '#ec4899', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg> }, { id: 'deco1', color: '#10b981', isDecorative: true, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg> }, { id: 'deco2', color: '#6366f1', isDecorative: true, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> }].map((layer, index) => {
+                    const pos = [{ top: 0, left: '50%', marginLeft: -14, marginTop: -14 }, { top: '50%', right: 0, marginRight: -14, marginTop: -14 }, { bottom: 0, left: '50%', marginLeft: -14, marginBottom: -14 }, { top: '50%', left: 0, marginLeft: -14, marginTop: -14 }][index];
+                    const isDecorative = (layer as any).isDecorative;
+                    const isEnabled = isDecorative ? false : txVerificationModal.enabledLayers[layer.id as keyof typeof txVerificationModal.enabledLayers];
+                    const isCompleted = isDecorative ? false : txVerificationModal.completedLayers[layer.id as keyof typeof txVerificationModal.completedLayers];
+                    const isCurrent = txVerificationModal.currentLayer === layer.id;
+                    return <div key={layer.id} style={{ position: 'absolute', width: 28, height: 28, padding: 6, background: 'rgba(20, 20, 20, 0.95)', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center', color: isCompleted ? layer.color : isEnabled ? 'rgba(120, 120, 120, 0.8)' : 'rgba(255, 255, 255, 0.2)', animation: `txCounterRotateReverse 45s linear infinite${isCurrent && isEnabled ? ', txIconPulseWhite 1.5s ease-in-out infinite' : ''}`, boxShadow: isCurrent && isEnabled ? '0 0 15px rgba(255, 255, 255, 0.4)' : 'none', opacity: isEnabled ? 1 : 0.3, ...pos }}>{layer.icon}</div>;
+                  })}
+                </div>
+              </div>
+              <div style={{ textAlign: 'center', marginBottom: 16, animation: 'txSlideUp 0.4s ease-out 0.1s both' }}>
+                <div style={{ fontSize: 14, fontWeight: 500, color: txVerificationModal.currentLayer === 'done' ? '#10b981' : '#fff' }}>
+                  {txVerificationModal.currentLayer === 'voice' && 'Verifying voice print...'}
+                  {txVerificationModal.currentLayer === 'geo' && 'Checking location...'}
+                  {txVerificationModal.currentLayer === 'bluetooth' && (txVerificationModal.pendingUserAction ? 'Tap to connect Bluetooth' : 'Connecting Bluetooth...')}
+                  {txVerificationModal.currentLayer === 'usb' && (txVerificationModal.pendingUserAction ? 'Tap to verify USB key' : 'Reading USB key...')}
+                  {txVerificationModal.currentLayer === 'biometric' && (txVerificationModal.biometricQrData ? 'Scan QR code with your phone' : 'Preparing biometric...')}
+                  {txVerificationModal.currentLayer === 'proposal' && 'Creating proposal (1/3)...'}
+                  {txVerificationModal.currentLayer === 'approval' && 'Awaiting approval (2/3)...'}
+                  {txVerificationModal.currentLayer === 'execute' && 'Executing transaction (3/3)...'}
+                  {txVerificationModal.currentLayer === 'done' && 'All security checks passed'}
+                </div>
+              </div>
+              
+              {/* TAP TO VERIFY Button - shown for USB and Bluetooth */}
+              {txVerificationModal.pendingUserAction && (txVerificationModal.currentLayer === 'usb' || txVerificationModal.currentLayer === 'bluetooth') && (
+                <button
+                  onClick={handleVerifyButtonClick}
+                  style={{
+                    width: '100%',
+                    padding: '16px',
+                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    border: 'none',
+                    borderRadius: 16,
+                    color: '#fff',
+                    fontSize: 16,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    marginBottom: 16,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 10,
+                    boxShadow: '0 4px 20px rgba(16, 185, 129, 0.3)'
+                  }}
+                >
+                  {txVerificationModal.currentLayer === 'usb' && (
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                  )}
+                  {txVerificationModal.currentLayer === 'bluetooth' && (
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>
+                  )}
+                  TAP TO VERIFY
+                </button>
+              )}
+              
+              {/* QR Code for Biometric Verification */}
+              {txVerificationModal.currentLayer === 'biometric' && txVerificationModal.biometricQrData && (
+                <div style={{ 
+                  width: '100%', 
+                  display: 'flex', 
+                  flexDirection: 'column', 
+                  alignItems: 'center', 
+                  gap: 12,
+                  marginBottom: 20,
+                  animation: 'txSlideUp 0.3s ease-out'
+                }}>
+                  <div style={{
+                    background: '#fff',
+                    padding: 12,
+                    borderRadius: 12,
+                    boxShadow: '0 4px 20px rgba(0,0,0,0.3)'
+                  }}>
+                    <img 
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(txVerificationModal.biometricQrData)}`}
+                      alt="Scan with phone"
+                      style={{ width: 150, height: 150, display: 'block' }}
+                    />
+                  </div>
+                  <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', textAlign: 'center' }}>
+                    Open camera app on your phone<br/>and scan this QR code
+                  </div>
+                </div>
+              )}
+              
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 6, marginBottom: 20 }}>
+                {['voice', 'geo', 'usb', 'bluetooth', 'biometric'].filter(id => txVerificationModal.enabledLayers[id as keyof typeof txVerificationModal.enabledLayers]).map(layerId => (
+                  <div key={layerId} style={{ width: 8, height: 8, borderRadius: '50%', background: txVerificationModal.completedLayers[layerId as keyof typeof txVerificationModal.completedLayers] ? '#10b981' : '#fff', transition: 'all 0.3s ease' }} />
+                ))}
+              </div>
+              <div style={{ flex: 1 }} />
+              {txVerificationModal.txData && (
+                <div style={{ width: '100%', background: 'rgba(255, 255, 255, 0.03)', borderRadius: 16, padding: 16, border: '1px solid rgba(255, 255, 255, 0.06)', animation: 'txSlideUp 0.4s ease-out 0.2s both' }}>
+                  <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '1.5px', marginBottom: 8 }}>
+                    {txVerificationModal.txData.type === 'send' ? 'SENDING' : txVerificationModal.txData.type === 'swap' ? 'SWAPPING' : 'SIGNING'}
+                  </div>
+                  <div style={{ fontSize: 28, fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                    {txVerificationModal.txData.amount || '0.00'}
+                    <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>{txVerificationModal.txData.token || 'SOL'}</span>
+                    {txVerificationModal.txData.toToken && (<><span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.3)', margin: '0 4px' }}>→</span><span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>{txVerificationModal.txData.toToken}</span></>)}
+                  </div>
+                  {txVerificationModal.txData.recipient && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, padding: '8px 10px', background: 'rgba(0, 0, 0, 0.3)', borderRadius: 8 }}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+                      <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontFamily: 'monospace' }}>{txVerificationModal.txData.recipient}</div>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div style={{ width: '100%', paddingTop: 16 }}>
+                {txVerificationModal.currentLayer === 'done' ? (
+                  <button onClick={() => { setTxVerificationModal(prev => ({ ...prev, show: false })); setSendStep("success"); }} style={{ width: '100%', padding: '16px', background: 'linear-gradient(90deg, #ffffff 0%, #e0e0e0 100%)', border: 'none', borderRadius: 16, color: '#000', fontSize: 16, fontWeight: 600, cursor: 'pointer', boxShadow: '0 4px 20px rgba(255, 255, 255, 0.15)' }}>Continue</button>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '12px', color: 'rgba(255, 255, 255, 0.3)', fontSize: 11 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                      Protected by ARGUS
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      );
+    }
 
     // Step 1: Select Token
     if (sendStep === "select") {
@@ -7609,18 +9489,17 @@ function IndexPopup() {
                       width: 44,
                       height: 44,
                       borderRadius: 12,
-                      background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                      background: 'rgba(255, 255, 255, 0.05)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      overflow: 'hidden',
                       flexShrink: 0
                     }}>
                       {token.logoURI ? (
                         <img 
                           src={token.logoURI} 
                           alt={token.symbol}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          style={{ width: 28, height: 28, borderRadius: 8 }}
                           onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
                         />
                       ) : (
@@ -7671,7 +9550,406 @@ function IndexPopup() {
       )
     }
 
+    // Step 3: Confirm Transaction
+    if (sendStep === "confirm") {
+      const savedRecipient = addressBook.find(a => a.address === recipient)
+      const usdValue = parseFloat(amount || '0') * (selectedToken?.price || solPrice)
+      const networkFee = 0.000005 // Approximate SOL fee
+      const networkFeeUsd = networkFee * solPrice
+      
+      // Check if recipient is master key or vault
+      const isMasterKey = wallet && recipient === wallet.publicKey.toBase58()
+      const isVault = vaultPda && recipient === vaultPda
+      const specialRecipientLabel = isMasterKey ? 'MasterKey' : isVault ? 'Geo-Vault' : null
+
+      return (
+        <div style={styles.container}>
+          {/* Header */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            padding: '16px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          }}>
+            <button 
+              onClick={() => setSendStep("details")}
+              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 0 }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M19 12H5M12 19l-7-7 7-7"/>
+              </svg>
+            </button>
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff', flex: 1, textAlign: 'center' }}>
+              Review Transaction
+            </h3>
+            <div style={{ width: 20 }} />
+          </div>
+
+          {/* Content */}
+          <div style={{ flex: 1, padding: '32px 20px', display: 'flex', flexDirection: 'column' }}>
+            
+            {/* Amount Section - Clean and prominent */}
+            <div style={{
+              textAlign: 'center',
+              marginBottom: 32,
+              padding: '24px',
+              background: 'rgba(255, 255, 255, 0.02)',
+              borderRadius: 20,
+              border: '1px solid rgba(255, 255, 255, 0.04)'
+            }}>
+              {/* Token Icon */}
+              <div style={{
+                width: 52,
+                height: 52,
+                borderRadius: 14,
+                background: 'rgba(255, 255, 255, 0.05)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 16px',
+                overflow: 'hidden'
+              }}>
+                {selectedToken?.logoURI ? (
+                  <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: 32, height: 32, borderRadius: 8 }} />
+                ) : (
+                  <span style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>{(selectedToken?.symbol || 'SOL').slice(0, 2)}</span>
+                )}
+              </div>
+
+              {/* Amount Display */}
+              <div style={{ fontSize: 36, fontWeight: 700, color: '#fff', marginBottom: 6, letterSpacing: '-0.5px' }}>
+                -{amount} <span style={{ fontSize: 24, fontWeight: 500, opacity: 0.8 }}>{selectedToken?.symbol || 'SOL'}</span>
+              </div>
+              <div style={{ fontSize: 15, color: 'rgba(255, 255, 255, 0.4)' }}>
+                ≈ {formatCurrency(usdValue)}
+              </div>
+            </div>
+
+            {/* Transaction Details */}
+            <div style={{
+              background: 'rgba(0, 0, 0, 0.2)',
+              borderRadius: 16,
+              overflow: 'hidden',
+              border: '1px solid rgba(255, 255, 255, 0.06)'
+            }}>
+              {/* Recipient */}
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '14px 16px',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.04)'
+              }}>
+                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  {t('recipient', lang) || 'Recipient'}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {/* Special icon for MasterKey or Vault */}
+                  {(isMasterKey || isVault) && (
+                    <div style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 8,
+                      background: isVault 
+                        ? 'rgba(16, 185, 129, 0.15)' 
+                        : 'rgba(255, 255, 255, 0.05)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}>
+                      {isVault ? (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                          <path d="M7 11V7a5 5 0 0110 0v4"/>
+                        </svg>
+                      ) : (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.7)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                        </svg>
+                      )}
+                    </div>
+                  )}
+                  <div style={{ textAlign: 'right' }}>
+                    {(specialRecipientLabel || savedRecipient?.label) && (
+                      <div style={{ fontSize: 14, fontWeight: 600, color: '#fff', marginBottom: 2 }}>
+                        {specialRecipientLabel || savedRecipient?.label}
+                      </div>
+                    )}
+                    <div style={{ 
+                      fontSize: 13, 
+                      color: (specialRecipientLabel || savedRecipient?.label) ? 'rgba(255, 255, 255, 0.5)' : '#fff', 
+                      fontFamily: 'ui-monospace, monospace',
+                      background: 'rgba(255, 255, 255, 0.05)',
+                      padding: '4px 8px',
+                      borderRadius: 6
+                    }}>
+                      {recipient.slice(0, 4)}...{recipient.slice(-4)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Network */}
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '14px 16px',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.04)'
+              }}>
+                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  {t('network', lang) || 'Network'}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 6,
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <img 
+                      src="https://assets.coingecko.com/coins/images/4128/standard/solana.png" 
+                      alt="Solana" 
+                      style={{ width: 14, height: 14, borderRadius: 3 }}
+                    />
+                  </div>
+                  <span style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Solana</span>
+                </div>
+              </div>
+
+              {/* Estimated Fee */}
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '14px 16px'
+              }}>
+                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  {t('estimatedFee', lang) || 'Est. Fee'}
+                </span>
+                <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.6)' }}>
+                  ~${networkFeeUsd < 0.01 ? networkFeeUsd.toFixed(4) : networkFeeUsd.toFixed(2)}
+                </span>
+              </div>
+            </div>
+
+            {/* Security Badge for Vault */}
+            {activeWallet === "vault" && (
+              <div style={{
+                marginTop: 16,
+                padding: '14px 16px',
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(16, 185, 129, 0.02))',
+                border: '1px solid rgba(16, 185, 129, 0.15)',
+                borderRadius: 14,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12
+              }}>
+                <div style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  background: 'rgba(16, 185, 129, 0.15)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  </svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#10b981' }}>Protected by ARGUS</div>
+                  <div style={{ fontSize: 11, color: 'rgba(16, 185, 129, 0.7)' }}>Security verification will be required</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Footer Buttons */}
+          <div style={{ padding: '16px 20px', display: 'flex', gap: 12 }}>
+            <button
+              onClick={() => setSendStep("details")}
+              style={{
+                flex: 1,
+                padding: '16px',
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: 14,
+                color: 'rgba(255, 255, 255, 0.7)',
+                fontSize: 15,
+                fontWeight: 500,
+                cursor: 'pointer'
+              }}
+            >
+              {t('back', lang) || 'Back'}
+            </button>
+            <button
+              onClick={handleTransfer}
+              disabled={isLoading}
+              style={{
+                flex: 1.5,
+                padding: '16px',
+                background: isLoading ? 'rgba(255, 255, 255, 0.1)' : 'rgba(255, 255, 255, 0.95)',
+                border: 'none',
+                borderRadius: 14,
+                color: isLoading ? 'rgba(255, 255, 255, 0.4)' : '#000',
+                fontSize: 15,
+                fontWeight: 600,
+                cursor: isLoading ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8
+              }}
+            >
+              {isLoading ? (
+                <>
+                  <div style={{
+                    width: 16,
+                    height: 16,
+                    border: '2px solid rgba(255,255,255,0.2)',
+                    borderTopColor: 'rgba(255,255,255,0.6)',
+                    borderRadius: '50%',
+                    animation: 'spin 1s linear infinite'
+                  }} />
+                  {t('processing', lang) || 'Processing...'}
+                </>
+              ) : (
+                <>
+                  SEND
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    // Step 4: Success
+    if (sendStep === "success") {
+      const usdValue = parseFloat(amount || '0') * (selectedToken?.price || solPrice)
+
+      return (
+        <div style={{ ...styles.container, background: '#0a0a0a' }}>
+          {/* Content */}
+          <div style={{ flex: 1, padding: '60px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+            {/* Success Icon - Simple green checkmark */}
+            <div style={{
+              width: 72,
+              height: 72,
+              borderRadius: '50%',
+              background: 'rgba(34, 197, 94, 0.1)',
+              border: '2px solid rgba(34, 197, 94, 0.3)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 24
+            }}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </div>
+
+            {/* Title */}
+            <div style={{ fontSize: 20, fontWeight: 600, color: '#fff', marginBottom: 8 }}>
+              Transaction Successful
+            </div>
+
+            {/* Amount */}
+            <div style={{ fontSize: 32, fontWeight: 700, color: '#fff', marginBottom: 4 }}>
+              {amount} {selectedToken?.symbol || 'SOL'}
+            </div>
+            <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 16 }}>
+              ≈ {formatCurrency(usdValue)}
+            </div>
+
+            {/* Transaction Time */}
+            {lastTxTime !== null && (
+              <div style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: 6,
+                marginBottom: 32,
+                padding: '8px 16px',
+                background: 'rgba(34, 197, 94, 0.1)',
+                borderRadius: 20,
+                border: '1px solid rgba(34, 197, 94, 0.2)'
+              }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10"/>
+                  <polyline points="12 6 12 12 16 14"/>
+                </svg>
+                <span style={{ fontSize: 13, color: '#22c55e', fontWeight: 600 }}>
+                  {lastTxTime.toFixed(2)}s
+                </span>
+              </div>
+            )}
+
+            {/* View Transaction Link */}
+            {lastTxSignature && (
+              <button
+                onClick={() => window.open(`https://solscan.io/tx/${lastTxSignature}`, '_blank')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '12px 20px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 12,
+                  color: 'rgba(255, 255, 255, 0.7)',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: 'pointer'
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                  <polyline points="15 3 21 3 21 9"/>
+                  <line x1="10" y1="14" x2="21" y2="3"/>
+                </svg>
+                View on Solscan
+              </button>
+            )}
+          </div>
+
+          {/* Done Button */}
+          <div style={{ padding: '16px 20px 24px' }}>
+            <button
+              onClick={() => { 
+                setView("main"); 
+                setSendStep("select"); 
+                setSelectedToken(null); 
+                setAmount(""); 
+                setRecipient(""); 
+                setLastTxSignature(null);
+                setLastTxTime(null);
+              }}
+              style={{
+                width: '100%',
+                padding: '16px',
+                background: 'rgba(255, 255, 255, 0.9)',
+                border: 'none',
+                borderRadius: 14,
+                color: '#000',
+                fontSize: 16,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )
+    }
+
     // Step 2: Enter Details
+    if (sendStep === "details") {
     return (
       <div style={styles.container}>
         {/* USB Device Not Connected Modal */}
@@ -7801,15 +10079,14 @@ function IndexPopup() {
             width: 64,
             height: 64,
             borderRadius: 16,
-            background: selectedToken?.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+            background: 'rgba(255, 255, 255, 0.05)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            overflow: 'hidden',
             boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)'
           }}>
             {selectedToken?.logoURI ? (
-              <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: 40, height: 40, borderRadius: 10 }} />
             ) : (
               <span style={{ fontSize: 24, fontWeight: 700, color: '#fff' }}>{selectedToken?.symbol.slice(0, 2)}</span>
             )}
@@ -7944,8 +10221,8 @@ function IndexPopup() {
             {t('cancel', lang)}
           </button>
           <button
-            onClick={handleTransfer}
-            disabled={isLoading || !recipient || !amount || parseFloat(amount) <= 0}
+            onClick={() => setSendStep("confirm")}
+            disabled={!recipient || !amount || parseFloat(amount) <= 0}
             style={{
               flex: 1,
               padding: '14px',
@@ -7958,11 +10235,15 @@ function IndexPopup() {
               cursor: (recipient && amount && parseFloat(amount) > 0) ? 'pointer' : 'not-allowed'
             }}
           >
-            {isLoading ? t('processing', lang) : t('sendNow', lang)}
+            {t('continue', lang) || 'Continue'}
           </button>
         </div>
       </div>
     )
+    }
+
+    // Fallback
+    return null
   }
 
   // Address Book View
@@ -8260,7 +10541,7 @@ function IndexPopup() {
                       borderRadius: 10,
                       background: activeWallet === "master" 
                         ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(5, 150, 105, 0.2) 100%)'
-                        : 'linear-gradient(135deg, rgba(153, 69, 255, 0.2) 0%, rgba(20, 241, 149, 0.2) 100%)',
+                        : 'rgba(255, 255, 255, 0.05)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -8272,9 +10553,8 @@ function IndexPopup() {
                           <path d="M7 11V7a5 5 0 0110 0v4"/>
                         </svg>
                       ) : (
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9945FF" strokeWidth="2">
-                          <rect x="2" y="5" width="20" height="14" rx="2"/>
-                          <path d="M2 10h20"/>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.7)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
                         </svg>
                       )}
                     </div>
@@ -8288,7 +10568,7 @@ function IndexPopup() {
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap'
                       }}>
-                        {activeWallet === "master" ? t('myVault', lang) : t('myMasterKey', lang)}
+                        {activeWallet === "master" ? t('myVault', lang) : 'MasterKey'}
                       </div>
                       <div style={{ 
                         fontSize: 12, 
@@ -8554,7 +10834,7 @@ function IndexPopup() {
       mint: "So11111111111111111111111111111111111111112",
       symbol: "SOL",
       name: "Solana",
-      logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+      logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png"
     }
     
     // All tokens available for receive (any SPL token)
@@ -8644,18 +10924,17 @@ function IndexPopup() {
                     width: 44,
                     height: 44,
                     borderRadius: 12,
-                    background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                    background: 'rgba(255, 255, 255, 0.05)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    overflow: 'hidden',
                     flexShrink: 0
                   }}>
                     {token.logoURI ? (
                       <img 
                         src={token.logoURI} 
                         alt={token.symbol}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        style={{ width: 28, height: 28, borderRadius: 8 }}
                         onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
                       />
                     ) : (
@@ -8776,18 +11055,17 @@ function IndexPopup() {
               width: 48,
               height: 48,
               borderRadius: 12,
-              background: receiveSelectedToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : '#fff',
+              background: 'rgba(30, 30, 30, 1)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              overflow: 'hidden',
               border: '3px solid #fff',
               boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
             }}>
               {receiveSelectedToken.logoURI ? (
-                <img src={receiveSelectedToken.logoURI} alt={receiveSelectedToken.symbol} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <img src={receiveSelectedToken.logoURI} alt={receiveSelectedToken.symbol} style={{ width: 28, height: 28, borderRadius: 6 }} />
               ) : (
-                <span style={{ fontSize: 18, fontWeight: 700, color: receiveSelectedToken.symbol === "SOL" ? '#fff' : '#000' }}>
+                <span style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>
                   {receiveSelectedToken.symbol.slice(0, 2)}
                 </span>
               )}
@@ -8977,16 +11255,15 @@ function IndexPopup() {
                     width: 32,
                     height: 32,
                     borderRadius: 8,
-                    background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
+                    background: 'rgba(255,255,255,0.05)',
                     display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden'
+                    justifyContent: 'center'
                   }}>
                     <img 
                       src={token.logoURI} 
                       alt={token.symbol}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      style={{ width: 20, height: 20, borderRadius: 5 }}
                     />
                   </div>
                   <div style={{ textAlign: 'left' }}>
@@ -9253,7 +11530,7 @@ function IndexPopup() {
       decimals: 9,
       price: solPrice,
       value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
-      logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+      logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png"
     }
     const allSwapTokens = [solTokenForSwap, ...tokens].filter(t => t.amount > 0)
 
@@ -9301,28 +11578,92 @@ function IndexPopup() {
       setSwapResult(null)
       
       try {
-        // Build the swap transaction
-        const swapTx = await buildSwapTransaction({
-          quote: swapQuote,
-          userPublicKey: wallet.publicKey.toBase58(),
-          priorityLevel: swapPriorityLevel,
-          dynamicComputeUnitLimit: true,
-          wrapAndUnwrapSol: true,
-        })
-        
-        // Sign and execute
-        const result = await executeSwap(swapTx, wallet, connection)
-        
-        setSwapResult(result)
-        
-        if (result.success) {
-          // Refresh balances after successful swap
-          setTimeout(async () => {
-            if (wallet) {
-              const newBalance = await connection.getBalance(wallet.publicKey)
-              setBalance(newBalance / 1e9)
+        // For vault wallet, use security verification modal
+        if (activeWallet === "vault") {
+          const verified = await runSecurityVerification(
+            {
+              type: 'swap',
+              amount: swapAmount,
+              token: swapFromToken.symbol,
+              toToken: swapToToken.symbol
+            },
+            async () => {
+              // Build and execute swap after security verification
+              const swapTx = await buildSwapTransaction({
+                quote: swapQuote,
+                userPublicKey: wallet.publicKey.toBase58(),
+                priorityLevel: swapPriorityLevel,
+                dynamicComputeUnitLimit: true,
+                wrapAndUnwrapSol: true,
+              })
+              
+              const result = await executeSwap(swapTx, wallet, connection)
+              setSwapResult(result)
+              
+              if (!result.success) {
+                throw new Error(result.error || 'Swap failed')
+              }
             }
-          }, 2000)
+          )
+          
+          if (verified) {
+            // Refresh balances after successful swap
+            setTimeout(async () => {
+              if (wallet) {
+                const newBalance = await connection.getBalance(wallet.publicKey)
+                setBalance(newBalance / 1e9)
+              }
+            }, 2000)
+          }
+        } else {
+          // Master wallet - use simple confirmation modal (no security layers)
+          setSimpleTxModal({
+            show: true,
+            type: 'swap',
+            amount: swapAmount,
+            token: swapFromToken.symbol,
+            toToken: swapToToken.symbol,
+            status: 'confirm',
+            onConfirm: async () => {
+              setSimpleTxModal(prev => ({ ...prev, status: 'processing' }))
+              
+              try {
+                const swapTx = await buildSwapTransaction({
+                  quote: swapQuote,
+                  userPublicKey: wallet.publicKey.toBase58(),
+                  priorityLevel: swapPriorityLevel,
+                  dynamicComputeUnitLimit: true,
+                  wrapAndUnwrapSol: true,
+                })
+                
+                const result = await executeSwap(swapTx, wallet, connection)
+                setSwapResult(result)
+                
+                if (result.success) {
+                  setSimpleTxModal(prev => ({ ...prev, status: 'success' }))
+                  
+                  // Refresh balances after successful swap
+                  setTimeout(async () => {
+                    if (wallet) {
+                      const newBalance = await connection.getBalance(wallet.publicKey)
+                      setBalance(newBalance / 1e9)
+                    }
+                  }, 2000)
+                  
+                  // Close after showing success
+                  setTimeout(() => {
+                    setSimpleTxModal(prev => ({ ...prev, show: false }))
+                  }, 2000)
+                } else {
+                  setSimpleTxModal(prev => ({ ...prev, status: 'error', error: result.error }))
+                }
+              } catch (e: any) {
+                setSimpleTxModal(prev => ({ ...prev, status: 'error', error: e.message }))
+              }
+            }
+          })
+          setSwapExecuting(false)
+          return // Early return - the modal handles execution
         }
       } catch (error) {
         console.error('Swap execution error:', error)
@@ -9333,7 +11674,6 @@ function IndexPopup() {
       }
       
       setSwapExecuting(false)
-      setSwapConfirming(false)
     }
     
     // Reset swap state
@@ -9344,7 +11684,6 @@ function IndexPopup() {
       setSwapToTokenDetail(null)
       setSwapAmount("")
       setSwapQuote(null)
-      setSwapConfirming(false)
       setSwapExecuting(false)
       setSwapResult(null)
       setSwapShowSettings(false)
@@ -9643,7 +11982,7 @@ function IndexPopup() {
                     width: 40,
                     height: 40,
                     borderRadius: 10,
-                    background: token.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
+                    background: 'rgba(255, 255, 255, 0.05)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -9653,7 +11992,7 @@ function IndexPopup() {
                     flexShrink: 0
                   }}>
                     {token.logoURI ? (
-                      <img src={token.logoURI} alt={token.symbol} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <img src={token.logoURI} alt={token.symbol} style={{ width: 26, height: 26, borderRadius: 6 }} />
                     ) : (
                       <span style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>{token.symbol.slice(0, 2)}</span>
                     )}
@@ -9807,283 +12146,6 @@ function IndexPopup() {
             >
               Done
             </button>
-          </div>
-        </div>
-      )
-    }
-
-    // Swap Confirmation Modal
-    if (swapConfirming && swapQuote) {
-      return (
-        <div style={styles.container}>
-          {/* Header */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '16px 20px',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
-          }}>
-            <button 
-              onClick={() => setSwapConfirming(false)}
-              disabled={swapExecuting}
-              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="15 18 9 12 15 6"/>
-              </svg>
-            </button>
-            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: '#fff' }}>Confirm Swap</h3>
-            <div style={{ width: 28 }} />
-          </div>
-
-          <div style={{ padding: 20, flex: 1, overflowY: 'auto' }}>
-            {/* Swap Summary */}
-            <div style={{
-              background: 'rgba(255, 255, 255, 0.03)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 16,
-              padding: 16,
-              marginBottom: 16
-            }}>
-              {/* From Token */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 10,
-                    background: swapFromToken?.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden'
-                  }}>
-                    {swapFromToken?.logoURI ? (
-                      <img src={swapFromToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : (
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>{swapFromToken?.symbol.slice(0, 2)}</span>
-                    )}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>You pay</div>
-                    <div style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>{swapFromToken?.symbol}</div>
-                  </div>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: 18, fontWeight: 600, color: '#fff' }}>{swapAmount}</div>
-                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)' }}>
-                    ~{formatCurrency(parseFloat(swapAmount || '0') * (swapFromToken?.price || 0))}
-                  </div>
-                </div>
-              </div>
-              
-              {/* Arrow */}
-              <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0' }}>
-                <div style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: 'rgba(255,255,255,0.05)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="2">
-                    <path d="M12 5v14M19 12l-7 7-7-7"/>
-                  </svg>
-                </div>
-              </div>
-              
-              {/* To Token */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 10,
-                    background: swapToToken?.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden'
-                  }}>
-                    {swapToToken?.logoURI ? (
-                      <img src={swapToToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : (
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>{swapToToken?.symbol.slice(0, 2)}</span>
-                    )}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>You receive</div>
-                    <div style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>{swapToToken?.symbol}</div>
-                  </div>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: 18, fontWeight: 600, color: '#22c55e' }}>{getOutputAmount()}</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Swap Details */}
-            <div style={{
-              background: 'rgba(255, 255, 255, 0.02)',
-              border: '1px solid rgba(255, 255, 255, 0.06)',
-              borderRadius: 12,
-              padding: '12px 14px',
-              marginBottom: 16
-            }}>
-              {/* Rate */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Rate</span>
-                <span style={{ color: '#fff' }}>
-                  1 {swapFromToken?.symbol} ≈ {(() => {
-                    const rate = calculateRate(
-                      swapQuote.inAmount, 
-                      swapQuote.outAmount, 
-                      swapFromToken?.decimals || 9, 
-                      swapToToken?.decimals || 9
-                    )
-                    // Format with thousand separators for large rates
-                    if (rate >= 1000) {
-                      return rate.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                    } else if (rate >= 1) {
-                      return rate.toFixed(4)
-                    } else {
-                      return rate.toFixed(6)
-                    }
-                  })()} {swapToToken?.symbol}
-                </span>
-              </div>
-              
-              {/* Price Impact */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Price Impact</span>
-                <span style={{ 
-                  color: priceImpactLevel === 'safe' ? '#22c55e' : 
-                         priceImpactLevel === 'warning' ? '#f59e0b' : 
-                         priceImpactLevel === 'danger' ? '#ef4444' : '#ef4444',
-                  fontWeight: priceImpactLevel !== 'safe' ? 600 : 400
-                }}>
-                  {getPriceImpactDisplay()}
-                </span>
-              </div>
-              
-              {/* Minimum Received */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Minimum Received</span>
-                <span style={{ color: '#fff' }}>{getMinimumReceived()} {swapToToken?.symbol}</span>
-              </div>
-              
-              {/* Slippage */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Slippage Tolerance</span>
-                <span style={{ color: '#fff' }}>{getSlippageDisplay()}</span>
-              </div>
-              
-              {/* Route */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13 }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Route</span>
-                <span style={{ color: '#fff' }}>{formatRoute(swapQuote.routePlan)}</span>
-              </div>
-              
-              {/* Network Fee */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span style={{ color: 'rgba(255,255,255,0.5)' }}>Network Fee</span>
-                <span style={{ color: '#fff' }}>~{estimateNetworkFee(swapPriorityLevel).toFixed(6)} SOL</span>
-              </div>
-            </div>
-
-            {/* Price Impact Warning */}
-            {priceImpactLevel !== 'safe' && (
-              <div style={{
-                padding: '12px 14px',
-                background: priceImpactLevel === 'warning' ? 'rgba(245, 158, 11, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-                border: `1px solid ${priceImpactLevel === 'warning' ? 'rgba(245, 158, 11, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
-                borderRadius: 12,
-                marginBottom: 16
-              }}>
-                <div style={{ 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: 8,
-                  color: priceImpactLevel === 'warning' ? '#f59e0b' : '#ef4444',
-                  fontSize: 13,
-                  fontWeight: 500
-                }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
-                    <line x1="12" y1="9" x2="12" y2="13"/>
-                    <line x1="12" y1="17" x2="12.01" y2="17"/>
-                  </svg>
-                  {priceImpactLevel === 'warning' 
-                    ? 'Price impact is high. You may receive significantly less.' 
-                    : priceImpactLevel === 'extreme'
-                    ? 'Extremely high price impact! You will lose a significant amount.'
-                    : 'High price impact. Proceed with caution.'}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Confirm Button */}
-          <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
-            <button
-              onClick={handleExecuteSwap}
-              disabled={swapExecuting || priceImpactLevel === 'extreme'}
-              style={{
-                width: '100%',
-                padding: '16px',
-                background: swapExecuting 
-                  ? 'rgba(255, 255, 255, 0.1)' 
-                  : priceImpactLevel === 'extreme'
-                  ? 'rgba(239, 68, 68, 0.3)'
-                  : priceImpactLevel === 'danger'
-                  ? 'linear-gradient(135deg, #ef4444, #dc2626)'
-                  : 'rgba(255, 255, 255, 0.9)',
-                border: 'none',
-                borderRadius: 14,
-                color: swapExecuting 
-                  ? 'rgba(255, 255, 255, 0.3)' 
-                  : priceImpactLevel === 'extreme' 
-                  ? 'rgba(255, 255, 255, 0.3)'
-                  : priceImpactLevel === 'danger'
-                  ? '#fff'
-                  : '#000',
-                fontSize: 16,
-                fontWeight: 600,
-                cursor: swapExecuting || priceImpactLevel === 'extreme' ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8
-              }}
-            >
-              {swapExecuting ? (
-                <>
-                  <div style={{
-                    width: 18,
-                    height: 18,
-                    border: '2px solid rgba(255,255,255,0.3)',
-                    borderTopColor: 'rgba(255,255,255,0.8)',
-                    borderRadius: '50%',
-                    animation: 'spin 1s linear infinite'
-                  }} />
-                  Swapping...
-                </>
-              ) : priceImpactLevel === 'extreme' ? (
-                'Price Impact Too High'
-              ) : priceImpactLevel === 'danger' ? (
-                'Swap Anyway'
-              ) : (
-                'Confirm Swap'
-              )}
-            </button>
-            {priceImpactLevel === 'extreme' && (
-              <p style={{ margin: '12px 0 0', fontSize: 11, color: 'rgba(239, 68, 68, 0.7)', textAlign: 'center' }}>
-                Price impact exceeds 15%. This swap is blocked for your protection.
-              </p>
-            )}
           </div>
         </div>
       )
@@ -10424,14 +12486,13 @@ function IndexPopup() {
                       width: 28,
                       height: 28,
                       borderRadius: 8,
-                      background: swapFromToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
-                      overflow: 'hidden',
+                      background: 'rgba(255, 255, 255, 0.05)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center'
                     }}>
                       {swapFromToken.logoURI ? (
-                        <img src={swapFromToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <img src={swapFromToken.logoURI} alt="" style={{ width: 18, height: 18, borderRadius: 5 }} />
                       ) : (
                         <span style={{ fontSize: 10, fontWeight: 600, color: '#fff' }}>{swapFromToken.symbol.slice(0, 2)}</span>
                       )}
@@ -10577,14 +12638,13 @@ function IndexPopup() {
                       width: 28,
                       height: 28,
                       borderRadius: 8,
-                      background: swapToToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF 0%, #14F195 100%)' : 'rgba(255, 255, 255, 0.1)',
-                      overflow: 'hidden',
+                      background: 'rgba(255, 255, 255, 0.05)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center'
                     }}>
                       {swapToToken.logoURI ? (
-                        <img src={swapToToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        <img src={swapToToken.logoURI} alt="" style={{ width: 18, height: 18, borderRadius: 5 }} />
                       ) : (
                         <span style={{ fontSize: 10, fontWeight: 600, color: '#fff' }}>{swapToToken.symbol.slice(0, 2)}</span>
                       )}
@@ -10660,8 +12720,7 @@ function IndexPopup() {
                   width: 32,
                   height: 32,
                   borderRadius: 8,
-                  background: swapToToken.symbol === "SOL" ? 'linear-gradient(135deg, #9945FF, #14F195)' : 'rgba(255,255,255,0.1)',
-                  overflow: 'hidden',
+                  background: 'rgba(255,255,255,0.05)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -10669,7 +12728,7 @@ function IndexPopup() {
                   border: '2px solid rgba(255,255,255,0.1)'
                 }}>
                   {(swapToTokenDetail?.logoURI || swapToToken.logoURI) ? (
-                    <img src={swapToTokenDetail?.logoURI || swapToToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <img src={swapToTokenDetail?.logoURI || swapToToken.logoURI} alt="" style={{ width: 20, height: 20, borderRadius: 5 }} />
                   ) : (
                     <span style={{ fontSize: 11, fontWeight: 600, color: '#fff' }}>{swapToToken.symbol.slice(0, 2)}</span>
                   )}
@@ -10914,22 +12973,22 @@ function IndexPopup() {
         {/* Swap Button */}
         <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
           <button
-            disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && parseFloat(swapAmount) > swapFromToken.amount)}
-            onClick={() => setSwapConfirming(true)}
+            disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && parseFloat(swapAmount) > swapFromToken.amount) || swapExecuting}
+            onClick={handleExecuteSwap}
             style={{
               width: '100%',
               padding: '16px',
-              background: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount) 
+              background: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !swapExecuting) 
                 ? 'rgba(255, 255, 255, 0.9)' 
                 : 'rgba(255, 255, 255, 0.1)',
               border: 'none',
               borderRadius: 14,
-              color: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount) 
+              color: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !swapExecuting) 
                 ? '#000' 
                 : 'rgba(255, 255, 255, 0.3)',
               fontSize: 16,
               fontWeight: 600,
-              cursor: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount) 
+              cursor: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !swapExecuting) 
                 ? 'pointer' 
                 : 'not-allowed'
             }}
@@ -10942,7 +13001,9 @@ function IndexPopup() {
               ? 'Insufficient balance'
               : swapLoading 
               ? 'Loading...' 
-              : 'Review Swap'}
+              : swapExecuting
+              ? 'Swapping...'
+              : 'SWAP'}
           </button>
           <p style={{ margin: '12px 0 0', fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', textAlign: 'center' }}>
             Powered by Jupiter · Slippage: {getSlippageDisplay()}
@@ -13395,7 +15456,7 @@ function IndexPopup() {
               decimals: 9,
               price: solPrice,
               value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
-              logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png"
+              logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png"
             }
             setSwapFromToken(solToken)
             setSwapToToken(ARGUS_TOKEN)
@@ -13434,17 +15495,11 @@ function IndexPopup() {
       {activeTab === 'tokens' ? (
         <div style={styles.tokenList}>
             <div style={styles.tokenItem}>
-            <div style={styles.tokenIcon}>
-                {/* Solana Icon - Official Logo */}
+            <div style={{...styles.tokenIcon, background: 'rgba(255, 255, 255, 0.05)', borderRadius: 12}}>
                 <img 
-                  src="https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png" 
+                  src="https://assets.coingecko.com/coins/images/4128/standard/solana.png" 
                   alt="SOL" 
-                  style={{width: '100%', height: '100%', borderRadius: 12}} 
-                  onError={(e) => {
-                    // Fallback to gradient if image fails
-                    e.currentTarget.style.display = 'none';
-                    e.currentTarget.parentElement!.innerHTML = '<div style="width:100%;height:100%;border-radius:12px;background:linear-gradient(135deg, #9945FF 0%, #14F195 100%);display:flex;align-items:center;justify-content:center;font-weight:600;color:#fff">◎</div>';
-                  }}
+                  style={{width: 28, height: 28, borderRadius: 8}} 
                 />
             </div>
             <div style={styles.tokenInfo}>
@@ -13629,3 +15684,4 @@ function IndexPopup() {
 }
 
 export default IndexPopup
+

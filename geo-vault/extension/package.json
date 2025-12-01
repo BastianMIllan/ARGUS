@@ -46,7 +46,9 @@
       "geolocation",
       "storage",
       "scripting",
-      "activeTab"
+      "activeTab",
+      "offscreen",
+      "audioCapture"
     ],
     "host_permissions": [
       "https://*/*",
@@ -63,8 +65,12 @@
         "resources": [
           "tabs/approval/*",
           "tabs/usb-setup/*",
+          "tabs/usb-verify/*",
           "tabs/bluetooth-setup/*",
+          "tabs/bluetooth-verify/*",
           "tabs/onboarding/*",
+          "tabs/voice-record/*",
+          "tabs/voice-setup/*",
           "assets/*"
         ],
         "matches": [

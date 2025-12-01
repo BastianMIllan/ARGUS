@@ -15,13 +15,14 @@ export const getBrowserLocation = (): Promise<Coordinates> => {
 
         const options = {
             enableHighAccuracy: true,
-            timeout: 20000, // Increased to 20s
+            timeout: 20000,
             maximumAge: 0
         };
 
         navigator.geolocation.getCurrentPosition(
             (position) => {
                 console.log("[Geo] Success:", position.coords);
+                console.log("[Geo] Accuracy:", position.coords.accuracy, "meters");
                 resolve({
                     latitude: position.coords.latitude,
                     longitude: position.coords.longitude,

@@ -70,12 +70,38 @@ export const checkVaultExists = async (walletPublicKey: string) => {
     return await res.json();
 };
 
+export const getHomeLocation = async (walletPublicKey: string) => {
+    const res = await fetch(`${API_URL}/home-location/${walletPublicKey}`);
+    if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to get home location");
+    }
+    return await res.json();
+};
+
+export const updateHomeLocation = async (
+    walletPublicKey: string,
+    latitude: number,
+    longitude: number
+) => {
+    const res = await fetch(`${API_URL}/update-home-location`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ walletPublicKey, latitude, longitude })
+    });
+    
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to update home location");
+    return data;
+};
+
 export const requestServerApproval = async (
     multisigPda: string,
     walletPublicKey: string,
     transactionIndex: string,
-    location: { latitude: number; longitude: number }
+    location: { latitude: number; longitude: number; accuracy?: number }
 ) => {
+    console.log("[API] requestServerApproval - sending location with accuracy:", location);
     const res = await fetch(`${API_URL}/approve-transfer`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -83,7 +109,7 @@ export const requestServerApproval = async (
             multisigPda,
             walletPublicKey,
             transactionIndex,
-            location
+            location // Now includes accuracy if available
         })
     });
 

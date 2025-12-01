@@ -1,34 +1,39 @@
 import React, { useState, useEffect } from 'react';
+import { Storage } from "@plasmohq/storage";
 import Globe from './Globe';
 import '../style.css';
 import { checkVoiceEnabled, getVoiceFingerprint } from '../utils/api';
-import { verifyVoice, checkMicrophonePermission, requestMicrophonePermission, VOICE_SETUP_CONFIG } from '../utils/voice-auth';
+import { verifyVoice } from '../utils/voice-auth';
+
+const storage = new Storage();
 
 export default function UnlockScreen({ onUnlock }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const [voiceUnlockMode, setVoiceUnlockMode] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState('');
   const [walletAddress, setWalletAddress] = useState('');
 
   // Check if voice unlock is enabled for this wallet
   useEffect(() => {
     const checkVoice = async () => {
       try {
-        // Get wallet address from storage
-        const stored = await chrome.storage.local.get(['wallets']);
-        if (stored.wallets && stored.wallets.length > 0) {
-          const addr = stored.wallets[0].publicKey;
+        // Get wallet address using Plasmo storage (same as background.ts)
+        const addr = await storage.get<string>("publicKey");
+        console.log('[UnlockScreen] PublicKey from Plasmo storage:', addr);
+        
+        if (addr) {
           setWalletAddress(addr);
           
           const result = await checkVoiceEnabled(addr);
-          setVoiceEnabled(result.enabled);
+          console.log('[UnlockScreen] Voice check result:', result);
+          setVoiceEnabled(result.enabled === true);
+        } else {
+          console.log('[UnlockScreen] No publicKey found in storage');
         }
       } catch (e) {
-        console.log('Voice check failed:', e);
+        console.log('[UnlockScreen] Voice check failed:', e);
       }
     };
     checkVoice();
@@ -59,35 +64,28 @@ export default function UnlockScreen({ onUnlock }) {
 
   const handleVoiceUnlock = async () => {
     setError('');
-    setVoiceStatus('');
-    
-    // Check microphone permission
-    const hasMic = await checkMicrophonePermission();
-    if (!hasMic) {
-      const granted = await requestMicrophonePermission();
-      if (!granted) {
-        setError('Microphone access required for voice unlock');
-        return;
-      }
-    }
-    
     setIsRecording(true);
-    setVoiceStatus(`Say "${VOICE_SETUP_CONFIG.passphrase}"`);
     
     try {
+      console.log('[UnlockScreen] Getting fingerprint for wallet:', walletAddress);
+      
       // Get stored fingerprint from server
       const fpResult = await getVoiceFingerprint(walletAddress);
+      console.log('[UnlockScreen] Fingerprint result:', fpResult);
+      
       if (!fpResult.fingerprint) {
         setError('Voice data not found. Please use password.');
         setIsRecording(false);
         return;
       }
       
-      // Verify voice
+      console.log('[UnlockScreen] Opening voice verification popup...');
+      
+      // Open voice verification popup
       const result = await verifyVoice(fpResult.fingerprint);
+      console.log('[UnlockScreen] Verification result:', result);
       
       if (result.success) {
-        setVoiceStatus('Voice verified! Unlocking...');
         // Send unlock message with voice auth flag
         const response = await chrome.runtime.sendMessage({
           type: 'UNLOCK_WALLET_VOICE',
@@ -103,10 +101,10 @@ export default function UnlockScreen({ onUnlock }) {
         setError(result.error || 'Voice not recognized');
       }
     } catch (err: any) {
+      console.error('[UnlockScreen] Voice unlock error:', err);
       setError(err.message || 'Voice verification failed');
     } finally {
       setIsRecording(false);
-      setVoiceStatus('');
     }
   };
 
@@ -146,168 +144,76 @@ export default function UnlockScreen({ onUnlock }) {
           </div>
         </div>
         <p className="unlock-subtitle">
-          {voiceUnlockMode ? 'Speak to unlock your wallet' : 'Enter your password to unlock'}
+          {voiceEnabled ? 'Use your voice to unlock' : 'Enter your password to unlock'}
         </p>
       </div>
 
-      {!voiceUnlockMode ? (
-        <form onSubmit={handleUnlock} className="unlock-form">
-          <div className="input-group">
-            <input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoFocus
-              disabled={loading}
-            />
-          </div>
+      <form onSubmit={handleUnlock} className="unlock-form">
+        {/* Show password field only if voice is NOT enabled, or if user wants to use password */}
+        {!voiceEnabled && (
+          <>
+            <div className="input-group">
+              <input
+                type="password"
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+                disabled={loading}
+              />
+            </div>
 
-          {error && <div className="error-message">{error}</div>}
+            {error && <div className="error-message">{error}</div>}
 
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={loading || !password}
-          >
-            {loading ? 'Unlocking...' : 'Unlock'}
-          </button>
-          
-          {voiceEnabled && (
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={loading || !password}
+            >
+              {loading ? 'Unlocking...' : 'Unlock'}
+            </button>
+          </>
+        )}
+        
+        {voiceEnabled && (
+          <>
+            {error && <div className="error-message">{error}</div>}
+            
             <button
               type="button"
-              className="btn-secondary voice-unlock-btn"
-              onClick={() => setVoiceUnlockMode(true)}
+              className="btn-primary voice-unlock-btn"
+              onClick={handleVoiceUnlock}
+              disabled={isRecording}
               style={{
-                marginTop: 12,
-                background: 'rgba(255,255,255,0.05)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                color: '#fff',
-                padding: '12px 20px',
-                borderRadius: 12,
-                cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 8,
-                width: '100%',
-                fontSize: 14
+                opacity: isRecording ? 0.6 : 1
               }}
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
                 <line x1="12" y1="19" x2="12" y2="23"/>
                 <line x1="8" y1="23" x2="16" y2="23"/>
               </svg>
-              Unlock with Voice
+              {isRecording ? 'Verifying...' : 'Unlock with Voice'}
             </button>
-          )}
-        </form>
-      ) : (
-        <div className="unlock-form" style={{ textAlign: 'center' }}>
-          {/* Waveform Visualizer - shows when recording */}
-          {isRecording && (
-            <div style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center', 
-              gap: 4,
-              height: 80,
-              marginBottom: 24,
-              padding: '0 20px'
-            }}>
-              {[0.4, 0.6, 0.8, 0.5, 0.9, 0.7, 0.5, 0.8, 0.6, 0.7, 0.5, 0.6, 0.8, 0.4, 0.7].map((h, i) => (
-                <div
-                  key={i}
-                  style={{
-                    width: 4,
-                    borderRadius: 2,
-                    background: 'linear-gradient(to top, #22c55e, #4ade80)',
-                    height: '60%',
-                    minHeight: 12,
-                    animation: `waveform ${0.3 + (i % 5) * 0.08}s ease-in-out infinite alternate`,
-                    animationDelay: `${i * 0.04}s`
-                  }}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Voice unlock UI - mic button when not recording */}
-          {!isRecording && (
-            <div style={{
-              width: 120,
-              height: 120,
-              margin: '0 auto 24px',
-              borderRadius: '50%',
-              background: 'rgba(255,255,255,0.05)',
-              border: '2px solid rgba(255,255,255,0.1)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              transition: 'all 0.3s ease'
-            }}
-            onClick={handleVoiceUnlock}
-            >
-              <svg 
-                width="48" 
-                height="48" 
-                viewBox="0 0 24 24" 
-                fill="none" 
-                stroke="rgba(255,255,255,0.5)" 
-                strokeWidth="2"
-              >
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                <line x1="12" y1="19" x2="12" y2="23"/>
-                <line x1="8" y1="23" x2="16" y2="23"/>
-              </svg>
-            </div>
-          )}
-          
-          {voiceStatus && (
-            <p style={{ 
-              color: '#22c55e', 
-              fontSize: 14, 
-              marginBottom: 16,
-              animation: 'fadeIn 0.3s ease'
-            }}>
-              {voiceStatus}
-            </p>
-          )}
-          
-          {!isRecording && !voiceStatus && (
-            <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: 14, marginBottom: 16 }}>
-              Tap the microphone and say<br/>
-              <strong style={{ color: '#fff' }}>"{VOICE_SETUP_CONFIG.passphrase}"</strong>
-            </p>
-          )}
-
-          {error && <div className="error-message">{error}</div>}
-          
-          <button
-            type="button"
-            onClick={() => { setVoiceUnlockMode(false); setError(''); }}
-            style={{
-              marginTop: 16,
-              background: 'transparent',
-              border: 'none',
-              color: 'rgba(255,255,255,0.5)',
-              cursor: 'pointer',
-              fontSize: 14
-            }}
-          >
-            Use password instead
-          </button>
-        </div>
-      )}
+          </>
+        )}
+      </form>
 
       <div className="unlock-footer">
-        <a href="#" onClick={() => chrome.tabs.create({ url: chrome.runtime.getURL('tabs/onboarding/index.html') })}>
-          Forgot password? Reset wallet
-        </a>
+        {voiceEnabled ? (
+          <a href="#" onClick={(e) => { e.preventDefault(); setVoiceEnabled(false); }}>
+            Forgot passphrase? Unlock with password
+          </a>
+        ) : (
+          <a href="#" onClick={() => chrome.tabs.create({ url: chrome.runtime.getURL('tabs/onboarding/index.html') })}>
+            Forgot password? Reset wallet
+          </a>
+        )}
       </div>
       
       <style>{`

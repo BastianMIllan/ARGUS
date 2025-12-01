@@ -65,6 +65,7 @@ type TranslationKey =
     // Transaction
     | 'verifyingTransaction' | 'transactionComplete' | 'verifyingLocation'
     | 'checkingUsb' | 'checkingBluetooth' | 'serverApproval' | 'executing'
+    | 'reviewTransaction' | 'estimatedFee' | 'confirmSend' | 'transactionSuccessful' | 'viewTransaction'
     // Danger Zone
     | 'dangerZone' | 'deleteAllData' | 'deleteWarning' | 'resetWallet' | 'deleteEverything' | 'backupWarning'
     // Misc
@@ -214,6 +215,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: 'Checking Bluetooth...',
         serverApproval: 'Server Approval',
         executing: 'Executing...',
+        reviewTransaction: 'Review Transaction',
+        estimatedFee: 'Est. Fee',
+        confirmSend: 'Send',
+        transactionSuccessful: 'Transaction Successful',
+        viewTransaction: 'View Transaction',
         // Danger Zone
         dangerZone: 'Danger Zone',
         deleteAllData: 'Delete All Data',
@@ -370,6 +376,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: 'Verificando Bluetooth...',
         serverApproval: 'Aprobación del Servidor',
         executing: 'Ejecutando...',
+        reviewTransaction: 'Revisar Transacción',
+        estimatedFee: 'Comisión Est.',
+        confirmSend: 'Enviar',
+        transactionSuccessful: 'Transacción Exitosa',
+        viewTransaction: 'Ver Transacción',
         // Danger Zone
         dangerZone: 'Zona de Peligro',
         deleteAllData: 'Eliminar Todos los Datos',
@@ -526,6 +537,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: '检查蓝牙...',
         serverApproval: '服务器批准',
         executing: '执行中...',
+        reviewTransaction: '审查交易',
+        estimatedFee: '预估费用',
+        confirmSend: '发送',
+        transactionSuccessful: '交易成功',
+        viewTransaction: '查看交易',
         // Danger Zone
         dangerZone: '危险区域',
         deleteAllData: '删除所有数据',
@@ -682,6 +698,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: 'Bluetoothを確認中...',
         serverApproval: 'サーバー承認',
         executing: '実行中...',
+        reviewTransaction: '取引を確認',
+        estimatedFee: '推定手数料',
+        confirmSend: '送信',
+        transactionSuccessful: '取引成功',
+        viewTransaction: '取引を見る',
         // Danger Zone
         dangerZone: '危険ゾーン',
         deleteAllData: '全データ削除',
@@ -838,6 +859,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: '블루투스 확인 중...',
         serverApproval: '서버 승인',
         executing: '실행 중...',
+        reviewTransaction: '거래 검토',
+        estimatedFee: '예상 수수료',
+        confirmSend: '보내기',
+        transactionSuccessful: '거래 성공',
+        viewTransaction: '거래 보기',
         // Danger Zone
         dangerZone: '위험 구역',
         deleteAllData: '모든 데이터 삭제',
@@ -994,6 +1020,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: 'Vérification Bluetooth...',
         serverApproval: 'Approbation du Serveur',
         executing: 'Exécution...',
+        reviewTransaction: 'Vérifier la Transaction',
+        estimatedFee: 'Frais Est.',
+        confirmSend: 'Envoyer',
+        transactionSuccessful: 'Transaction Réussie',
+        viewTransaction: 'Voir la Transaction',
         // Danger Zone
         dangerZone: 'Zone Dangereuse',
         deleteAllData: 'Supprimer Toutes les Données',
@@ -1150,6 +1181,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: 'Bluetooth wird überprüft...',
         serverApproval: 'Server-Genehmigung',
         executing: 'Ausführen...',
+        reviewTransaction: 'Transaktion prüfen',
+        estimatedFee: 'Gesch. Gebühr',
+        confirmSend: 'Senden',
+        transactionSuccessful: 'Transaktion Erfolgreich',
+        viewTransaction: 'Transaktion Anzeigen',
         // Danger Zone
         dangerZone: 'Gefahrenzone',
         deleteAllData: 'Alle Daten Löschen',
@@ -1306,6 +1342,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
         checkingBluetooth: 'Verificando Bluetooth...',
         serverApproval: 'Aprovação do Servidor',
         executing: 'Executando...',
+        reviewTransaction: 'Revisar Transação',
+        estimatedFee: 'Taxa Est.',
+        confirmSend: 'Enviar',
+        transactionSuccessful: 'Transação Bem-sucedida',
+        viewTransaction: 'Ver Transação',
         // Danger Zone
         dangerZone: 'Zona de Perigo',
         deleteAllData: 'Excluir Todos os Dados',

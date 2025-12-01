@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ARGUS Voice Setup</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0a0a0f;
+      color: #fff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 20px;
+    }
+    
+    .container {
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+    }
+    
+    .logo {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 4px;
+      margin-bottom: 8px;
+      background: linear-gradient(135deg, #fff, rgba(255,255,255,0.7));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    
+    .subtitle {
+      font-size: 14px;
+      color: rgba(255,255,255,0.5);
+      margin-bottom: 60px;
+    }
+    
+    .progress-bar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 40px;
+      width: 80%;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    
+    .progress-step {
+      flex: 1;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(255,255,255,0.1);
+      transition: all 0.3s ease;
+    }
+    
+    .progress-step.completed {
+      background: #22c55e;
+    }
+    
+    .progress-step.active {
+      background: rgba(34, 197, 94, 0.5);
+    }
+    
+    .step-indicator {
+      font-size: 13px;
+      color: rgba(255,255,255,0.4);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 8px;
+    }
+    
+    .instruction {
+      font-size: 18px;
+      color: rgba(255,255,255,0.7);
+      margin-bottom: 50px;
+    }
+    
+    .instruction strong {
+      color: #fff;
+      font-weight: 600;
+    }
+    
+    .waveform {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 80px;
+      margin-bottom: 30px;
+      opacity: 0.3;
+      transition: opacity 0.3s ease;
+    }
+    
+    .waveform.active {
+      opacity: 1;
+    }
+    
+    .wave-bar {
+      width: 4px;
+      border-radius: 2px;
+      background: rgba(255,255,255,0.2);
+      height: 30%;
+      min-height: 8px;
+      transition: all 0.1s ease;
+    }
+    
+    .waveform.active .wave-bar {
+      background: linear-gradient(to top, #22c55e, #4ade80);
+      animation: wave 0.3s ease-in-out infinite alternate;
+    }
+    
+    @keyframes wave {
+      0% { transform: scaleY(0.3); }
+      100% { transform: scaleY(1); }
+    }
+    
+    .record-btn-container {
+      position: relative;
+      margin-bottom: 30px;
+    }
+    
+    .pulse-ring {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 120px;
+      height: 120px;
+      border-radius: 50%;
+      border: 2px solid rgba(34, 197, 94, 0.3);
+      opacity: 0;
+      animation: pulse-ring 1.5s ease-out infinite;
+    }
+    
+    @keyframes pulse-ring {
+      0% { transform: translate(-50%, -50%) scale(0.8); opacity: 0.5; }
+      100% { transform: translate(-50%, -50%) scale(1.2); opacity: 0; }
+    }
+    
+    .record-btn {
+      width: 100px;
+      height: 100px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.03);
+      border: 2px solid rgba(255,255,255,0.1);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.3s ease;
+      position: relative;
+      z-index: 1;
+    }
+    
+    .record-btn:hover:not(:disabled) {
+      background: rgba(255,255,255,0.05);
+      border-color: rgba(255,255,255,0.2);
+    }
+    
+    .record-btn.recording {
+      background: linear-gradient(135deg, rgba(34, 197, 94, 0.2), rgba(34, 197, 94, 0.05));
+      border-color: rgba(34, 197, 94, 0.5);
+    }
+    
+    .record-btn:disabled {
+      cursor: default;
+      opacity: 0.5;
+    }
+    
+    .record-btn svg {
+      transition: all 0.3s ease;
+    }
+    
+    .status {
+      height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 40px;
+    }
+    
+    .status-text {
+      font-size: 14px;
+      color: rgba(255,255,255,0.6);
+    }
+    
+    .status-text.success {
+      color: #22c55e;
+      font-weight: 500;
+    }
+    
+    .status-text.error {
+      color: #ef4444;
+    }
+    
+    .footer {
+      padding-top: 30px;
+      border-top: 1px solid rgba(255,255,255,0.06);
+      width: 100%;
+    }
+    
+    .footer-text {
+      font-size: 11px;
+      color: rgba(255,255,255,0.3);
+      line-height: 1.5;
+    }
+    
+    .success-screen {
+      display: none;
+    }
+    
+    .success-screen.show {
+      display: block;
+    }
+    
+    .success-icon {
+      width: 80px;
+      height: 80px;
+      border-radius: 50%;
+      background: rgba(34, 197, 94, 0.1);
+      border: 2px solid rgba(34, 197, 94, 0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 30px;
+    }
+    
+    .success-title {
+      font-size: 24px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    
+    .success-desc {
+      font-size: 14px;
+      color: rgba(255,255,255,0.5);
+      margin-bottom: 40px;
+    }
+    
+    .close-btn {
+      padding: 14px 40px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    
+    .close-btn:hover {
+      background: rgba(255,255,255,0.1);
+    }
+    
+    .setup-screen {
+      display: block;
+    }
+    
+    .setup-screen.hide {
+      display: none;
+    }
+    
+    .error-container {
+      background: rgba(239, 68, 68, 0.1);
+      border: 1px solid rgba(239, 68, 68, 0.2);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 30px;
+      display: none;
+    }
+    
+    .error-container.show {
+      display: block;
+    }
+    
+    .error-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #ef4444;
+      margin-bottom: 8px;
+    }
+    
+    .error-message {
+      font-size: 13px;
+      color: rgba(255,255,255,0.6);
+    }
+    
+    .retry-btn {
+      margin-top: 12px;
+      padding: 8px 20px;
+      background: rgba(239, 68, 68, 0.2);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      border-radius: 8px;
+      color: #ef4444;
+      font-size: 12px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Setup Screen -->
+    <div class="setup-screen" id="setupScreen">
+      <div class="logo">ARGUS</div>
+      <div class="subtitle">Voice Unlock Setup</div>
+      
+      <div class="progress-bar">
+        <div class="progress-step" id="step0"></div>
+        <div class="progress-step" id="step1"></div>
+        <div class="progress-step" id="step2"></div>
+      </div>
+      
+      <div class="step-indicator" id="stepIndicator">Sample 1 of 3</div>
+      
+      <div class="instruction">
+        Say: <strong>"ARGUS UNLOCK"</strong>
+      </div>
+      
+      <div class="error-container" id="errorContainer">
+        <div class="error-title">Microphone Access Required</div>
+        <div class="error-message" id="errorMessage">Please allow microphone access to set up voice unlock.</div>
+        <button class="retry-btn" onclick="requestMicPermission()">Try Again</button>
+      </div>
+      
+      <div class="waveform" id="waveform">
+        <div class="wave-bar" style="animation-delay: 0s"></div>
+        <div class="wave-bar" style="animation-delay: 0.04s"></div>
+        <div class="wave-bar" style="animation-delay: 0.08s"></div>
+        <div class="wave-bar" style="animation-delay: 0.12s"></div>
+        <div class="wave-bar" style="animation-delay: 0.16s"></div>
+        <div class="wave-bar" style="animation-delay: 0.2s"></div>
+        <div class="wave-bar" style="animation-delay: 0.24s"></div>
+        <div class="wave-bar" style="animation-delay: 0.28s"></div>
+        <div class="wave-bar" style="animation-delay: 0.32s"></div>
+        <div class="wave-bar" style="animation-delay: 0.36s"></div>
+        <div class="wave-bar" style="animation-delay: 0.4s"></div>
+        <div class="wave-bar" style="animation-delay: 0.44s"></div>
+        <div class="wave-bar" style="animation-delay: 0.48s"></div>
+        <div class="wave-bar" style="animation-delay: 0.52s"></div>
+        <div class="wave-bar" style="animation-delay: 0.56s"></div>
+        <div class="wave-bar" style="animation-delay: 0.6s"></div>
+        <div class="wave-bar" style="animation-delay: 0.64s"></div>
+        <div class="wave-bar" style="animation-delay: 0.68s"></div>
+      </div>
+      
+      <div class="record-btn-container">
+        <div class="pulse-ring" id="pulseRing" style="display: none"></div>
+        <button class="record-btn" id="recordBtn" onclick="startRecording()">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="1.5" id="micIcon">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
+      </div>
+      
+      <div class="status">
+        <div class="status-text" id="statusText">Tap the microphone to start recording</div>
+      </div>
+      
+      <div class="footer">
+        <div class="footer-text">
+          Your voice is encrypted and stored securely.<br>
+          You can always use your password as a backup.
+        </div>
+      </div>
+    </div>
+    
+    <!-- Success Screen -->
+    <div class="success-screen" id="successScreen">
+      <div class="logo">ARGUS</div>
+      <div class="subtitle">Voice Unlock</div>
+      
+      <div class="success-icon">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2">
+          <path d="M20 6L9 17l-5-5"/>
+        </svg>
+      </div>
+      
+      <div class="success-title">Voice Unlock Enabled!</div>
+      <div class="success-desc">
+        You can now unlock your wallet using your voice.<br>
+        Just say "ARGUS UNLOCK" when prompted.
+      </div>
+      
+      <button class="close-btn" onclick="closeTab()">Close This Tab</button>
+    </div>
+  </div>
+  
+  <script src="voice-setup.js"></script>
+</body>
+</html>
