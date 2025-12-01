@@ -709,7 +709,7 @@ app.post('/security/update', async (req, res) => {
 // In-memory session store (use Redis in production)
 const mobileSessions: Map<string, {
     publicKey: string
-    mode: 'setup' | 'verify'
+    mode: 'setup' | 'verify' | 'recalibrate'
     expectedBssid?: string
     status: 'pending' | 'verified' | 'failed'
     device?: {
