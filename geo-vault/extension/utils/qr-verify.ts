@@ -25,10 +25,10 @@ export interface MobileDeviceInfo {
   timestamp: number
 }
 
-// Create a new 2FA Mobile session for setup or verification
+// Create a new 2FA Mobile session for setup, verification, or recalibration
 export async function createMobileSession(
   publicKey: string, 
-  mode: 'setup' | 'verify',
+  mode: 'setup' | 'verify' | 'recalibrate' = 'setup',
   expectedBssid?: string  // For verify mode, the BSSID we expect
 ): Promise<{ sessionId: string; qrData: string } | null> {
   try {

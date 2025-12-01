@@ -8127,7 +8127,7 @@ function IndexPopup() {
                     if (securitySettings?.wifiEnabled) {
                       // Need 2FA verification before recalibration
                       const { createMobileSession } = await import('./utils/qr-verify')
-                      const { sessionId, qrData } = await createMobileSession(editingWallet.publicKey)
+                      const { sessionId, qrData } = await createMobileSession(editingWallet.publicKey, 'recalibrate')
                       
                       setMobileQRModal({
                         show: true,

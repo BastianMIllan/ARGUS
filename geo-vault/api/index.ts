@@ -282,6 +282,47 @@ app.post('/register-vault', async (req, res) => {
     }
 });
 
+// POST /update-home-location
+// Updates the user's home location (for geo-fence recalibration)
+app.post('/update-home-location', async (req, res) => {
+    const { walletPublicKey, latitude, longitude } = req.body;
+
+    if (!walletPublicKey || latitude === undefined || longitude === undefined) {
+        return res.status(400).json({ error: "Missing parameters: walletPublicKey, latitude, longitude required" });
+    }
+
+    try {
+        // Check if user exists
+        const user = await prisma.user.findUnique({
+            where: { publicKey: walletPublicKey }
+        });
+
+        if (!user) {
+            return res.status(404).json({ error: "User not found" });
+        }
+
+        // Update the home location
+        const updated = await prisma.user.update({
+            where: { publicKey: walletPublicKey },
+            data: { 
+                latitude: parseFloat(latitude),
+                longitude: parseFloat(longitude)
+            }
+        });
+
+        console.log(`[RECALIBRATE] Updated home location for ${walletPublicKey}: ${latitude}, ${longitude}`);
+        res.json({ 
+            success: true, 
+            latitude: updated.latitude, 
+            longitude: updated.longitude,
+            message: "Home location updated successfully"
+        });
+    } catch (e) {
+        console.error("[RECALIBRATE] DB Error:", e);
+        res.status(500).json({ error: "Database error" });
+    }
+});
+
 // POST /approve-transfer
 // The core logic: Verifies location and signs the transaction.
 app.post('/approve-transfer', async (req, res) => {
@@ -1041,17 +1082,22 @@ app.get('/mobile/verify/:sessionId', (req, res) => {
                 
                 <div class="brand">ARGUS</div>
                 
-                <h1>${session.mode === 'setup' ? 'Setup Mobile 2FA' : 'Verify Identity'}</h1>
+                <h1>${session.mode === 'setup' ? 'Setup Mobile 2FA' : session.mode === 'recalibrate' ? 'Recalibrate Geo-Fence' : 'Verify Identity'}</h1>
                 <p class="subtitle">${session.mode === 'setup' 
                     ? 'Register your device\'s unique fingerprint (WiFi network + Device ID) as a trusted 2FA method.' 
+                    : session.mode === 'recalibrate'
+                    ? 'Verify your identity with 2FA to update your home location to the current position.'
                     : 'Confirm your identity using your registered WiFi network and device fingerprint.'}</p>
                 
                 <button class="btn" id="verifyBtn" onclick="verify()">
                     <span class="btn-content" id="btnContent">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            ${session.mode === 'recalibrate' 
+                                ? '<path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'
+                                : '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'
+                            }
                         </svg>
-                        ${session.mode === 'setup' ? 'Register 2FA' : 'Verify Now'}
+                        ${session.mode === 'setup' ? 'Register 2FA' : session.mode === 'recalibrate' ? 'Authorize Recalibration' : 'Verify Now'}
                     </span>
                 </button>
                 
