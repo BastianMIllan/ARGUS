@@ -65,7 +65,32 @@ selectBtn.addEventListener('click', async () => {
       return;
     }
     
-    const matches = expectedId ? (device.id === expectedId) : (device.name === expectedName);
+    // SECURITY: Must have a registered device to verify against!
+    // If no expectedId or expectedName was provided, verification FAILS
+    const hasExpectedDevice = expectedId || expectedName;
+    
+    if (!hasExpectedDevice) {
+      // No registered device - should not happen, but fail securely
+      selectBtn.disabled = false;
+      cancelBtn.disabled = false;
+      status.textContent = 'No Bluetooth device registered. Please configure in Security Settings first.';
+      status.className = 'status error';
+      await storeVerificationResult(false, 'No registered device');
+      return;
+    }
+    
+    // Check if selected device matches the registered one
+    const matches = expectedId 
+      ? (device.id === expectedId) 
+      : (device.name === expectedName);
+    
+    console.log('[Bluetooth Verify] Device check:', {
+      selectedId: device.id,
+      selectedName: device.name,
+      expectedId,
+      expectedName,
+      matches
+    });
     
     if (matches) {
       status.textContent = 'Device verified ✓';

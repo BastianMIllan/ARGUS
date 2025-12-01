@@ -528,15 +528,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // Bluetooth Device handlers - relay messages between tabs and popup
   if (message.type === "BLUETOOTH_DEVICE_CONFIGURED") {
-    // Broadcast to all extension views (popup will pick it up when reopened)
+    // Store both in memory AND session storage for popup to check when reopened
     console.log("[Background] Bluetooth device configured:", message.device)
-    // Store in session for popup to check when reopened
+    pendingBluetoothDevice = {
+      publicKey: message.publicKey,
+      device: message.device,
+      timestamp: Date.now()
+    }
+    // Also store in session for persistence
     chrome.storage.session.set({
-      pendingBluetoothDevice: {
-        publicKey: message.publicKey,
-        device: message.device,
-        timestamp: Date.now()
-      }
+      pendingBluetoothDevice: pendingBluetoothDevice
     })
     sendResponse({ success: true })
     return true
@@ -561,13 +562,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "GET_PENDING_BLUETOOTH_DEVICE") {
     console.log("[Background] GET_PENDING_BLUETOOTH_DEVICE called, pendingBluetoothDevice:", pendingBluetoothDevice)
-    if (pendingBluetoothDevice && (Date.now() - pendingBluetoothDevice.timestamp) < 60000) {
-      sendResponse({ success: true, data: pendingBluetoothDevice })
-      // Clear it after reading
-      pendingBluetoothDevice = null
-    } else {
-      sendResponse({ success: false })
+    
+    // Check in-memory first, then fall back to session storage
+    const checkAndRespond = async () => {
+      let device = pendingBluetoothDevice
+      
+      // If not in memory, check session storage (background might have restarted)
+      if (!device) {
+        const stored = await chrome.storage.session.get('pendingBluetoothDevice')
+        if (stored.pendingBluetoothDevice) {
+          device = stored.pendingBluetoothDevice
+          pendingBluetoothDevice = device // Restore to memory
+          console.log("[Background] Restored pendingBluetoothDevice from session:", device)
+        }
+      }
+      
+      if (device && (Date.now() - device.timestamp) < 60000) {
+        sendResponse({ success: true, data: device })
+        // Clear it after reading
+        pendingBluetoothDevice = null
+        chrome.storage.session.remove('pendingBluetoothDevice')
+      } else {
+        sendResponse({ success: false })
+      }
     }
+    
+    checkAndRespond()
     return true
   }
 

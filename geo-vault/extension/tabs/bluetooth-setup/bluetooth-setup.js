@@ -1,5 +1,5 @@
 // Bluetooth Setup Page Script
-// This runs in a tab where Web Bluetooth picker actually works
+// Beautiful tab for setting up Bluetooth security
 
 const selectBtn = document.getElementById('selectBtn');
 const confirmBtn = document.getElementById('confirmBtn');
@@ -10,56 +10,30 @@ const deviceDetails = document.getElementById('deviceDetails');
 const passwordSection = document.getElementById('passwordSection');
 const passwordInput = document.getElementById('passwordInput');
 const status = document.getElementById('status');
-const loadingState = document.getElementById('loadingState');
+const loading = document.getElementById('loading');
+const iconContainer = document.getElementById('iconContainer');
+const titleText = document.getElementById('titleText');
+const descriptionText = document.getElementById('descriptionText');
+const infoBox = document.getElementById('infoBox');
 
 let selectedDevice = null;
 
-// Get the publicKey and mode from URL params
+// Get the publicKey from URL params
 const urlParams = new URLSearchParams(window.location.search);
 const publicKey = urlParams.get('publicKey');
-const mode = urlParams.get('mode') || 'setup'; // 'setup' or 'verify'
-const expectedDevice = urlParams.get('device'); // For verify mode
 
 if (!publicKey) {
   status.textContent = 'Error: No wallet specified';
   status.className = 'status error';
   selectBtn.disabled = true;
-  loadingState.style.display = 'none';
-}
-
-// Update UI for verify mode
-if (mode === 'verify') {
-  document.querySelector('.header h1').innerHTML = `
-    <span class="icon-circle">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-        <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
-      </svg>
-    </span>
-    Verify Bluetooth Device
-  `;
-  document.querySelector('.header p').textContent = 'Select your registered Bluetooth device to verify this transaction.';
-  document.querySelector('.info-box').innerHTML = `
-    <strong>Expected device:</strong> ${expectedDevice || 'Unknown'}<br>
-    Select the same device from the picker to verify.
-  `;
-  passwordSection.style.display = 'none';
-}
-
-// DON'T auto-click - user must click for Bluetooth permission to work
-// Remove the loading state and show button immediately
-if (loadingState) {
-  loadingState.style.display = 'none';
-}
-if (selectBtn) {
-  selectBtn.style.display = 'block';
 }
 
 selectBtn.addEventListener('click', async () => {
   try {
-    status.className = 'status';
     status.textContent = '';
+    status.className = 'status';
     
-    console.log('[Bluetooth Setup] Trying to open device picker...');
+    console.log('[Bluetooth Setup] Opening device picker...');
     
     // Check if Web Bluetooth is available
     if (!navigator.bluetooth) {
@@ -84,57 +58,28 @@ selectBtn.addEventListener('click', async () => {
     
     // Show device info
     deviceName.textContent = selectedDevice.name;
-    deviceDetails.textContent = `Device ID: ${selectedDevice.id.substring(0, 20)}...`;
+    deviceDetails.textContent = `ID: ${selectedDevice.id.substring(0, 24)}...`;
     deviceCard.classList.add('show');
     
-    // Handle verify mode
-    if (mode === 'verify') {
-      // Check if it matches expected device
-      if (expectedDevice && selectedDevice.name === expectedDevice) {
-        status.textContent = 'Device verified! Closing...';
-        status.className = 'status success';
-        
-        // Notify the extension of successful verification
-        await chrome.runtime.sendMessage({
-          type: 'BLUETOOTH_VERIFIED',
-          publicKey: publicKey,
-          device: selectedDevice,
-          success: true
-        });
-        
-        setTimeout(() => {
-          window.close();
-        }, 800);
-      } else {
-        status.textContent = `Wrong device! Expected "${expectedDevice}" but got "${selectedDevice.name}"`;
-        status.className = 'status error';
-        selectBtn.style.display = 'block';
-        selectBtn.textContent = 'Try Again';
-        
-        // Notify failure
-        await chrome.runtime.sendMessage({
-          type: 'BLUETOOTH_VERIFIED',
-          publicKey: publicKey,
-          device: selectedDevice,
-          success: false,
-          error: 'Device mismatch'
-        });
-      }
-      return;
-    }
-    
-    // Setup mode - show password section
+    // Show password section
     passwordSection.classList.add('show');
-    selectBtn.style.display = 'block';
-    selectBtn.textContent = 'Change Device';
+    confirmBtn.style.display = 'flex';
+    selectBtn.innerHTML = `
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+      </svg>
+      Change Device
+    `;
+    
+    // Hide info box, focus password
+    infoBox.style.display = 'none';
     passwordInput.focus();
     
   } catch (e) {
     console.error('[Bluetooth Setup] Error:', e);
-    selectBtn.style.display = 'block';
     
     if (e.name === 'NotFoundError') {
-      status.textContent = 'Cancelled. Click the button to try again.';
+      status.textContent = 'Cancelled. Click to try again.';
     } else {
       status.textContent = e.message || 'Failed to select device';
     }
@@ -158,6 +103,13 @@ confirmBtn.addEventListener('click', async () => {
   }
   
   try {
+    // Disable buttons and show loading
+    selectBtn.disabled = true;
+    confirmBtn.disabled = true;
+    cancelBtn.disabled = true;
+    loading.classList.add('show');
+    status.textContent = '';
+    
     // Verify password via background script
     const response = await chrome.runtime.sendMessage({
       type: 'VERIFY_PASSWORD',
@@ -165,6 +117,10 @@ confirmBtn.addEventListener('click', async () => {
     });
     
     if (!response.success) {
+      loading.classList.remove('show');
+      selectBtn.disabled = false;
+      confirmBtn.disabled = false;
+      cancelBtn.disabled = false;
       status.textContent = 'Incorrect password';
       status.className = 'status error';
       return;
@@ -176,10 +132,13 @@ confirmBtn.addEventListener('click', async () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        publicKey: publicKey,
+        walletPublicKey: publicKey,
         layer: 'bluetooth',
         enabled: true,
-        deviceData: selectedDevice
+        deviceData: {
+          id: selectedDevice.id,
+          name: selectedDevice.name || 'Bluetooth Device'
+        }
       })
     });
     
@@ -194,30 +153,55 @@ confirmBtn.addEventListener('click', async () => {
       device: selectedDevice
     });
     
-    status.textContent = 'Bluetooth security enabled! Closing...';
+    // Show success state
+    loading.classList.remove('show');
+    iconContainer.classList.add('success');
+    titleText.textContent = 'Bluetooth Enabled!';
+    descriptionText.textContent = `${selectedDevice.name} has been registered for transaction security.`;
+    
+    // Hide form elements
+    passwordSection.style.display = 'none';
+    selectBtn.style.display = 'none';
+    confirmBtn.style.display = 'none';
+    
+    // Change cancel button to close
+    cancelBtn.textContent = 'Close';
+    cancelBtn.disabled = false;
+    cancelBtn.className = 'btn btn-success';
+    
+    status.textContent = '✓ Security layer activated';
     status.className = 'status success';
     
-    // Close tab immediately
+    // Auto close after 2 seconds
     setTimeout(() => {
       window.close();
-    }, 800);
+    }, 2000);
     
   } catch (e) {
     console.error('[Bluetooth Setup] Save error:', e);
+    loading.classList.remove('show');
+    selectBtn.disabled = false;
+    confirmBtn.disabled = false;
+    cancelBtn.disabled = false;
     status.textContent = `Error: ${e.message}`;
     status.className = 'status error';
   }
 });
 
-cancelBtn.addEventListener('click', async () => {
-  // Notify cancellation for verify mode
-  if (mode === 'verify') {
-    await chrome.runtime.sendMessage({
-      type: 'BLUETOOTH_VERIFIED',
-      publicKey: publicKey,
-      success: false,
-      error: 'User cancelled'
-    });
-  }
+cancelBtn.addEventListener('click', () => {
   window.close();
+});
+
+// Enter key to submit password
+passwordInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    confirmBtn.click();
+  }
+});
+
+// Escape to cancel
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    cancelBtn.click();
+  }
 });

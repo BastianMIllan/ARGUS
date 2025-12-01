@@ -667,9 +667,9 @@ function IndexPopup() {
   // Transaction Verification Modal with animated beams
   const [txVerificationModal, setTxVerificationModal] = useState<{
     show: boolean;
-    enabledLayers: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; biometric: boolean };
-    completedLayers: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; biometric: boolean };
-    currentLayer: 'voice' | 'geo' | 'usb' | 'bluetooth' | 'biometric' | 'proposal' | 'approval' | 'execute' | 'done' | null;
+    enabledLayers: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; wifi: boolean; biometric: boolean };
+    completedLayers: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; wifi: boolean; biometric: boolean };
+    currentLayer: 'voice' | 'geo' | 'usb' | 'bluetooth' | 'wifi' | 'biometric' | 'proposal' | 'approval' | 'execute' | 'done' | null;
     error: string | null;
     pendingUserAction: boolean; // True when waiting for user to tap to verify
     biometricQrData?: string; // QR code data for biometric verification
@@ -684,13 +684,15 @@ function IndexPopup() {
     };
   }>({
     show: false,
-    enabledLayers: { voice: false, geo: true, usb: false, bluetooth: false, biometric: false },
-    completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+    enabledLayers: { voice: false, geo: true, usb: false, bluetooth: false, wifi: false, biometric: false },
+    completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
     currentLayer: null,
     error: null,
     pendingUserAction: false,
     biometricQrData: undefined,
     biometricSessionId: undefined,
+    wifiQrData: undefined,
+    wifiSessionId: undefined,
     txData: undefined
   })
   
@@ -759,6 +761,11 @@ function IndexPopup() {
     latitude: number; longitude: number; accuracy?: number
   } | null>(null)
   
+  // Store enabled layers for resuming after USB/Bluetooth verification
+  const [pendingEnabledLayers, setPendingEnabledLayers] = useState<{
+    voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; wifi: boolean; biometric: boolean
+  } | null>(null)
+  
   // Flag to trigger automatic transaction continuation
   const [shouldContinueTransaction, setShouldContinueTransaction] = useState(false)
   
@@ -814,9 +821,19 @@ function IndexPopup() {
             }
             console.log('[Popup] Pre-completed layers:', preCompleted)
             console.log('[Popup] Verified geo location:', pendingState.verifiedGeoLocation)
+            console.log('[Popup] Enabled layers from storage:', pendingState.txVerificationModal?.enabledLayers)
+            console.log('[Popup] Security settings from storage:', pendingState.securitySettings)
             setPendingVerificationLayers(preCompleted)
             if (pendingState.verifiedGeoLocation) {
               setPendingVerifiedGeoLocation(pendingState.verifiedGeoLocation)
+            }
+            // CRITICAL: Restore the enabledLayers so we know which layers to run after USB
+            if (pendingState.txVerificationModal?.enabledLayers) {
+              setPendingEnabledLayers(pendingState.txVerificationModal.enabledLayers)
+            }
+            // CRITICAL: Restore securitySettings so we have device info for remaining layers
+            if (pendingState.securitySettings) {
+              setSecuritySettings(pendingState.securitySettings)
             }
             setShouldContinueTransaction(true)
             
@@ -853,9 +870,19 @@ function IndexPopup() {
             }
             console.log('[Popup] Pre-completed layers:', preCompleted)
             console.log('[Popup] Verified geo location:', pendingState.verifiedGeoLocation)
+            console.log('[Popup] Enabled layers from storage:', pendingState.txVerificationModal?.enabledLayers)
+            console.log('[Popup] Security settings from storage:', pendingState.securitySettings)
             setPendingVerificationLayers(preCompleted)
             if (pendingState.verifiedGeoLocation) {
               setPendingVerifiedGeoLocation(pendingState.verifiedGeoLocation)
+            }
+            // CRITICAL: Restore the enabledLayers so we know which layers to run after Bluetooth
+            if (pendingState.txVerificationModal?.enabledLayers) {
+              setPendingEnabledLayers(pendingState.txVerificationModal.enabledLayers)
+            }
+            // CRITICAL: Restore securitySettings so we have device info for remaining layers
+            if (pendingState.securitySettings) {
+              setSecuritySettings(pendingState.securitySettings)
             }
             setShouldContinueTransaction(true)
             
@@ -2074,23 +2101,42 @@ function IndexPopup() {
           break
           
         case 'bluetooth':
-          if (securitySettings?.bluetoothDevice) {
+          // Bluetooth verification - open a tab where user can pick a Bluetooth device
+          // MUST have a registered device to verify against
+          {
             console.log('[Bluetooth] User tapped verify, opening dedicated Bluetooth verify tab...')
-            const expectedDevice = securitySettings.bluetoothDevice
             const requestId = Date.now().toString()
             
+            // Check for device in both new format (bluetoothDevice.id) and old storage format (bluetoothDeviceId)
+            const expectedDeviceId = securitySettings?.bluetoothDevice?.id || (securitySettings as any)?.bluetoothDeviceId || ''
+            const expectedDeviceName = securitySettings?.bluetoothDevice?.name || (securitySettings as any)?.bluetoothDeviceName || ''
+            
+            console.log('[Bluetooth] Expected device:', { id: expectedDeviceId, name: expectedDeviceName })
+            
+            // If no device registered, fail immediately
+            if (!expectedDeviceId && !expectedDeviceName) {
+              console.log('[Bluetooth] No device registered! Cannot verify.')
+              setTxVerificationModal(prev => ({
+                ...prev,
+                error: 'No Bluetooth device registered. Configure in Security Settings.',
+                pendingUserAction: false
+              }))
+              return false
+            }
+            
             // Save current state before opening tab (popup will close)
-            // IMPORTANT: Use local completedLayers, not txVerificationModal.completedLayers
+            // Use txVerificationModal state which has been set in runSecurityVerification
             const currentTxModal = {
               show: true,
-              enabledLayers: txVerificationModal.enabledLayers,
-              completedLayers: { ...completedLayers }, // Use LOCAL completedLayers!
+              enabledLayers: { ...txVerificationModal.enabledLayers },
+              completedLayers: { ...txVerificationModal.completedLayers },
               currentLayer: 'bluetooth' as const,
               error: null,
               pendingUserAction: false,
               txData: txVerificationModal.txData
             }
-            console.log('[Bluetooth] Saving completedLayers:', completedLayers)
+            console.log('[Bluetooth] Saving enabledLayers:', txVerificationModal.enabledLayers)
+            console.log('[Bluetooth] Saving completedLayers:', txVerificationModal.completedLayers)
             
             await chrome.storage.local.set({
               pending_tx_state: {
@@ -2100,7 +2146,8 @@ function IndexPopup() {
                 amount,
                 recipient,
                 activeWallet,
-                verifiedGeoLocation, // Save the geo location that was already verified
+                verifiedGeoLocation: pendingVerifiedGeoLocation || null, // Use state-tracked geo location
+                securitySettings, // Save security settings for device info after resume
                 txVerificationModal: currentTxModal,
                 requestId,
                 timestamp: Date.now()
@@ -2108,9 +2155,9 @@ function IndexPopup() {
             })
             console.log('[Bluetooth] Saved pending transaction state with activeWallet:', activeWallet)
             
-            // Create tab URL for Bluetooth verification (don't send device name for security)
+            // Create tab URL for Bluetooth verification - pass both ID and name for matching
             const tabUrl = chrome.runtime.getURL(
-              `tabs/bluetooth-verify/index.html?requestId=${requestId}&id=${encodeURIComponent(expectedDevice.id || '')}`
+              `tabs/bluetooth-verify/index.html?requestId=${requestId}${expectedDeviceId ? `&id=${encodeURIComponent(expectedDeviceId)}` : ''}${expectedDeviceName ? `&name=${encodeURIComponent(expectedDeviceName)}` : ''}`
             )
             
             // Set up message listener before opening tab
@@ -2191,28 +2238,32 @@ function IndexPopup() {
   // Shows the animated verification modal and runs real verification for each layer
   // Returns true if all layers passed, false if any failed or user cancelled
   // preCompletedLayers allows resuming verification after USB/Bluetooth tab verification
+  // preEnabledLayers allows using saved enabled layers (critical for resuming after tab closes!)
   // ============================================================================
   const runSecurityVerification = async (
     txData: { type: 'send' | 'swap' | 'sign'; amount?: string; token?: string; toToken?: string; recipient?: string; recipientName?: string },
     onAllLayersVerified: () => Promise<void>,
-    preCompletedLayers?: { voice?: boolean; geo?: boolean; usb?: boolean; bluetooth?: boolean; biometric?: boolean },
-    preVerifiedGeoLocation?: { latitude: number; longitude: number; accuracy?: number }
+    preCompletedLayers?: { voice?: boolean; geo?: boolean; usb?: boolean; bluetooth?: boolean; wifi?: boolean; biometric?: boolean },
+    preVerifiedGeoLocation?: { latitude: number; longitude: number; accuracy?: number },
+    preEnabledLayers?: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; wifi: boolean; biometric: boolean }
   ): Promise<boolean> => {
-    console.log('[runSecurityVerification] Called, wallet:', !!wallet, 'preCompletedLayers:', preCompletedLayers, 'preVerifiedGeoLocation:', preVerifiedGeoLocation)
+    console.log('[runSecurityVerification] Called, wallet:', !!wallet, 'preCompletedLayers:', preCompletedLayers, 'preVerifiedGeoLocation:', preVerifiedGeoLocation, 'preEnabledLayers:', preEnabledLayers)
     if (!wallet) return false
 
     // Store verified geo location - either from pre-verified or will be set during geo verification
     let verifiedGeoLocation: { latitude: number; longitude: number; accuracy?: number } | null = preVerifiedGeoLocation || null
 
-    // Determine which layers are enabled based on user's security settings
-    const enabledLayers = {
+    // Determine which layers are enabled - USE PRE-ENABLED IF PROVIDED (critical for resume!)
+    // Otherwise calculate fresh from securitySettings
+    const enabledLayers = preEnabledLayers || {
       voice: voiceUnlockEnabled,
       geo: true, // Geo is always enabled for vault
       usb: securitySettings?.usbEnabled || false,
       bluetooth: securitySettings?.bluetoothEnabled || false,
+      wifi: securitySettings?.wifiEnabled || false,
       biometric: securitySettings?.biometricEnabled || false
     }
-    console.log('[runSecurityVerification] enabledLayers:', enabledLayers)
+    console.log('[runSecurityVerification] enabledLayers:', enabledLayers, preEnabledLayers ? '(from saved state)' : '(from settings)')
 
     // Initialize completed layers - use pre-completed if provided
     const completedLayers = {
@@ -2220,15 +2271,17 @@ function IndexPopup() {
       geo: preCompletedLayers?.geo || false,
       usb: preCompletedLayers?.usb || false,
       bluetooth: preCompletedLayers?.bluetooth || false,
+      wifi: preCompletedLayers?.wifi || false,
       biometric: preCompletedLayers?.biometric || false
     }
 
     // Get the order of layers to verify (only enabled ones)
-    const layerOrder: ('voice' | 'geo' | 'usb' | 'bluetooth' | 'biometric')[] = []
+    const layerOrder: ('voice' | 'geo' | 'usb' | 'bluetooth' | 'wifi' | 'biometric')[] = []
     if (enabledLayers.voice) layerOrder.push('voice')
     if (enabledLayers.geo) layerOrder.push('geo')
     if (enabledLayers.usb) layerOrder.push('usb')
     if (enabledLayers.bluetooth) layerOrder.push('bluetooth')
+    if (enabledLayers.wifi) layerOrder.push('wifi')
     if (enabledLayers.biometric) layerOrder.push('biometric')
     console.log('[runSecurityVerification] layerOrder:', layerOrder)
 
@@ -2330,6 +2383,8 @@ function IndexPopup() {
                 // Store verified location for later use (server approval) - include accuracy for adaptive geo-fence
                 verifiedGeoLocation = { latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy }
                 console.log('[Geo] Saved verifiedGeoLocation with accuracy:', verifiedGeoLocation)
+                // Also save to state for use in handleVerifyButtonClick (for later USB/Bluetooth saves)
+                setPendingVerifiedGeoLocation(verifiedGeoLocation)
               }
               console.log('[Geo] Verified:', verified, location?.latitude?.toFixed(4), location?.longitude?.toFixed(4), 'accuracy:', location?.accuracy, 'meters')
             } catch (e) {
@@ -2348,17 +2403,18 @@ function IndexPopup() {
               const requestId = Date.now().toString()
               
               // Save current state before opening tab (popup will close)
-              // IMPORTANT: Use local completedLayers, not txVerificationModal.completedLayers
+              // IMPORTANT: Use local completedLayers AND local enabledLayers, not txVerificationModal state
               // because React state updates are async and may not reflect recent layer completions
               const currentTxModal = {
                 show: true,
-                enabledLayers: txVerificationModal.enabledLayers,
+                enabledLayers: { ...enabledLayers }, // Use LOCAL enabledLayers!
                 completedLayers: { ...completedLayers }, // Use LOCAL completedLayers!
                 currentLayer: 'usb' as const,
                 error: null,
                 pendingUserAction: false,
                 txData: txVerificationModal.txData
               }
+              console.log('[USB] Saving enabledLayers:', enabledLayers)
               console.log('[USB] Saving completedLayers:', completedLayers)
               
               await chrome.storage.local.set({
@@ -2370,6 +2426,7 @@ function IndexPopup() {
                   recipient,
                   activeWallet,
                   verifiedGeoLocation, // Save the geo location that was already verified
+                  securitySettings, // Save security settings for device info after resume
                   txVerificationModal: currentTxModal,
                   requestId,
                   timestamp: Date.now()
@@ -2429,21 +2486,90 @@ function IndexPopup() {
             break
             
           case 'bluetooth':
-            console.log('[Bluetooth] Starting verification, enabled:', securitySettings?.bluetoothEnabled)
-            if (securitySettings?.bluetoothEnabled && securitySettings?.bluetoothDevice) {
+            console.log('[Bluetooth] Starting verification, enabled:', enabledLayers.bluetooth)
+            if (enabledLayers.bluetooth) {
               // Bluetooth picker requires user gesture - show TAP TO VERIFY button
+              // This will open a tab where user can select their Bluetooth device
               console.log('[Bluetooth] Waiting for user to tap verify button...')
               verified = await waitForUserGesture()
               console.log('[Bluetooth] User gesture result:', verified)
             } else {
-              console.log('[Bluetooth] Not enabled or no device configured, skipping')
+              console.log('[Bluetooth] Not enabled, skipping')
+              verified = true
+            }
+            break
+            
+          case 'wifi':
+            console.log('[WiFi/2FA Mobile] Starting verification, enabled:', enabledLayers.wifi)
+            // Check for BSSID in both new format (wifiDevice.bssid) and old storage format (wifiBssid)
+            const expectedBssid = securitySettings?.wifiDevice?.bssid || (securitySettings as any)?.wifiBssid
+            console.log('[WiFi/2FA Mobile] Expected BSSID:', expectedBssid)
+            
+            if (enabledLayers.wifi) {
+              // WiFi/2FA Mobile - show QR code for user to scan with their phone
+              // The phone will verify it's on the expected WiFi network
+              try {
+                const { createMobileSession, checkMobileSession, cancelMobileSession } = await import('./utils/qr-verify')
+                
+                // Use 'verify' mode - if we have an expected BSSID, pass it for network verification
+                const session = await createMobileSession(wallet.publicKey.toBase58(), 'verify', expectedBssid || undefined)
+                if (!session) {
+                  console.log('[WiFi/2FA Mobile] Failed to create session')
+                  verified = false
+                } else {
+                  console.log('[WiFi/2FA Mobile] Session created, showing QR code:', session.sessionId)
+                  
+                  // Update tx verification modal to show QR code
+                  setTxVerificationModal(prev => ({
+                    ...prev,
+                    wifiQrData: session.qrData,
+                    wifiSessionId: session.sessionId
+                  }))
+                  
+                  // Poll for verification (max 60 seconds)
+                  let attempts = 0
+                  const maxAttempts = 30
+                  
+                  while (attempts < maxAttempts) {
+                    await new Promise(r => setTimeout(r, 2000))
+                    const status = await checkMobileSession(session.sessionId)
+                    console.log('[WiFi/2FA Mobile] Poll status:', status.status)
+                    
+                    if (status.status === 'verified') {
+                      verified = true
+                      break
+                    } else if (status.status === 'failed') {
+                      verified = false
+                      break
+                    }
+                    attempts++
+                  }
+                  
+                  // Clear QR code from tx modal
+                  setTxVerificationModal(prev => ({
+                    ...prev,
+                    wifiQrData: undefined,
+                    wifiSessionId: undefined
+                  }))
+                  
+                  if (!verified && attempts >= maxAttempts) {
+                    await cancelMobileSession(session.sessionId)
+                    console.log('[WiFi/2FA Mobile] Timed out waiting for scan')
+                  }
+                }
+              } catch (e: any) {
+                console.log('[WiFi/2FA Mobile] Error:', e.message)
+                verified = false
+              }
+            } else {
+              console.log('[WiFi/2FA Mobile] Not enabled, skipping')
               verified = true
             }
             break
             
           case 'biometric':
-            console.log('[Biometric] Starting verification, enabled:', securitySettings?.biometricEnabled)
-            if (securitySettings?.biometricEnabled) {
+            console.log('[Biometric] Starting verification, enabled:', enabledLayers.biometric)
+            if (enabledLayers.biometric) {
               // Show QR code for user to scan with phone
               try {
                 const { createBiometricSession, checkBiometricSession, cancelBiometricSession } = await import('./utils/qr-verify')
@@ -2604,6 +2730,7 @@ function IndexPopup() {
       const txStartTime = Date.now()
       
       console.log('[handleTransferWithPrecompletedLayers] Running verification with pre-completed layers')
+      console.log('[handleTransferWithPrecompletedLayers] pendingEnabledLayers:', pendingEnabledLayers)
       const verified = await runSecurityVerification(
         { 
           type: 'send', 
@@ -2636,12 +2763,14 @@ function IndexPopup() {
           txSignature = await executeProposal(connection, wallet, multisigKey, txIndex)
         },
         pendingVerificationLayers, // Pass pre-completed layers!
-        pendingVerifiedGeoLocation || undefined // Pass pre-verified geo location!
+        pendingVerifiedGeoLocation || undefined, // Pass pre-verified geo location!
+        pendingEnabledLayers || undefined // Pass pre-enabled layers! CRITICAL for knowing which layers to run
       )
 
-      // Clear the pending layers and geo location
+      // Clear the pending layers, geo location, and enabled layers
       setPendingVerificationLayers(null)
       setPendingVerifiedGeoLocation(null)
+      setPendingEnabledLayers(null)
 
       if (verified) {
         const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
@@ -2811,6 +2940,175 @@ function IndexPopup() {
       <div style={{...styles.container, justifyContent: 'center', alignItems: 'center'}}>
         <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>{isCheckingPendingState ? 'Resuming...' : t('loading', lang)}</div>
       </div>
+    )
+  }
+
+  // CRITICAL: Transaction Verification Modal - renders as HIGHEST PRIORITY fixed overlay
+  // This MUST be checked before any view-specific rendering to ensure the modal shows
+  // regardless of which view is active during security verification
+  if (txVerificationModal.show) {
+    return (
+      <>
+        <style>
+          {`
+            @keyframes txFadeIn { from { opacity: 0; } to { opacity: 1; } }
+            @keyframes txSlideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+            @keyframes txOrbitRotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+            @keyframes txCounterRotate { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+            @keyframes txOrbitRotateReverse { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+            @keyframes txCounterRotateReverse { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+            @keyframes txIconPulseWhite { 0%, 100% { box-shadow: 0 0 8px rgba(255, 255, 255, 0.3); color: rgba(180, 180, 180, 0.9); } 50% { box-shadow: 0 0 20px rgba(255, 255, 255, 0.6); color: rgba(255, 255, 255, 1); } }
+            @keyframes txSuccessPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.03); } }
+          `}
+        </style>
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: '#0a0a0c', zIndex: 10000, animation: 'txFadeIn 0.3s ease-out', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <video autoPlay loop muted playsInline style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', minWidth: '100%', minHeight: '100%', width: 'auto', height: 'auto', objectFit: 'cover', opacity: 0.35 }}>
+            <source src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeicmrwektqnpcgast66rua3czhzwx2aasfncb6zdzysmnsfosewfw4" type="video/mp4" />
+          </video>
+          <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'radial-gradient(circle at 50% 35%, rgba(10,10,12,0.3) 0%, rgba(10,10,12,0.8) 50%, rgba(10,10,12,0.95) 100%)', pointerEvents: 'none' }} />
+          <div style={{ position: 'relative', zIndex: 10, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '24px 20px', overflowY: 'auto' }}>
+            <div style={{ textAlign: 'center', marginBottom: 16, animation: 'txSlideUp 0.4s ease-out' }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: txVerificationModal.currentLayer === 'done' ? '#10b981' : 'rgba(255, 255, 255, 0.5)', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: 4 }}>
+                {txVerificationModal.currentLayer === 'done' ? '✓ VERIFIED' : 'AUTHENTICATING'}
+              </div>
+              <h1 style={{ fontSize: 20, fontWeight: 600, color: '#fff', margin: 0 }}>
+                {txVerificationModal.currentLayer === 'done' ? 'Transaction Secured' : 'Security Verification'}
+              </h1>
+            </div>
+            <div style={{ position: 'relative', width: 200, height: 200, margin: '8px 0 20px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <img src={chrome.runtime.getURL("assets/arguslogo.png")} alt="ARGUS" style={{ width: 75, height: 75, borderRadius: 18, objectFit: 'contain', zIndex: 10, position: 'relative', filter: txVerificationModal.currentLayer === 'done' ? 'drop-shadow(0 0 20px rgba(16, 185, 129, 0.5))' : 'none', animation: txVerificationModal.currentLayer === 'done' ? 'txSuccessPulse 2s ease-in-out infinite' : 'none' }} />
+              <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
+              <div style={{ position: 'absolute', width: 190, height: 190, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
+              <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', animation: 'txOrbitRotate 30s linear infinite' }}>
+                {[{ id: 'voice', color: '#8b5cf6', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg> }, { id: 'geo', color: '#3b82f6', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> }, { id: 'usb', color: '#f59e0b', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg> }].map((layer, index) => {
+                  const pos = [{ top: 0, left: '50%', marginLeft: -14, marginTop: -14 }, { bottom: '15%', right: '5%', marginRight: -14, marginBottom: -14 }, { bottom: '15%', left: '5%', marginLeft: -14, marginBottom: -14 }][index];
+                  const isEnabled = txVerificationModal.enabledLayers[layer.id as keyof typeof txVerificationModal.enabledLayers];
+                  const isCompleted = txVerificationModal.completedLayers[layer.id as keyof typeof txVerificationModal.completedLayers];
+                  const isCurrent = txVerificationModal.currentLayer === layer.id;
+                  return <div key={layer.id} style={{ position: 'absolute', width: 28, height: 28, padding: 6, background: 'rgba(20, 20, 20, 0.95)', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center', color: isCompleted ? layer.color : isEnabled ? 'rgba(120, 120, 120, 0.8)' : 'rgba(255, 255, 255, 0.2)', animation: `txCounterRotate 30s linear infinite${isCurrent && isEnabled ? ', txIconPulseWhite 1.5s ease-in-out infinite' : ''}`, boxShadow: isCurrent && isEnabled ? '0 0 15px rgba(255, 255, 255, 0.4)' : 'none', opacity: isEnabled ? 1 : 0.3, ...pos }}>{layer.icon}</div>;
+                })}
+              </div>
+              <div style={{ position: 'absolute', width: 190, height: 190, borderRadius: '50%', animation: 'txOrbitRotateReverse 45s linear infinite' }}>
+                {[{ id: 'bluetooth', color: '#06b6d4', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg> }, { id: 'wifi', color: '#10b981', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg> }, { id: 'biometric', color: '#ec4899', icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg> }, { id: 'deco1', color: '#6366f1', isDecorative: true, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> }].map((layer, index) => {
+                  const pos = [{ top: 0, left: '50%', marginLeft: -14, marginTop: -14 }, { top: '50%', right: 0, marginRight: -14, marginTop: -14 }, { bottom: 0, left: '50%', marginLeft: -14, marginBottom: -14 }, { top: '50%', left: 0, marginLeft: -14, marginTop: -14 }][index];
+                  const isDecorative = (layer as any).isDecorative;
+                  const isEnabled = isDecorative ? false : txVerificationModal.enabledLayers[layer.id as keyof typeof txVerificationModal.enabledLayers];
+                  const isCompleted = isDecorative ? false : txVerificationModal.completedLayers[layer.id as keyof typeof txVerificationModal.completedLayers];
+                  const isCurrent = txVerificationModal.currentLayer === layer.id;
+                  return <div key={layer.id} style={{ position: 'absolute', width: 28, height: 28, padding: 6, background: 'rgba(20, 20, 20, 0.95)', border: '1px solid rgba(255, 255, 255, 0.15)', borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center', color: isCompleted ? layer.color : isEnabled ? 'rgba(120, 120, 120, 0.8)' : 'rgba(255, 255, 255, 0.2)', animation: `txCounterRotateReverse 45s linear infinite${isCurrent && isEnabled ? ', txIconPulseWhite 1.5s ease-in-out infinite' : ''}`, boxShadow: isCurrent && isEnabled ? '0 0 15px rgba(255, 255, 255, 0.4)' : 'none', opacity: isEnabled ? 1 : 0.3, ...pos }}>{layer.icon}</div>;
+                })}
+              </div>
+            </div>
+            <div style={{ textAlign: 'center', marginBottom: 16, animation: 'txSlideUp 0.4s ease-out 0.1s both' }}>
+              <div style={{ fontSize: 14, fontWeight: 500, color: txVerificationModal.currentLayer === 'done' ? '#10b981' : '#fff' }}>
+                {txVerificationModal.currentLayer === 'voice' && 'Verifying voice print...'}
+                {txVerificationModal.currentLayer === 'geo' && 'Checking location...'}
+                {txVerificationModal.currentLayer === 'bluetooth' && (txVerificationModal.pendingUserAction ? 'Tap to connect Bluetooth' : 'Connecting Bluetooth...')}
+                {txVerificationModal.currentLayer === 'usb' && (txVerificationModal.pendingUserAction ? 'Tap to verify USB key' : 'Reading USB key...')}
+                {txVerificationModal.currentLayer === 'wifi' && 'Verifying 2FA Mobile...'}
+                {txVerificationModal.currentLayer === 'biometric' && (txVerificationModal.biometricQrData ? 'Scan QR code with your phone' : 'Preparing biometric...')}
+                {txVerificationModal.currentLayer === 'proposal' && 'Creating proposal (1/3)...'}
+                {txVerificationModal.currentLayer === 'approval' && 'Awaiting approval (2/3)...'}
+                {txVerificationModal.currentLayer === 'execute' && 'Executing transaction (3/3)...'}
+                {txVerificationModal.currentLayer === 'done' && 'All security checks passed'}
+              </div>
+            </div>
+            
+            {/* TAP TO VERIFY Button - shown for USB and Bluetooth */}
+            {txVerificationModal.pendingUserAction && (txVerificationModal.currentLayer === 'usb' || txVerificationModal.currentLayer === 'bluetooth') && (
+              <button
+                onClick={handleVerifyButtonClick}
+                style={{
+                  width: '100%',
+                  padding: '16px',
+                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                  border: 'none',
+                  borderRadius: 16,
+                  color: '#fff',
+                  fontSize: 16,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  marginBottom: 16,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                  boxShadow: '0 4px 20px rgba(16, 185, 129, 0.3)'
+                }}
+              >
+                {txVerificationModal.currentLayer === 'usb' && (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                )}
+                {txVerificationModal.currentLayer === 'bluetooth' && (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>
+                )}
+                TAP TO VERIFY
+              </button>
+            )}
+            
+            {/* QR Code for WiFi/2FA Mobile Verification */}
+            {txVerificationModal.currentLayer === 'wifi' && txVerificationModal.wifiQrData && (
+              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, marginBottom: 20, animation: 'txSlideUp 0.3s ease-out' }}>
+                <div style={{ background: '#fff', padding: 12, borderRadius: 12, boxShadow: '0 4px 20px rgba(0,0,0,0.3)' }}>
+                  <img src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(txVerificationModal.wifiQrData)}`} alt="Scan with phone" style={{ width: 150, height: 150, display: 'block' }} />
+                </div>
+                <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', textAlign: 'center' }}>
+                  Scan with your registered phone<br/>to verify 2FA Mobile
+                </div>
+              </div>
+            )}
+            
+            {/* QR Code for Biometric Verification */}
+            {txVerificationModal.currentLayer === 'biometric' && txVerificationModal.biometricQrData && (
+              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, marginBottom: 20, animation: 'txSlideUp 0.3s ease-out' }}>
+                <div style={{ background: '#fff', padding: 12, borderRadius: 12, boxShadow: '0 4px 20px rgba(0,0,0,0.3)' }}>
+                  <img src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(txVerificationModal.biometricQrData)}`} alt="Scan with phone" style={{ width: 150, height: 150, display: 'block' }} />
+                </div>
+                <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', textAlign: 'center' }}>
+                  Open camera app on your phone<br/>and scan this QR code
+                </div>
+              </div>
+            )}
+            
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 6, marginBottom: 20 }}>
+              {['voice', 'geo', 'usb', 'bluetooth', 'wifi', 'biometric'].filter(id => txVerificationModal.enabledLayers[id as keyof typeof txVerificationModal.enabledLayers]).map(layerId => (
+                <div key={layerId} style={{ width: 8, height: 8, borderRadius: '50%', background: txVerificationModal.completedLayers[layerId as keyof typeof txVerificationModal.completedLayers] ? '#10b981' : '#fff', transition: 'all 0.3s ease' }} />
+              ))}
+            </div>
+            <div style={{ flex: 1 }} />
+            {txVerificationModal.txData && (
+              <div style={{ width: '100%', background: 'rgba(255, 255, 255, 0.03)', borderRadius: 16, padding: 16, border: '1px solid rgba(255, 255, 255, 0.06)', animation: 'txSlideUp 0.4s ease-out 0.2s both' }}>
+                <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '1.5px', marginBottom: 8 }}>
+                  {txVerificationModal.txData.type === 'send' ? 'SENDING' : txVerificationModal.txData.type === 'swap' ? 'SWAPPING' : 'SIGNING'}
+                </div>
+                <div style={{ fontSize: 28, fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                  {txVerificationModal.txData.amount || '0.00'}
+                  <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>{txVerificationModal.txData.token || 'SOL'}</span>
+                  {txVerificationModal.txData.toToken && (<><span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.3)', margin: '0 4px' }}>→</span><span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>{txVerificationModal.txData.toToken}</span></>)}
+                </div>
+                {txVerificationModal.txData.recipient && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, padding: '8px 10px', background: 'rgba(0, 0, 0, 0.3)', borderRadius: 8 }}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontFamily: 'monospace' }}>{txVerificationModal.txData.recipient}</div>
+                  </div>
+                )}
+              </div>
+            )}
+            <div style={{ width: '100%', paddingTop: 16 }}>
+              {txVerificationModal.currentLayer === 'done' ? (
+                <button onClick={() => { setTxVerificationModal(prev => ({ ...prev, show: false })); setSendStep("success"); }} style={{ width: '100%', padding: '16px', background: 'linear-gradient(90deg, #ffffff 0%, #e0e0e0 100%)', border: 'none', borderRadius: 16, color: '#000', fontSize: 16, fontWeight: 600, cursor: 'pointer', boxShadow: '0 4px 20px rgba(255, 255, 255, 0.15)' }}>Continue</button>
+              ) : (
+                <div style={{ textAlign: 'center', padding: '12px', color: 'rgba(255, 255, 255, 0.3)', fontSize: 11 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    Protected by ARGUS
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </>
     )
   }
 
@@ -3362,7 +3660,7 @@ function IndexPopup() {
                     })()}
                   </div>
 
-                  {/* Outer Orbit - Rotating container with icons (Bluetooth, Biometric on outer) */}
+                  {/* Outer Orbit - Rotating container with icons (Bluetooth, WiFi, Biometric on outer) */}
                   <div style={{
                     position: 'absolute',
                     width: 190,
@@ -3377,6 +3675,12 @@ function IndexPopup() {
                             <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
                           </svg>
                         )},
+                        { id: 'wifi', color: '#10b981', icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
+                            <line x1="12" y1="18" x2="12.01" y2="18"/>
+                          </svg>
+                        )},
                         { id: 'biometric', color: '#ec4899', icon: (
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <circle cx="12" cy="12" r="10"/>
@@ -3385,15 +3689,8 @@ function IndexPopup() {
                             <line x1="15" y1="9" x2="15.01" y2="9"/>
                           </svg>
                         )},
-                        // Decorative icons (always disabled)
-                        { id: 'deco1', color: '#10b981', isDecorative: true, icon: (
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <circle cx="12" cy="12" r="10"/>
-                            <line x1="2" y1="12" x2="22" y2="12"/>
-                            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-                          </svg>
-                        )},
-                        { id: 'deco2', color: '#6366f1', isDecorative: true, icon: (
+                        // Decorative icon (always disabled)
+                        { id: 'deco1', color: '#6366f1', isDecorative: true, icon: (
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                           </svg>
@@ -3464,6 +3761,7 @@ function IndexPopup() {
                     {txVerificationModal.currentLayer === 'geo' && 'Checking location...'}
                     {txVerificationModal.currentLayer === 'bluetooth' && 'Connecting device...'}
                     {txVerificationModal.currentLayer === 'usb' && 'Reading hardware key...'}
+                    {txVerificationModal.currentLayer === 'wifi' && 'Verifying 2FA Mobile...'}
                     {txVerificationModal.currentLayer === 'biometric' && 'Scanning biometric...'}
                     {txVerificationModal.currentLayer === 'proposal' && 'Creating proposal (1/3)...'}
                     {txVerificationModal.currentLayer === 'approval' && 'Awaiting approval (2/3)...'}
@@ -3479,7 +3777,7 @@ function IndexPopup() {
                   gap: 6,
                   marginBottom: 20
                 }}>
-                  {['voice', 'geo', 'usb', 'bluetooth', 'biometric'].filter(
+                  {['voice', 'geo', 'usb', 'bluetooth', 'wifi', 'biometric'].filter(
                     id => txVerificationModal.enabledLayers[id as keyof typeof txVerificationModal.enabledLayers]
                   ).map((layerId) => {
                     const isCompleted = txVerificationModal.completedLayers[layerId as keyof typeof txVerificationModal.completedLayers];
@@ -5662,10 +5960,11 @@ function IndexPopup() {
                     // Test the Transaction Verification Modal (2 layers)
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { voice: false, geo: true, usb: true, bluetooth: false, biometric: false },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      enabledLayers: { voice: false, geo: true, usb: true, bluetooth: false, wifi: false, biometric: false },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
                       currentLayer: 'geo',
                       error: null,
+                      pendingUserAction: false,
                       txData: { type: 'send', amount: '2.5', token: 'SOL', recipient: '7xKX...3dFa' }
                     })
                     // Simulate progress through layers
@@ -5721,16 +6020,17 @@ function IndexPopup() {
                     cursor: 'pointer'
                   }}
                   onClick={() => {
-                    // Test with ALL 5 layers enabled
+                    // Test with ALL 6 layers enabled
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { voice: true, geo: true, usb: true, bluetooth: true, biometric: true },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      enabledLayers: { voice: true, geo: true, usb: true, bluetooth: true, wifi: true, biometric: true },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
                       currentLayer: 'voice',
                       error: null,
+                      pendingUserAction: false,
                       txData: { type: 'swap', amount: '100', token: 'USDC', toToken: 'SOL' }
                     })
-                    // Simulate progress through all 5 layers
+                    // Simulate progress through all 6 layers
                     setTimeout(() => {
                       setTxVerificationModal(prev => ({
                         ...prev,
@@ -5804,10 +6104,11 @@ function IndexPopup() {
                     // Test with ONLY geo (minimum case)
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { voice: false, geo: true, usb: false, bluetooth: false, biometric: false },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      enabledLayers: { voice: false, geo: true, usb: false, bluetooth: false, wifi: false, biometric: false },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
                       currentLayer: 'geo',
                       error: null,
+                      pendingUserAction: false,
                       txData: { type: 'send', amount: '0.5', token: 'SOL', recipient: '3kDx...aBcD' }
                     })
                     // Simulate progress
@@ -5859,10 +6160,11 @@ function IndexPopup() {
                     // Test with Voice + Geo
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { voice: true, geo: true, usb: false, bluetooth: false, biometric: false },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      enabledLayers: { voice: true, geo: true, usb: false, bluetooth: false, wifi: false, biometric: false },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
                       currentLayer: 'voice',
-                      error: null
+                      error: null,
+                      pendingUserAction: false
                     })
                     // Simulate progress
                     setTimeout(() => {
@@ -5917,10 +6219,11 @@ function IndexPopup() {
                     // Test with Biometric + USB
                     setTxVerificationModal({
                       show: true,
-                      enabledLayers: { voice: false, geo: false, usb: true, bluetooth: false, biometric: true },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, biometric: false },
+                      enabledLayers: { voice: false, geo: false, usb: true, bluetooth: false, wifi: false, biometric: true },
+                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
                       currentLayer: 'usb',
-                      error: null
+                      error: null,
+                      pendingUserAction: false
                     })
                     // Simulate progress
                     setTimeout(() => {
@@ -8423,66 +8726,13 @@ function IndexPopup() {
                       }
                     })
                   } else {
-                    // Enable Bluetooth - Inject script into current tab (like USB)
+                    // Enable Bluetooth - Open dedicated setup tab (most reliable for Bluetooth picker)
                     const publicKey = editingWallet.publicKey
-                    const walletIdx = editingWallet.index
                     
-                    try {
-                      // Get the current active tab
-                      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-                      console.log('[Bluetooth] Tab:', tab?.url)
-                      
-                      // Just check if we have a valid tab ID
-                      if (!tab?.id) {
-                        alert('No active tab found. Please open a webpage and try again.')
-                        return
-                      }
-                      
-                      const extensionId = chrome.runtime.id
-                      
-                      // Inject script that opens Bluetooth picker (same as USB)
-                      await chrome.scripting.executeScript({
-                        target: { tabId: tab.id },
-                        func: (extId: string, pubKey: string, walletIndex: number) => {
-                          (async () => {
-                            try {
-                              if (!navigator.bluetooth) {
-                                alert('Bluetooth not supported. Please use Chrome and enable Web Bluetooth in chrome://flags')
-                                return
-                              }
-                              
-                              const device = await navigator.bluetooth.requestDevice({
-                                acceptAllDevices: true
-                              })
-                              
-                              if (device) {
-                                // Use postMessage to content script since we don't have chrome.runtime in page context
-                                window.postMessage({
-                                  type: 'ARGUS_BLUETOOTH_DEVICE_SELECTED',
-                                  publicKey: pubKey,
-                                  walletIndex: walletIndex,
-                                  device: {
-                                    id: device.id,
-                                    name: device.name || 'Bluetooth Device'
-                                  }
-                                }, '*')
-                                console.log('[Bluetooth] Device selected, posted to window:', device.name)
-                              }
-                            } catch (e: any) {
-                              if (e.name !== 'NotFoundError') {
-                                console.error('Bluetooth error:', e)
-                                alert('Bluetooth error: ' + (e.message || 'Unknown error'))
-                              }
-                            }
-                          })()
-                        },
-                        args: [extensionId, publicKey, walletIdx]
-                      })
-                      
-                    } catch (error: any) {
-                      console.error('Bluetooth injection error:', error)
-                      alert('Could not open Bluetooth picker: ' + error.message)
-                    }
+                    chrome.tabs.create({
+                      url: chrome.runtime.getURL(`tabs/bluetooth-setup/index.html?publicKey=${encodeURIComponent(publicKey)}`),
+                      active: true
+                    })
                   }
                 }}
                 disabled={updatingSecurityLayer === 'bluetooth'}
@@ -8587,93 +8837,13 @@ function IndexPopup() {
                       }
                     })
                   } else {
-                    // Enable USB - Inject script into current tab that sends result to background
-                    // The popup will close when USB dialog opens, but background will store the result
+                    // Enable USB - Open dedicated setup tab (most reliable for USB picker)
                     const publicKey = editingWallet.publicKey
-                    const walletIdx = editingWallet.index
                     
-                    try {
-                      // Get the current active tab
-                      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-                      
-                      if (!tab?.id || tab.url?.startsWith('chrome://') || tab.url?.startsWith('chrome-extension://') || tab.url?.startsWith('about:')) {
-                        // Can't inject into restricted pages, fall back to tab
-                        throw new Error('FALLBACK_TO_TAB')
-                      }
-                      
-                      // Get extension ID for messaging
-                      const extensionId = chrome.runtime.id
-                      
-                      // Inject script that calls requestDevice and sends result to background
-                      // This script runs in the page context and can survive popup closing
-                      await chrome.scripting.executeScript({
-                        target: { tabId: tab.id },
-                        func: (extId: string, pubKey: string, walletIndex: number) => {
-                          (async () => {
-                            try {
-                              let device = null
-                              
-                              // Try WebUSB first
-                              if (navigator.usb) {
-                                try {
-                                  device = await navigator.usb.requestDevice({ filters: [] })
-                                } catch (e) {
-                                  console.log('WebUSB failed:', e)
-                                }
-                              }
-                              
-                              // Try WebHID as fallback
-                              if (!device && (navigator as any).hid) {
-                                try {
-                                  const devices = await (navigator as any).hid.requestDevice({ filters: [] })
-                                  if (devices && devices.length > 0) {
-                                    device = devices[0]
-                                  }
-                                } catch (e) {
-                                  console.log('WebHID failed:', e)
-                                }
-                              }
-                              
-                              if (device) {
-                                // Send to background script via external messaging
-                                chrome.runtime.sendMessage(extId, {
-                                  type: 'SET_PENDING_USB_DEVICE',
-                                  publicKey: pubKey,
-                                  walletIndex: walletIndex,
-                                  device: {
-                                    vendorId: device.vendorId,
-                                    productId: device.productId,
-                                    serialNumber: device.serialNumber || '',
-                                    productName: device.productName || `USB Device (${device.vendorId.toString(16)}:${device.productId.toString(16)})`
-                                  }
-                                })
-                                console.log('[USB] Device selected, sent to extension:', device.productName)
-                              }
-                            } catch (e) {
-                              console.error('USB selection error:', e)
-                            }
-                          })()
-                        },
-                        args: [extensionId, publicKey, walletIdx]
-                      })
-                      
-                      // The popup will close when USB dialog appears
-                      // User will need to reopen extension after selecting device
-                      
-                    } catch (error: any) {
-                      console.log('USB inject error:', error.message)
-                      
-                      if (error.message === 'FALLBACK_TO_TAB' || error.message?.includes('Cannot access') || error.message?.includes('Cannot read')) {
-                        // Fall back to opening a tab
-                        chrome.tabs.create({
-                          url: chrome.runtime.getURL(`tabs/usb-setup/index.html?publicKey=${encodeURIComponent(publicKey)}`),
-                          active: true
-                        })
-                      } else {
-                        setStatus(error.message || "Failed to open USB picker")
-                        setTimeout(() => setStatus(""), 3000)
-                      }
-                    }
+                    chrome.tabs.create({
+                      url: chrome.runtime.getURL(`tabs/usb-setup/index.html?publicKey=${encodeURIComponent(publicKey)}`),
+                      active: true
+                    })
                   }
                 }}
                 disabled={updatingSecurityLayer === 'usb'}

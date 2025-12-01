@@ -1,5 +1,5 @@
 // USB Setup Page Script
-// This runs in a tab where WebUSB picker actually works
+// Beautiful tab for setting up USB key security
 
 const selectBtn = document.getElementById('selectBtn');
 const confirmBtn = document.getElementById('confirmBtn');
@@ -10,7 +10,11 @@ const deviceDetails = document.getElementById('deviceDetails');
 const passwordSection = document.getElementById('passwordSection');
 const passwordInput = document.getElementById('passwordInput');
 const status = document.getElementById('status');
-const loadingState = document.getElementById('loadingState');
+const loading = document.getElementById('loading');
+const iconContainer = document.getElementById('iconContainer');
+const titleText = document.getElementById('titleText');
+const descriptionText = document.getElementById('descriptionText');
+const infoBox = document.getElementById('infoBox');
 
 let selectedDevice = null;
 
@@ -22,24 +26,14 @@ if (!publicKey) {
   status.textContent = 'Error: No wallet specified';
   status.className = 'status error';
   selectBtn.disabled = true;
-  loadingState.style.display = 'none';
 }
-
-// Auto-open the USB picker immediately when page loads
-window.addEventListener('load', () => {
-  // Small delay to ensure page is fully rendered
-  setTimeout(() => {
-    selectBtn.click();
-  }, 300);
-});
 
 selectBtn.addEventListener('click', async () => {
   try {
-    status.className = 'status';
     status.textContent = '';
-    loadingState.style.display = 'block';
+    status.className = 'status';
     
-    console.log('[USB Setup] Trying to open device picker...');
+    console.log('[USB Setup] Opening device picker...');
     
     let device = null;
     let deviceType = 'usb';
@@ -69,10 +63,8 @@ selectBtn.addEventListener('click', async () => {
       }
     }
     
-    loadingState.style.display = 'none';
-    
     if (!device) {
-      throw new Error('No device selected. The device picker may have been blocked. Try: 1) Ensure USB devices are connected, 2) Check chrome://settings/content/usbDevices');
+      throw new Error('No device selected');
     }
     
     console.log('[USB Setup] Device selected via', deviceType, ':', device);
@@ -101,15 +93,26 @@ selectBtn.addEventListener('click', async () => {
     
     // Show password section
     passwordSection.classList.add('show');
-    selectBtn.style.display = 'block';
-    selectBtn.textContent = 'Change Device';
+    confirmBtn.style.display = 'flex';
+    selectBtn.innerHTML = `
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+      </svg>
+      Change Device
+    `;
+    
+    // Hide info box, focus password
+    infoBox.style.display = 'none';
     passwordInput.focus();
     
   } catch (e) {
     console.error('[USB Setup] Error:', e);
-    loadingState.style.display = 'none';
-    selectBtn.style.display = 'block';
-    status.textContent = e.message || 'Failed to select device';
+    
+    if (e.name === 'NotFoundError' || e.message === 'No device selected') {
+      status.textContent = 'Cancelled. Click to try again.';
+    } else {
+      status.textContent = e.message || 'Failed to select device';
+    }
     status.className = 'status error';
   }
 });
@@ -130,6 +133,13 @@ confirmBtn.addEventListener('click', async () => {
   }
   
   try {
+    // Disable buttons and show loading
+    selectBtn.disabled = true;
+    confirmBtn.disabled = true;
+    cancelBtn.disabled = true;
+    loading.classList.add('show');
+    status.textContent = '';
+    
     // Verify password via background script
     const response = await chrome.runtime.sendMessage({
       type: 'VERIFY_PASSWORD',
@@ -137,6 +147,10 @@ confirmBtn.addEventListener('click', async () => {
     });
     
     if (!response.success) {
+      loading.classList.remove('show');
+      selectBtn.disabled = false;
+      confirmBtn.disabled = false;
+      cancelBtn.disabled = false;
       status.textContent = 'Incorrect password';
       status.className = 'status error';
       return;
@@ -148,7 +162,7 @@ confirmBtn.addEventListener('click', async () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        publicKey: publicKey,
+        walletPublicKey: publicKey,
         layer: 'usb',
         enabled: true,
         deviceData: selectedDevice
@@ -166,16 +180,36 @@ confirmBtn.addEventListener('click', async () => {
       device: selectedDevice
     });
     
-    status.textContent = 'USB Key enabled! Closing...';
+    // Show success state
+    loading.classList.remove('show');
+    iconContainer.classList.add('success');
+    titleText.textContent = 'USB Key Enabled!';
+    descriptionText.textContent = `${selectedDevice.productName} has been registered for transaction security.`;
+    
+    // Hide form elements
+    passwordSection.style.display = 'none';
+    selectBtn.style.display = 'none';
+    confirmBtn.style.display = 'none';
+    
+    // Change cancel button to close
+    cancelBtn.textContent = 'Close';
+    cancelBtn.disabled = false;
+    cancelBtn.className = 'btn btn-success';
+    
+    status.textContent = '✓ Security layer activated';
     status.className = 'status success';
     
-    // Close tab immediately
+    // Auto close after 2 seconds
     setTimeout(() => {
       window.close();
-    }, 800);
+    }, 2000);
     
   } catch (e) {
     console.error('[USB Setup] Save error:', e);
+    loading.classList.remove('show');
+    selectBtn.disabled = false;
+    confirmBtn.disabled = false;
+    cancelBtn.disabled = false;
     status.textContent = `Error: ${e.message}`;
     status.className = 'status error';
   }
@@ -183,4 +217,18 @@ confirmBtn.addEventListener('click', async () => {
 
 cancelBtn.addEventListener('click', () => {
   window.close();
+});
+
+// Enter key to submit password
+passwordInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    confirmBtn.click();
+  }
+});
+
+// Escape to cancel
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    cancelBtn.click();
+  }
 });
