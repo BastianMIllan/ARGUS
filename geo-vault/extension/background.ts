@@ -157,6 +157,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Just return false to let other listeners (including offscreen) handle it
     return false
   }
+  
+  // Handle request to open side panel from popup
+  if (message.type === 'OPEN_SIDE_PANEL' && message.windowId) {
+    console.log('[Background] Opening side panel for window:', message.windowId)
+    chrome.sidePanel.open({ windowId: message.windowId }).catch(e => {
+      console.error('[Background] Failed to open side panel:', e)
+    })
+    return false
+  }
 })
 
 // Handle messages from onboarding page
@@ -388,13 +397,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "VERIFY_SERVER_PASSWORD") {
     (async () => {
       try {
-        const { publicKey, password } = message
+        const { publicKey, password, isImportedVault } = message
         if (!publicKey || !password) {
           sendResponse({ success: false, error: "Missing publicKey or password" })
           return
         }
         
-        // First verify locally (to confirm user knows their local password)
+        // For imported Vaults, ONLY verify against server (skip local check)
+        // The imported Vault has its own password stored on the server
+        if (isImportedVault) {
+          const serverResult = await verifyServerPassword(publicKey, password)
+          if (!serverResult.success) {
+            sendResponse({ success: false, error: "Incorrect vault password" })
+            return
+          }
+          sendResponse({ success: true })
+          return
+        }
+        
+        // For main wallet, first verify locally (to confirm user knows their local password)
         const localResult = await verifyPassword(password)
         if (!localResult.success) {
           sendResponse({ success: false, error: "Incorrect password" })
@@ -1768,5 +1789,326 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
   sendResponse({ error: "Unknown message type" })
   return true
 })
+
+// ==========================================
+// DEGEN MODE: Side Panel & Sniper Features
+// ==========================================
+
+// Trading sites for degen mode
+const TRADING_SITES = [
+  'dexscreener.com',
+  'pump.fun',
+  'birdeye.so',
+  'raydium.io',
+  'jup.ag',
+  'orca.so',
+  'photon-sol.tinyastro.io',
+  'bullx.io',
+  'defined.fi',
+  'dextools.io'
+];
+
+// Check if URL is a trading site
+function isTradingSite(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const hostname = new URL(url).hostname;
+    return TRADING_SITES.some(site => hostname.includes(site));
+  } catch {
+    return false;
+  }
+}
+
+// Extract pair/token address from URL
+function extractPairFromUrl(url: string): { pairAddress?: string; tokenAddress?: string } {
+  try {
+    // DexScreener: https://dexscreener.com/solana/PAIR_ADDRESS
+    const dexMatch = url.match(/dexscreener\.com\/solana\/([a-zA-Z0-9]+)/);
+    if (dexMatch) return { pairAddress: dexMatch[1] };
+    
+    // Pump.fun: https://pump.fun/coin/TOKEN_ADDRESS
+    const pumpMatch = url.match(/pump\.fun\/coin\/([a-zA-Z0-9]+)/);
+    if (pumpMatch) return { tokenAddress: pumpMatch[1] };
+    
+    // Birdeye: https://birdeye.so/token/TOKEN_ADDRESS
+    const birdeyeMatch = url.match(/birdeye\.so\/token\/([a-zA-Z0-9]+)/);
+    if (birdeyeMatch) return { tokenAddress: birdeyeMatch[1] };
+    
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+// Store last detected pair to avoid duplicate messages
+let lastDetectedPair = '';
+
+// Update side panel behavior based on current tab
+async function updateDegenMode(tabId: number, url: string | undefined) {
+  try {
+    const result = await chrome.storage.sync.get('degen_settings');
+    const settings = result.degen_settings || {};
+    
+    if (!settings.degenMode) {
+      // Ensure popup behavior when disabled
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+      return;
+    }
+    
+    if (isTradingSite(url)) {
+      // Enable side panel for trading sites
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+      console.log('[Degen] Side panel enabled for trading site:', url);
+      
+      // Extract and send pair/token info to popup
+      const extracted = extractPairFromUrl(url!);
+      const identifier = extracted.pairAddress || extracted.tokenAddress || '';
+      
+      if (identifier && identifier !== lastDetectedPair) {
+        lastDetectedPair = identifier;
+        console.log('[Degen] Detected pair/token:', extracted);
+        
+        // Send message to popup (if open)
+        chrome.runtime.sendMessage({
+          type: 'DEGEN_URL_CHANGED',
+          pairAddress: extracted.pairAddress,
+          tokenAddress: extracted.tokenAddress,
+          url: url
+        }).catch(() => {
+          // Popup might not be open, that's okay
+        });
+      }
+    } else {
+      // Use popup for other sites
+      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+    }
+  } catch (e) {
+    console.error('[Degen] Error updating degen mode:', e);
+  }
+}
+
+// Listen for tab updates
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete' && tab.url) {
+    await updateDegenMode(tabId, tab.url);
+  }
+  
+  // Also check on URL change (even before complete)
+  if (changeInfo.url) {
+    const result = await chrome.storage.sync.get('degen_settings');
+    if (result.degen_settings?.degenMode && isTradingSite(changeInfo.url)) {
+      const extracted = extractPairFromUrl(changeInfo.url);
+      if (extracted.pairAddress || extracted.tokenAddress) {
+        const identifier = extracted.pairAddress || extracted.tokenAddress || '';
+        if (identifier !== lastDetectedPair) {
+          lastDetectedPair = identifier;
+          chrome.runtime.sendMessage({
+            type: 'DEGEN_URL_CHANGED',
+            pairAddress: extracted.pairAddress,
+            tokenAddress: extracted.tokenAddress,
+            url: changeInfo.url
+          }).catch(() => {});
+        }
+      }
+    }
+  }
+});
+
+// Listen for tab activation
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  try {
+    const tab = await chrome.tabs.get(activeInfo.tabId);
+    await updateDegenMode(activeInfo.tabId, tab.url);
+  } catch (e) {
+    // Tab might not exist
+  }
+});
+
+// Refresh context menu based on settings
+async function refreshContextMenu() {
+  try {
+    await chrome.contextMenus.removeAll();
+    
+    // Always create the ARGUS Quick Trade option (doesn't require sniper shortcuts)
+    chrome.contextMenus.create({
+      id: 'argus_quick_trade',
+      title: '⚡ ARGUS Quick Trade',
+      contexts: ['selection']
+    });
+    
+    const result = await chrome.storage.sync.get('degen_settings');
+    const settings = result.degen_settings || {};
+    
+    if (!settings.sniperShortcuts) {
+      console.log('[Degen] Sniper shortcuts disabled, only Quick Trade available');
+      return;
+    }
+    
+    const amounts = settings.snipeAmounts || ['0.1', '0.5', '1.0', '5.0'];
+    
+    // Create root menu for snipe options
+    chrome.contextMenus.create({
+      id: 'argus_snipe_root',
+      title: '🎯 ARGUS Snipe',
+      contexts: ['selection']
+    });
+    
+    // Create amount options
+    amounts.forEach((amount: string, index: number) => {
+      if (amount && parseFloat(amount) > 0) {
+        chrome.contextMenus.create({
+          parentId: 'argus_snipe_root',
+          id: `argus_snipe_${index}_${amount}`,
+          title: `Buy ${amount} SOL`,
+          contexts: ['selection']
+        });
+      }
+    });
+    
+    console.log('[Degen] Context menu refreshed with amounts:', amounts);
+  } catch (e) {
+    console.error('[Degen] Error refreshing context menu:', e);
+  }
+}
+
+// Handle context menu clicks
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const menuId = info.menuItemId.toString();
+  const selectedText = info.selectionText?.trim() || '';
+  
+  // Handle Quick Trade click
+  if (menuId === 'argus_quick_trade') {
+    console.log('[Degen] Quick Trade clicked, selected text:', selectedText);
+    
+    // Validate Solana address (32-44 characters, base58)
+    const solanaAddressRegex = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+    if (!solanaAddressRegex.test(selectedText)) {
+      console.log('[Degen] Invalid Solana address:', selectedText);
+      return;
+    }
+    
+    // Store the quick trade request
+    await chrome.storage.local.set({
+      quick_trade_request: {
+        tokenAddress: selectedText,
+        timestamp: Date.now()
+      }
+    });
+    
+    // Send message to popup/side panel to load the token (if already open)
+    // The popup listens for this and will switch to degen mode with the token
+    chrome.runtime.sendMessage({
+      type: 'QUICK_TRADE_TOKEN',
+      tokenAddress: selectedText
+    }).then(() => {
+      console.log('[Degen] Quick Trade message sent to popup');
+    }).catch(() => {
+      // Popup not open - that's fine, the storage will be read on next open
+      console.log('[Degen] Popup not open, token stored for next open');
+    });
+    
+    return;
+  }
+  
+  // Handle Snipe clicks
+  if (!menuId.startsWith('argus_snipe_')) return;
+  console.log('[Degen] Snipe clicked, selected text:', selectedText);
+  
+  // Validate Solana address (32-44 characters, base58)
+  const solanaAddressRegex = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  if (!solanaAddressRegex.test(selectedText)) {
+    console.log('[Degen] Invalid Solana address');
+    // Could show a notification here
+    return;
+  }
+  
+  // Extract amount from menu ID (format: argus_snipe_INDEX_AMOUNT)
+  const parts = info.menuItemId.toString().split('_');
+  const amount = parts[parts.length - 1];
+  
+  console.log('[Degen] Sniping token:', selectedText, 'amount:', amount);
+  
+  // Store the snipe request
+  await chrome.storage.local.set({
+    snipe_request: {
+      tokenAddress: selectedText,
+      amount: amount,
+      timestamp: Date.now()
+    }
+  });
+  
+  // Open the extension (side panel if on trading site, otherwise popup)
+  const result = await chrome.storage.sync.get('degen_settings');
+  const settings = result.degen_settings || {};
+  
+  if (settings.degenMode && tab?.id && isTradingSite(tab.url)) {
+    // Open side panel
+    await chrome.sidePanel.open({ tabId: tab.id });
+  } else {
+    // Open popup by creating a new window or opening the extension action
+    chrome.action.openPopup().catch(() => {
+      // If openPopup fails (not supported in all contexts), create a popup window
+      chrome.windows.create({
+        url: 'popup.html',
+        type: 'popup',
+        width: 380,
+        height: 600
+      });
+    });
+  }
+});
+
+// Listen for settings changes
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'sync' && changes.degen_settings) {
+    console.log('[Degen] Settings changed:', changes.degen_settings.newValue);
+    refreshContextMenu();
+    
+    // Update side panel behavior for current tab
+    chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
+      if (tabs[0]?.id) {
+        updateDegenMode(tabs[0].id, tabs[0].url);
+      }
+    });
+  }
+});
+
+// Listen for scraped DexScreener data from content script and forward to popup
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'DEXSCREENER_LIVE_DATA') {
+    console.log('[Degen] Received live DexScreener data from scraper:', message.data);
+    
+    // Store the latest data
+    chrome.storage.local.set({ 
+      dexscreener_live_data: {
+        ...message.data,
+        timestamp: Date.now(),
+        source: 'scraper'
+      }
+    });
+    
+    // Forward to popup (if open)
+    chrome.runtime.sendMessage({
+      type: 'DEXSCREENER_LIVE_UPDATE',
+      data: message.data
+    }).catch(() => {
+      // Popup not open
+    });
+    
+    return true;
+  }
+});
+
+// Initialize context menu on install/startup
+chrome.runtime.onInstalled.addListener(() => {
+  refreshContextMenu();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  refreshContextMenu();
+});
+
+// Initial setup
+refreshContextMenu();
 
 resetLockTimer()

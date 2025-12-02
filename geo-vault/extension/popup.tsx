@@ -4,7 +4,7 @@ import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
 import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
-import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation } from "./utils/api"
+import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation, verifyServerPassword } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
@@ -14,6 +14,7 @@ import UnlockScreen from "./components/UnlockScreen"
 import PlanetAvatar from "./components/PlanetAvatar"
 import SecretParticles from "./components/SecretParticles"
 import Globe from "./components/Globe"
+import { PnlShareCard } from "./components/PnlShareCard"
 import { subscribeToAccountChanges, unsubscribeFromAccountChanges, subscribeToLogs } from "./utils/subscriptions"
 import { t, LANGUAGE_FROM_NAME, type Language } from "./utils/i18n"
 import { 
@@ -28,7 +29,8 @@ import {
 import { 
   getSwapQuote, 
   buildSwapTransaction, 
-  executeSwap, 
+  executeSwap,
+  executeSwapJito,
   formatAmount,
   formatAmountDisplay, 
   formatRoute, 
@@ -37,6 +39,7 @@ import {
   getPriceImpactLevel, 
   estimateNetworkFee,
   getSwapErrorMessage,
+  getSwapFeeAccount,
   SLIPPAGE_PRESETS, 
   PRIORITY_LEVELS,
   type SwapQuote,
@@ -72,13 +75,20 @@ interface WalletAccount {
   publicKey: string
   secretKey: string // bs58 encoded
   isWatchOnly?: boolean // For tracked wallets (no private key)
+  isImported?: boolean // True if wallet was imported (not derived from main seed)
+  isVault?: boolean // True if this wallet has an active Vault
+  passwordHash?: string // Per-wallet password hash (for imported Vaults)
 }
 
 // --- Styles (GeoArgus Elegant Dark Theme) ---
+// Helper to detect side panel mode (panel is typically taller than popup)
+const getIsPanelMode = () => typeof window !== 'undefined' && window.innerHeight > 650;
+
 const styles = {
   container: {
     width: 360,
-    height: 600,
+    minHeight: 600,
+    height: getIsPanelMode() ? '100vh' : 600,
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
     backgroundColor: '#121216',
     color: '#fff',
@@ -333,14 +343,14 @@ const styles = {
   },
   addressPill: {
     background: 'rgba(255, 255, 255, 0.05)',
-    padding: '6px 14px',
-    borderRadius: 20,
-    fontSize: 12,
+    padding: '5px 10px',
+    borderRadius: 16,
+    fontSize: 11,
     color: 'rgba(255, 255, 255, 0.8)',
     cursor: 'pointer',
     display: 'flex',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     border: '1px solid rgba(255, 255, 255, 0.1)',
     marginLeft: 0,
     transition: 'all 0.2s ease'
@@ -411,7 +421,8 @@ function IndexPopup() {
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         width: 360px;
-        height: 600px;
+        min-height: 600px;
+        height: 100vh;
         overflow: hidden;
         position: relative;
       }
@@ -457,8 +468,25 @@ function IndexPopup() {
   }
 
   // Local State
+  const [isPanelMode, setIsPanelMode] = useState(() => getIsPanelMode())
+  
+  // Detect panel mode on resize
+  useEffect(() => {
+    const handleResize = () => {
+      setIsPanelMode(getIsPanelMode());
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Dynamic container style based on panel mode
+  const containerStyle = {
+    ...styles.container,
+    height: isPanelMode ? '100vh' : 600
+  };
+
   const [walletStatus, setWalletStatus] = useState<{ isOnboarded: boolean; isLocked: boolean } | null>(null)
-  const [view, setView] = useState<"seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "buy" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail" | "address-book">("main")
+  const [view, setView] = useState<"seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "degen" | "buy" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail" | "address-book">("main")
   const [wallet, setWallet] = useState<Keypair | null>(null)
   const [selectedToken, setSelectedToken] = useState<TokenData | null>(null)
   const [tokenDetailLoading, setTokenDetailLoading] = useState(false)
@@ -498,6 +526,101 @@ function IndexPopup() {
   const [swapCustomSlippage, setSwapCustomSlippage] = useState<string>("")
   const [swapPriorityLevel, setSwapPriorityLevel] = useState<keyof typeof PRIORITY_LEVELS>("NONE")
   const [swapShowSettings, setSwapShowSettings] = useState(false)
+  // Degen Mode settings
+  const [degenMode, setDegenMode] = useState(false)
+  const [sniperShortcuts, setSniperShortcuts] = useState(false)
+  const [snipeAmounts, setSnipeAmounts] = useState<[string, string, string, string]>(['0.1', '0.5', '1.0', '5.0'])
+  // Enhanced detected token with DexScreener real-time data
+  const [detectedToken, setDetectedToken] = useState<{ 
+    address: string; 
+    symbol: string; 
+    name: string; 
+    logoURI?: string;
+    headerURI?: string; // Banner/header image from DexScreener
+    // DexScreener real-time data
+    priceUsd?: number;
+    priceNative?: number; // Price in SOL
+    marketCap?: number;
+    fdv?: number; // Fully diluted valuation
+    volume24h?: number;
+    liquidity?: number;
+    priceChange5m?: number;
+    priceChange1h?: number;
+    priceChange6h?: number;
+    priceChange24h?: number;
+    txns24h?: { buys: number; sells: number };
+    pairAddress?: string;
+    dexId?: string;
+    lastUpdated?: number;
+  } | null>(null)
+  const [isLoadingDetectedToken, setIsLoadingDetectedToken] = useState(false)
+  const [degenAutoRefresh, setDegenAutoRefresh] = useState(true) // Auto-refresh price data
+  const [degenRefreshInterval, setDegenRefreshInterval] = useState(3000) // 3 seconds default
+  // Degen trade state
+  const [degenMevProtection, setDegenMevProtection] = useState(true)
+  const [degenSlippage, setDegenSlippage] = useState(1500) // 15% default for memecoins - they're volatile!
+  const [degenBuyAmounts] = useState(['0.1', '0.2', '0.5', '1'])
+  const [degenSellPercentages] = useState(['10', '25', '50', '100'])
+  const [degenCustomBuy, setDegenCustomBuy] = useState('')
+  const [degenCustomSell, setDegenCustomSell] = useState('')
+  const [degenTradeExecuting, setDegenTradeExecuting] = useState<string | null>(null) // Track which button is executing
+  const [degenTokenBalance, setDegenTokenBalance] = useState<number>(0)
+  const [degenTokenDecimals, setDegenTokenDecimals] = useState<number>(6) // Default to 6 for pump.fun tokens
+  
+  // Trade type for history
+  type DegenTrade = { 
+    type: 'buy' | 'sell'; 
+    amount: string; 
+    success: boolean; 
+    signature?: string; 
+    tokenAmount?: number; 
+    solAmount?: number; 
+    symbol?: string;
+    tokenAddress?: string;
+    tokenLogo?: string;
+    priceUsd?: number;
+    costBasisAtTrade?: { totalSolSpent: number; totalTokensBought: number } | null;
+    timestamp: number;
+  };
+  
+  // Trade history - keeps all trades for current session
+  const [degenTradeHistory, setDegenTradeHistory] = useState<DegenTrade[]>([])
+  const [selectedTrade, setSelectedTrade] = useState<DegenTrade | null>(null)
+  
+  // PNL tracking - stores total cost basis and tokens bought (persisted per token)
+  const [degenCostBasis, setDegenCostBasis] = useState<{ totalSolSpent: number; totalTokensBought: number } | null>(null)
+  const [showPnlCard, setShowPnlCard] = useState(false)
+  const [showTradeSummary, setShowTradeSummary] = useState(false)
+  
+  // Helper to save cost basis to storage
+  const saveCostBasis = async (tokenAddress: string, costBasis: { totalSolSpent: number; totalTokensBought: number } | null) => {
+    try {
+      const key = `cost_basis_${tokenAddress}`;
+      if (costBasis) {
+        await chrome.storage.local.set({ [key]: costBasis });
+        console.log('[PNL] Saved cost basis for', tokenAddress, costBasis);
+      } else {
+        await chrome.storage.local.remove(key);
+      }
+    } catch (e) {
+      console.error('[PNL] Failed to save cost basis:', e);
+    }
+  };
+  
+  // Helper to load cost basis from storage
+  const loadCostBasis = async (tokenAddress: string): Promise<{ totalSolSpent: number; totalTokensBought: number } | null> => {
+    try {
+      const key = `cost_basis_${tokenAddress}`;
+      const result = await chrome.storage.local.get(key);
+      const costBasis = result[key] || null;
+      console.log('[PNL] Loaded cost basis for', tokenAddress, costBasis);
+      return costBasis;
+    } catch (e) {
+      console.error('[PNL] Failed to load cost basis:', e);
+      return null;
+    }
+  };
+  
   // Swap execution state
   const [swapExecuting, setSwapExecuting] = useState(false)    // Transaction in progress
   const [swapResult, setSwapResult] = useState<{ success: boolean; signature?: string; error?: string } | null>(null)
@@ -532,6 +655,8 @@ function IndexPopup() {
   const [activeWallet, setActiveWallet] = useState<"master" | "vault">("master")
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [loadingTxs, setLoadingTxs] = useState(false)
+  // Transaction Detail Modal
+  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null)
   const [showGeoTooltip, setShowGeoTooltip] = useState(false)
   const [showSidebar, setShowSidebar] = useState(false)
   const [failedLogos, setFailedLogos] = useState<Set<string>>(new Set())
@@ -556,6 +681,17 @@ function IndexPopup() {
   const [linkSeedPassword, setLinkSeedPassword] = useState("")
   const [isLinkingSeed, setIsLinkingSeed] = useState(false)
   const [noSeedStored, setNoSeedStored] = useState(false)
+  // Vault Import state (for requiring password when importing a vault)
+  const [importVaultDetected, setImportVaultDetected] = useState<{
+    detected: boolean
+    publicKey: string
+    keypair: Keypair | null
+    walletName: string
+  }>({ detected: false, publicKey: '', keypair: null, walletName: '' })
+  const [importVaultPassword, setImportVaultPassword] = useState("")
+  const [importVaultError, setImportVaultError] = useState("")
+  const [isVerifyingImportPassword, setIsVerifyingImportPassword] = useState("")
+  const [isCheckingVault, setIsCheckingVault] = useState(false)
   // Change Password state
   const [showChangePassword, setShowChangePassword] = useState(false)
   const [currentPassword, setCurrentPassword] = useState("")
@@ -612,6 +748,8 @@ function IndexPopup() {
     usbDevice: { vendorId: number; productId: number; serialNumber: string; productName: string } | null
     biometricEnabled: boolean
     biometricCredentialId: string | null
+    voiceLayerEnabled: boolean  // Voice as security layer for transactions (separate from wallet unlock)
+    voiceEnrolled: boolean      // Whether voice fingerprint exists (can enable voice layer)
   } | null>(null)
   const [loadingSecuritySettings, setLoadingSecuritySettings] = useState(false)
   const [updatingSecurityLayer, setUpdatingSecurityLayer] = useState<string | null>(null)
@@ -619,12 +757,14 @@ function IndexPopup() {
   const [vaultRules, setVaultRules] = useState({
     geoEnabled: true,
     geoRange: 0.5, // km
+    voiceEnabled: false,
     wifiEnabled: false,
     wifiDevice: null as { bssid: string; ssid: string; userAgent: string } | null,
     bluetoothEnabled: false,
     bluetoothDevice: null as { id: string; name: string } | null,
     usbEnabled: false,
-    usbDevice: null as { vendorId: number; productId: number; serialNumber: string; productName: string } | null
+    usbDevice: null as { vendorId: number; productId: number; serialNumber: string; productName: string } | null,
+    biometricEnabled: false
   })
   const [showUsbPicker, setShowUsbPicker] = useState(false)
   const [availableUsbDevices, setAvailableUsbDevices] = useState<USBDevice[]>([])
@@ -674,6 +814,8 @@ function IndexPopup() {
     pendingUserAction: boolean; // True when waiting for user to tap to verify
     biometricQrData?: string; // QR code data for biometric verification
     biometricSessionId?: string; // Session ID for biometric polling
+    wifiQrData?: string; // QR code data for wifi verification
+    wifiSessionId?: string; // Session ID for wifi polling
     txData?: {
       type: 'send' | 'swap' | 'sign';
       amount?: string;
@@ -915,6 +1057,468 @@ function IndexPopup() {
     })
   }, []) // Only run once on mount
 
+  // Load Degen settings on mount
+  useEffect(() => {
+    chrome.storage.sync.get('degen_settings').then((result) => {
+      if (result.degen_settings) {
+        const settings = result.degen_settings;
+        if (typeof settings.degenMode === 'boolean') setDegenMode(settings.degenMode);
+        if (typeof settings.sniperShortcuts === 'boolean') setSniperShortcuts(settings.sniperShortcuts);
+        if (Array.isArray(settings.snipeAmounts) && settings.snipeAmounts.length === 4) {
+          setSnipeAmounts(settings.snipeAmounts as [string, string, string, string]);
+        }
+        
+        // If degen mode is ON, go straight to swap view
+        if (settings.degenMode) {
+          setView('swap');
+          // Set SOL as from token
+          setSwapFromToken({
+            mint: 'So11111111111111111111111111111111111111112',
+            symbol: 'SOL',
+            name: 'Solana',
+            logoURI: 'https://assets.coingecko.com/coins/images/4128/standard/solana.png',
+            decimals: 9,
+            amount: balance,
+            price: solPrice,
+            value: balance * solPrice
+          });
+        }
+      }
+    });
+    
+    // Check if we were opened via snipe context menu
+    chrome.storage.local.get('snipe_request').then((result) => {
+      if (result.snipe_request && Date.now() - result.snipe_request.timestamp < 30000) {
+        const { tokenAddress, amount: snipeAmount } = result.snipe_request;
+        console.log('[Snipe] Received snipe request:', tokenAddress, snipeAmount);
+        
+        // Clear the request
+        chrome.storage.local.remove('snipe_request');
+        
+        // Set up swap with SOL -> Token
+        setView('swap');
+        setSwapFromToken({
+          mint: 'So11111111111111111111111111111111111111112',
+          symbol: 'SOL',
+          name: 'Solana',
+          logoURI: 'https://assets.coingecko.com/coins/images/4128/standard/solana.png',
+          decimals: 9,
+          amount: balance,
+          price: solPrice,
+          value: balance * solPrice
+        });
+        setSwapAmount(snipeAmount);
+        
+        // Search for the token to swap to
+        setSwapSelectingToken('to');
+        setTokenSearchQuery(tokenAddress);
+      }
+    });
+    
+    // Check if we were opened via Quick Trade context menu
+    chrome.storage.local.get('quick_trade_request').then(async (result) => {
+      if (result.quick_trade_request && Date.now() - result.quick_trade_request.timestamp < 30000) {
+        const { tokenAddress } = result.quick_trade_request;
+        console.log('[QuickTrade] Received quick trade request:', tokenAddress);
+        
+        // Clear the request
+        chrome.storage.local.remove('quick_trade_request');
+        
+        // Enable degen mode and set view
+        setDegenMode(true);
+        setView('degen');
+        setIsLoadingDetectedToken(true);
+        
+        // Clear trade history for new token
+        setDegenTradeHistory([]);
+        setSelectedTrade(null);
+        
+        // Fetch token info from DexScreener API
+        try {
+          const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${tokenAddress}`);
+          const data = await response.json();
+          
+          if (data.pairs && data.pairs.length > 0) {
+            // Get the best pair (highest liquidity on Solana)
+            const solanaPairs = data.pairs.filter((p: any) => p.chainId === 'solana');
+            const bestPair = solanaPairs.sort((a: any, b: any) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0] || data.pairs[0];
+            
+            setDetectedToken({
+              address: tokenAddress,
+              symbol: bestPair.baseToken?.symbol || '???',
+              name: bestPair.baseToken?.name || 'Unknown Token',
+              logoURI: bestPair.info?.imageUrl,
+              headerURI: bestPair.info?.header, // Banner image from DexScreener
+              priceUsd: parseFloat(bestPair.priceUsd) || 0,
+              priceNative: parseFloat(bestPair.priceNative) || 0,
+              marketCap: bestPair.marketCap || bestPair.fdv || 0,
+              fdv: bestPair.fdv || 0,
+              volume24h: bestPair.volume?.h24 || 0,
+              liquidity: bestPair.liquidity?.usd || 0,
+              priceChange5m: bestPair.priceChange?.m5 || 0,
+              priceChange1h: bestPair.priceChange?.h1 || 0,
+              priceChange6h: bestPair.priceChange?.h6 || 0,
+              priceChange24h: bestPair.priceChange?.h24 || 0,
+              txns24h: bestPair.txns?.h24 ? { buys: bestPair.txns.h24.buys, sells: bestPair.txns.h24.sells } : undefined,
+              pairAddress: bestPair.pairAddress,
+              dexId: bestPair.dexId,
+              lastUpdated: Date.now()
+            });
+            
+            // Save settings to persist degen mode
+            chrome.storage.sync.set({
+              degen_settings: {
+                degenMode: true,
+                sniperShortcuts,
+                snipeAmounts
+              }
+            });
+          } else {
+            // Token not found, still show with address
+            setDetectedToken({
+              address: tokenAddress,
+              symbol: tokenAddress.slice(0, 4) + '...',
+              name: 'Unknown Token',
+              priceUsd: 0,
+              lastUpdated: Date.now()
+            });
+          }
+        } catch (e) {
+          console.error('[QuickTrade] Failed to fetch token info:', e);
+          setDetectedToken({
+            address: tokenAddress,
+            symbol: tokenAddress.slice(0, 4) + '...',
+            name: 'Unknown Token',
+            priceUsd: 0,
+            lastUpdated: Date.now()
+          });
+        } finally {
+          setIsLoadingDetectedToken(false);
+        }
+      }
+    });
+  }, []);
+  
+  // Degen Mode: Listen for URL changes from background and auto-detect token
+  // Helper to fetch user's token balance
+  const fetchDegenTokenBalance = async (tokenMint: string) => {
+    if (!wallet || !connection) return;
+    try {
+      const tokenAccounts = await connection.getParsedTokenAccountsByOwner(
+        wallet.publicKey,
+        { mint: new (await import('@solana/web3.js')).PublicKey(tokenMint) }
+      );
+      if (tokenAccounts.value.length > 0) {
+        const tokenInfo = tokenAccounts.value[0].account.data.parsed.info.tokenAmount;
+        const balance = tokenInfo.uiAmount || 0;
+        const decimals = tokenInfo.decimals || 6; // Default to 6 for pump.fun tokens
+        console.log(`[Degen] Token balance: ${balance}, decimals: ${decimals}`);
+        setDegenTokenBalance(balance);
+        setDegenTokenDecimals(decimals);
+      } else {
+        setDegenTokenBalance(0);
+        setDegenTokenDecimals(6); // Default
+      }
+    } catch (e) {
+      console.error('[Degen] Failed to fetch token balance:', e);
+      setDegenTokenBalance(0);
+    }
+  };
+
+  // Parse scraped DexScreener data into our format
+  const parseScrapedData = (data: any) => {
+    return {
+      address: data.tokenAddress || data.baseToken?.address || '',
+      symbol: data.tokenSymbol || data.baseToken?.symbol || '???',
+      name: data.tokenName || data.baseToken?.name || 'Unknown',
+      logoURI: undefined as string | undefined,
+      priceUsd: data.priceUsd || 0,
+      priceNative: 0,
+      marketCap: data.marketCap || 0,
+      fdv: data.fdv || 0,
+      volume24h: data.volume24h || 0,
+      liquidity: data.liquidity || 0,
+      priceChange5m: data.priceChange5m || 0,
+      priceChange1h: data.priceChange1h || 0,
+      priceChange6h: data.priceChange6h || 0,
+      priceChange24h: data.priceChange24h || 0,
+      txns24h: data.txns24h,
+      pairAddress: data.pairAddress,
+      priceFormatted: data.price || '',
+      lastUpdated: Date.now(),
+      source: 'scraper' as const
+    };
+  };
+
+  // Parse DexScreener API pair data (fallback)
+  const parseDexScreenerPair = (pair: any, tokenAddress?: string) => {
+    const isBase = !tokenAddress || pair.baseToken.address === tokenAddress;
+    const token = isBase ? pair.baseToken : pair.quoteToken;
+    
+    return {
+      address: token.address,
+      symbol: token.symbol,
+      name: token.name,
+      logoURI: pair.info?.imageUrl,
+      headerURI: pair.info?.header, // Banner image from DexScreener
+      priceUsd: parseFloat(pair.priceUsd) || 0,
+      priceNative: parseFloat(pair.priceNative) || 0,
+      marketCap: pair.marketCap || pair.fdv || 0,
+      fdv: pair.fdv || 0,
+      volume24h: pair.volume?.h24 || 0,
+      liquidity: pair.liquidity?.usd || 0,
+      priceChange5m: pair.priceChange?.m5 || 0,
+      priceChange1h: pair.priceChange?.h1 || 0,
+      priceChange6h: pair.priceChange?.h6 || 0,
+      priceChange24h: pair.priceChange?.h24 || 0,
+      txns24h: pair.txns?.h24 ? { buys: pair.txns.h24.buys, sells: pair.txns.h24.sells } : undefined,
+      pairAddress: pair.pairAddress,
+      dexId: pair.dexId,
+      lastUpdated: Date.now(),
+      source: 'api' as const
+    };
+  };
+
+  // Store pair address for refresh
+  const [currentPairAddress, setCurrentPairAddress] = useState<string | null>(null);
+  const [dataSource, setDataSource] = useState<'scraper' | 'api'>('api');
+
+  useEffect(() => {
+    if (!degenMode) return;
+    
+    // Request data from the content script (if on DexScreener) - for live updates
+    const requestScraperData = async () => {
+      try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tabs[0]?.id && tabs[0]?.url?.includes('dexscreener.com')) {
+          try {
+            chrome.tabs.sendMessage(tabs[0].id, { type: 'REQUEST_DEXSCREENER_DATA' }, (response) => {
+              // Check for chrome runtime error (content script not available)
+              if (chrome.runtime.lastError) {
+                // Silently ignore - API is already being used
+                return;
+              }
+              if (response?.success && response.data) {
+                console.log('[Degen] Scraper connected, switching to live data');
+                const tokenData = parseScrapedData(response.data);
+                setDetectedToken(tokenData);
+                setDataSource('scraper');
+                if (tokenData.address) {
+                  fetchDegenTokenBalance(tokenData.address);
+                }
+              }
+            });
+          } catch (e) {
+            // Silently fail - API is already being used
+          }
+        }
+      } catch (e) {
+        // Silently fail
+      }
+    };
+
+    // FAST: fetch from API immediately using pair address
+    const fetchTokenFromPair = async (pairAddress: string) => {
+      setIsLoadingDetectedToken(true);
+      setCurrentPairAddress(pairAddress);
+      
+      try {
+        const response = await fetch(`https://api.dexscreener.com/latest/dex/pairs/solana/${pairAddress}`);
+        const data = await response.json();
+        
+        if (data.pair) {
+          const tokenData = parseDexScreenerPair(data.pair);
+          console.log('[Degen] Detected token from API:', tokenData);
+          
+          // Load saved cost basis for this token (or null if none)
+          if (!detectedToken || detectedToken.address !== tokenData.address) {
+            const savedCostBasis = await loadCostBasis(tokenData.address);
+            setDegenCostBasis(savedCostBasis);
+          }
+          
+          setDetectedToken(tokenData);
+          setDataSource('api');
+          
+          setSwapToToken({
+            mint: tokenData.address,
+            symbol: tokenData.symbol,
+            name: tokenData.name,
+            logoURI: tokenData.logoURI,
+            decimals: 9,
+            price: tokenData.priceUsd
+          });
+          
+          fetchDegenTokenBalance(tokenData.address);
+          setView('degen');
+          
+          // After API loads, try to connect to scraper for live updates
+          setTimeout(() => requestScraperData(), 500);
+        }
+      } catch (e) {
+        console.error('[Degen] Failed to fetch token info:', e);
+      }
+      setIsLoadingDetectedToken(false);
+    };
+    
+    // Function to fetch token info directly (for pump.fun)
+    const fetchTokenDirect = async (tokenAddress: string) => {
+      setIsLoadingDetectedToken(true);
+      try {
+        const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${tokenAddress}`);
+        const data = await response.json();
+        
+        if (data.pairs && data.pairs.length > 0) {
+          const pair = data.pairs.sort((a: any, b: any) => 
+            (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0)
+          )[0];
+          
+          const tokenData = parseDexScreenerPair(pair, tokenAddress);
+          setCurrentPairAddress(pair.pairAddress);
+          
+          // Load saved cost basis for this token (or null if none)
+          if (!detectedToken || detectedToken.address !== tokenData.address) {
+            const savedCostBasis = await loadCostBasis(tokenAddress);
+            setDegenCostBasis(savedCostBasis);
+          }
+          
+          setDetectedToken(tokenData);
+          setDataSource('api');
+          
+          setSwapToToken({
+            mint: tokenAddress,
+            symbol: tokenData.symbol,
+            name: tokenData.name,
+            logoURI: tokenData.logoURI,
+            decimals: 9,
+            price: tokenData.priceUsd
+          });
+          
+          fetchDegenTokenBalance(tokenAddress);
+          setView('degen');
+          
+          // After API loads, try to connect to scraper for live updates
+          setTimeout(() => requestScraperData(), 500);
+        }
+      } catch (e) {
+        console.error('[Degen] Failed to fetch token info:', e);
+        setDetectedToken({
+          address: tokenAddress,
+          symbol: '???',
+          name: 'Unknown Token'
+        });
+        fetchDegenTokenBalance(tokenAddress);
+        setView('degen');
+      }
+      setIsLoadingDetectedToken(false);
+    };
+    
+    // Listen for LIVE scraped data updates from content script (via background)
+    const handleMessage = (message: any) => {
+      // Real-time scraped data from DexScreener page (forwarded by background)
+      if (message.type === 'DEXSCREENER_LIVE_UPDATE' && message.data) {
+        console.log('[Degen] LIVE UPDATE received:', message.data.price, 'MC:', message.data.marketCap);
+        const tokenData = parseScrapedData(message.data);
+        setDetectedToken(prev => ({
+          ...prev,
+          ...tokenData
+        }));
+        setDataSource('scraper');
+        setCurrentPairAddress(message.data.pairAddress);
+        
+        // Update swap token price
+        if (tokenData.address) {
+          setSwapToToken(prev => prev ? {
+            ...prev,
+            price: tokenData.priceUsd
+          } : null);
+        }
+        
+        // Fetch user balance if we have a new token
+        if (tokenData.address && (!detectedToken || detectedToken.address !== tokenData.address)) {
+          fetchDegenTokenBalance(tokenData.address);
+          setView('degen');
+        }
+      }
+      
+      // URL changed (fallback if scraper isn't active)
+      if (message.type === 'DEGEN_URL_CHANGED') {
+        console.log('[Degen] URL changed:', message);
+        // FAST: Immediately fetch from API
+        if (message.pairAddress) {
+          fetchTokenFromPair(message.pairAddress);
+        } else if (message.tokenAddress) {
+          fetchTokenDirect(message.tokenAddress);
+        }
+      }
+      
+      // Quick Trade from context menu - load token immediately
+      if (message.type === 'QUICK_TRADE_TOKEN') {
+        console.log('[Degen] Quick Trade token received:', message.tokenAddress);
+        setDegenMode(true);
+        setView('degen');
+        fetchTokenDirect(message.tokenAddress);
+      }
+    };
+    
+    chrome.runtime.onMessage.addListener(handleMessage);
+    
+    // PRIORITY 1: Immediately check URL and fetch from API (FAST)
+    chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
+      const url = tabs[0]?.url;
+      if (url) {
+        const dexMatch = url.match(/dexscreener\.com\/solana\/([a-zA-Z0-9]+)/);
+        const pumpMatch = url.match(/pump\.fun\/coin\/([a-zA-Z0-9]+)/);
+        
+        // Immediately fetch from API - no waiting
+        if (dexMatch) {
+          console.log('[Degen] Fast load from URL:', dexMatch[1]);
+          fetchTokenFromPair(dexMatch[1]);
+        } else if (pumpMatch) {
+          console.log('[Degen] Fast load from URL:', pumpMatch[1]);
+          fetchTokenDirect(pumpMatch[1]);
+        }
+      }
+    });
+    
+    return () => {
+      chrome.runtime.onMessage.removeListener(handleMessage);
+    };
+  }, [degenMode, wallet, connection]);
+
+  // Function to refresh DexScreener data - defined before the useEffect that uses it
+  const refreshDexScreenerData = async () => {
+    if (!currentPairAddress) return;
+    
+    try {
+      const response = await fetch(`https://api.dexscreener.com/latest/dex/pairs/solana/${currentPairAddress}`);
+      const data = await response.json();
+      
+      if (data.pair) {
+        const tokenData = parseDexScreenerPair(data.pair);
+        setDetectedToken(tokenData);
+        setDataSource('api');
+      }
+    } catch (e) {
+      console.error('[Degen] Failed to refresh token data:', e);
+    }
+  };
+
+  // Degen Mode: Auto-refresh DexScreener data for real-time prices
+  useEffect(() => {
+    if (!degenMode || !degenAutoRefresh || !currentPairAddress || view !== 'degen') return;
+    
+    console.log('[Degen] Starting auto-refresh with interval:', degenRefreshInterval);
+    
+    const intervalId = setInterval(() => {
+      refreshDexScreenerData();
+    }, degenRefreshInterval);
+    
+    return () => {
+      clearInterval(intervalId);
+      console.log('[Degen] Stopped auto-refresh');
+    };
+  }, [degenMode, degenAutoRefresh, currentPairAddress, view, degenRefreshInterval]);
+
   // Effect to automatically continue transaction after USB/Bluetooth verification
   useEffect(() => {
     if (shouldContinueTransaction && pendingVerificationLayers && wallet && activeWallet === "vault") {
@@ -1049,13 +1653,27 @@ function IndexPopup() {
             setView('edit-wallet')
             
             // Show password confirmation modal directly
-            setTimeout(() => {
+            setTimeout(async () => {
               setConfirmPassword("")
               setConfirmPasswordError("")
+              // Check if wallet has a vault (for imported wallets without isVault flag)
+              let isImportedVault = walletToEdit.isImported && walletToEdit.isVault
+              if (walletToEdit.isImported && !walletToEdit.isVault) {
+                try {
+                  const vaultCheck = await checkVaultExists(walletToEdit.publicKey)
+                  if (vaultCheck && vaultCheck.exists) {
+                    isImportedVault = true
+                  }
+                } catch (err) {
+                  console.log('Failed to check vault:', err)
+                }
+              }
               setConfirmModal({
                 show: true,
                 title: 'Enable Bluetooth',
-                message: 'Enter your password to enable this Bluetooth device as a security layer.',
+                message: isImportedVault 
+                  ? 'Enter this Vault\'s original password to enable this Bluetooth device as a security layer.'
+                  : 'Enter your password to enable this Bluetooth device as a security layer.',
                 highlightText: pendingBt.device.name,
                 iconType: 'shield',
                 confirmText: 'Enable',
@@ -1070,12 +1688,15 @@ function IndexPopup() {
                     const verifyResponse = await chrome.runtime.sendMessage({
                       type: "VERIFY_SERVER_PASSWORD",
                       password: password,
-                      publicKey: pendingBt.publicKey
+                      publicKey: pendingBt.publicKey,
+                      isImportedVault: isImportedVault
                     })
                     if (verifyResponse.success) {
                       setUpdatingSecurityLayer('bluetooth')
                       await updateSecurityLayer(pendingBt.publicKey, 'bluetooth', true, pendingBt.device)
                       setSecuritySettings(prev => prev ? { ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device } : null)
+                      // Also update vaultRules if in vault creation flow
+                      setVaultRules(prev => ({ ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device }))
                       setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                       setSuccessModal({ show: true, deviceName: pendingBt.device.name || 'Bluetooth Device', type: 'enabled', deviceType: 'bluetooth' })
                       setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
@@ -1132,6 +1753,8 @@ function IndexPopup() {
                 biometricEnabled: true, 
                 biometricCredentialId: mobileQRModal.sessionId
               } : null)
+              // Also update vaultRules if in vault creation flow
+              setVaultRules(prev => ({ ...prev, biometricEnabled: true }))
               setUpdatingSecurityLayer(null)
               
               // Show success and close modal
@@ -1183,6 +1806,16 @@ function IndexPopup() {
                   userAgent: result.device!.userAgent
                 }
               } : null)
+              // Also update vaultRules if in vault creation flow
+              setVaultRules(prev => ({ 
+                ...prev, 
+                wifiEnabled: true, 
+                wifiDevice: {
+                  bssid: result.device!.bssid || 'unknown',
+                  ssid: result.device!.ssid || 'WiFi Network',
+                  userAgent: result.device!.userAgent
+                }
+              }))
               setUpdatingSecurityLayer(null)
               
               // Show success and close modal
@@ -1276,10 +1909,13 @@ function IndexPopup() {
             // Show password confirmation modal
             setConfirmPassword("")
             setConfirmPasswordError("")
+            const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
             setConfirmModal({
               show: true,
               title: 'Enable USB Key',
-              message: 'Enter your password to enable this USB device as a security layer.',
+              message: isImportedVault 
+                ? 'Enter this Vault\'s original password to enable this USB device as a security layer.'
+                : 'Enter your password to enable this USB device as a security layer.',
               highlightText: pendingUsb.device.productName,
               iconType: 'usb',
               confirmText: 'Enable',
@@ -1294,7 +1930,8 @@ function IndexPopup() {
                   const verifyResponse = await chrome.runtime.sendMessage({
                     type: "VERIFY_SERVER_PASSWORD",
                     password: password,
-                    publicKey: pendingUsb.publicKey
+                    publicKey: pendingUsb.publicKey,
+                    isImportedVault: isImportedVault
                   })
                   if (verifyResponse.success) {
                     setUpdatingSecurityLayer('usb')
@@ -1332,10 +1969,13 @@ function IndexPopup() {
             // Show password confirmation modal (like USB)
             setConfirmPassword("")
             setConfirmPasswordError("")
+            const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
             setConfirmModal({
               show: true,
               title: 'Enable Bluetooth',
-              message: 'Enter your password to enable this Bluetooth device as a security layer.',
+              message: isImportedVault 
+                ? 'Enter this Vault\'s original password to enable this Bluetooth device as a security layer.'
+                : 'Enter your password to enable this Bluetooth device as a security layer.',
               highlightText: pendingBt.device.name,
               iconType: 'shield',
               confirmText: 'Enable',
@@ -1350,12 +1990,15 @@ function IndexPopup() {
                   const verifyResponse = await chrome.runtime.sendMessage({
                     type: "VERIFY_SERVER_PASSWORD",
                     password: password,
-                    publicKey: pendingBt.publicKey
+                    publicKey: pendingBt.publicKey,
+                    isImportedVault: isImportedVault
                   })
                   if (verifyResponse.success) {
                     setUpdatingSecurityLayer('bluetooth')
                     await updateSecurityLayer(pendingBt.publicKey, 'bluetooth', true, pendingBt.device)
                     setSecuritySettings(prev => prev ? { ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device } : null)
+                    // Also update vaultRules if in vault creation flow
+                    setVaultRules(prev => ({ ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device }))
                     setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                     // Show success modal
                     setSuccessModal({ show: true, deviceName: pendingBt.device.name || 'Bluetooth Device', type: 'enabled', deviceType: 'bluetooth' })
@@ -1420,6 +2063,7 @@ function IndexPopup() {
   // Function to import wallet from private key
   const importWalletFromPrivateKey = async () => {
     setIsAddingWallet(true)
+    setIsCheckingVault(true)
     try {
       if (!importInput.trim()) {
         throw new Error("Please enter a private key")
@@ -1440,12 +2084,37 @@ function IndexPopup() {
         }
       }
 
+      const publicKey = keypair.publicKey.toBase58()
+      
+      // Check if this wallet is a Vault (has existing vault on server)
+      console.log('[Import] Checking if wallet has vault:', publicKey)
+      const vaultData = await checkVaultExists(publicKey)
+      console.log('[Import] Vault check result:', vaultData)
+      
+      // Check if vault exists (either by exists flag or by having multisigPda)
+      if (vaultData && (vaultData.exists || vaultData.multisigPda)) {
+        console.log('[Import] Vault detected, showing password input inline')
+        // This is a Vault - show password input in same modal
+        setImportVaultDetected({
+          detected: true,
+          publicKey,
+          keypair,
+          walletName: newWalletName || `Imported ${walletAccounts.length + 1}`
+        })
+        setIsAddingWallet(false)
+        setIsCheckingVault(false)
+        return // Don't proceed - wait for password verification
+      }
+
+      console.log('[Import] No vault found, importing directly')
+      // Not a Vault - import directly
       const nextIndex = walletAccounts.length
       const newAccount: WalletAccount = {
         index: nextIndex,
         name: newWalletName || `Imported ${nextIndex + 1}`,
-        publicKey: keypair.publicKey.toBase58(),
-        secretKey: bs58.encode(keypair.secretKey)
+        publicKey,
+        secretKey: bs58.encode(keypair.secretKey),
+        isImported: true
       }
       
       const updatedAccounts = [...walletAccounts, newAccount]
@@ -1460,6 +2129,7 @@ function IndexPopup() {
       setStatus((error as Error).message)
     } finally {
       setIsAddingWallet(false)
+      setIsCheckingVault(false)
     }
   }
 
@@ -1478,13 +2148,37 @@ function IndexPopup() {
 
       const seed = await bip39.mnemonicToSeed(importInput.trim())
       const keypair = Keypair.fromSeed(new Uint8Array(seed.slice(0, 32)))
+      const publicKey = keypair.publicKey.toBase58()
 
+      // Check if this wallet is a Vault (has existing vault on server)
+      console.log('[Import Seed] Checking if wallet has vault:', publicKey)
+      const vaultData = await checkVaultExists(publicKey)
+      console.log('[Import Seed] Vault check result:', vaultData)
+      
+      // Check if vault exists (either by exists flag or by having multisigPda)
+      if (vaultData && (vaultData.exists || vaultData.multisigPda)) {
+        console.log('[Import Seed] Vault detected, showing password input inline')
+        // This is a Vault - show password input in same modal
+        setImportVaultDetected({
+          detected: true,
+          publicKey,
+          keypair,
+          walletName: newWalletName || `Imported ${walletAccounts.length + 1}`
+        })
+        setIsAddingWallet(false)
+        setIsCheckingVault(false)
+        return // Don't proceed - wait for password verification
+      }
+
+      console.log('[Import Seed] No vault found, importing directly')
+      // Not a Vault - import directly
       const nextIndex = walletAccounts.length
       const newAccount: WalletAccount = {
         index: nextIndex,
         name: newWalletName || `Imported ${nextIndex + 1}`,
-        publicKey: keypair.publicKey.toBase58(),
-        secretKey: bs58.encode(keypair.secretKey)
+        publicKey,
+        secretKey: bs58.encode(keypair.secretKey),
+        isImported: true
       }
       
       const updatedAccounts = [...walletAccounts, newAccount]
@@ -1499,6 +2193,61 @@ function IndexPopup() {
       setStatus((error as Error).message)
     } finally {
       setIsAddingWallet(false)
+      setIsCheckingVault(false)
+    }
+  }
+
+  // Complete vault import after password verification
+  const completeVaultImport = async () => {
+    if (!importVaultDetected.keypair) return
+    
+    setIsVerifyingImportPassword("verifying")
+    setImportVaultError("")
+    
+    try {
+      // Verify password against server
+      const verifyResult = await verifyServerPassword(importVaultDetected.publicKey, importVaultPassword)
+      if (!verifyResult.success) {
+        setImportVaultError("Incorrect password. Please enter the Vault's original password.")
+        setIsVerifyingImportPassword("")
+        return
+      }
+      
+      // Hash the password for storage
+      const encoder = new TextEncoder()
+      const data = encoder.encode(importVaultPassword)
+      const hashBuffer = await crypto.subtle.digest('SHA-256', data)
+      const hashArray = Array.from(new Uint8Array(hashBuffer))
+      const passwordHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('')
+      
+      // Password verified - complete the import
+      const nextIndex = walletAccounts.length
+      const newAccount: WalletAccount = {
+        index: nextIndex,
+        name: importVaultDetected.walletName,
+        publicKey: importVaultDetected.publicKey,
+        secretKey: bs58.encode(importVaultDetected.keypair!.secretKey),
+        isImported: true,
+        isVault: true,
+        passwordHash
+      }
+      
+      const updatedAccounts = [...walletAccounts, newAccount]
+      setWalletAccounts(updatedAccounts)
+      setStoredAccounts(updatedAccounts)
+      
+      switchToAccount(nextIndex, newAccount)
+      
+      // Reset state and close
+      setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' })
+      setImportVaultPassword("")
+      closeAddWalletModal()
+      
+    } catch (error) {
+      console.error("Failed to verify vault password:", error)
+      setImportVaultError("Failed to verify password. Please try again.")
+    } finally {
+      setIsVerifyingImportPassword("")
     }
   }
 
@@ -1509,6 +2258,10 @@ function IndexPopup() {
     setImportInput("")
     setNewWalletName("")
     setStatus("")
+    // Also reset vault import state
+    setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' })
+    setImportVaultPassword("")
+    setImportVaultError("")
   }
 
   // Function to switch active account
@@ -1935,7 +2688,7 @@ function IndexPopup() {
       setMultisigPda(mPda.toBase58())
       setVaultPda(vPda.toBase58())
       
-      setStatus("Geo-Vault Activated ✓")
+      setStatus("Vault Activated ✓")
       setTimeout(() => setView("main"), 2000)
     } catch (e: any) {
       console.error(e)
@@ -1958,7 +2711,7 @@ function IndexPopup() {
     setTimeout(() => setStatus("Generating zero-knowledge proof..."), 5000)
     setTimeout(() => setStatus("Deploying secure vault contract..."), 7000)
     setTimeout(() => setStatus("Finalizing vault encryption..."), 9000)
-    setTimeout(() => setStatus("Geo-Vault Activated ✓"), 11000)
+    setTimeout(() => setStatus("Vault Activated ✓"), 11000)
     setTimeout(() => setView("main"), 13000)
   }
 
@@ -1967,12 +2720,14 @@ function IndexPopup() {
     setVaultRules({
       geoEnabled: true,
       geoRange: 0.5,
+      voiceEnabled: false,
       wifiEnabled: false,
       wifiDevice: null,
       bluetoothEnabled: false,
       bluetoothDevice: null,
       usbEnabled: false,
-      usbDevice: null
+      usbDevice: null,
+      biometricEnabled: false
     })
     setView("vault_rules")
   }
@@ -1982,12 +2737,14 @@ function IndexPopup() {
       setVaultRules({
         geoEnabled: true,
         geoRange: 0.5,
+        voiceEnabled: false,
         wifiEnabled: false,
         wifiDevice: null,
         bluetoothEnabled: false,
         bluetoothDevice: null,
         usbEnabled: false,
-        usbDevice: null
+        usbDevice: null,
+        biometricEnabled: false
       })
       setView("vault_rules")
   }
@@ -2255,8 +3012,9 @@ function IndexPopup() {
 
     // Determine which layers are enabled - USE PRE-ENABLED IF PROVIDED (critical for resume!)
     // Otherwise calculate fresh from securitySettings
+    // NOTE: voice layer for transactions uses securitySettings.voiceLayerEnabled (separate from voiceUnlockEnabled which is for wallet unlock)
     const enabledLayers = preEnabledLayers || {
-      voice: voiceUnlockEnabled,
+      voice: securitySettings?.voiceLayerEnabled || false,
       geo: true, // Geo is always enabled for vault
       usb: securitySettings?.usbEnabled || false,
       bluetooth: securitySettings?.bluetoothEnabled || false,
@@ -3125,7 +3883,7 @@ function IndexPopup() {
 
   if (view === "import") {
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         <div style={{ padding: 30 }}>
           <h3 style={{ ...styles.headerTitle, marginBottom: 12 }}>Import Wallet</h3>
           <p style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 14, marginBottom: 24, lineHeight: '1.5' }}>
@@ -3159,7 +3917,7 @@ function IndexPopup() {
 
   if (view === "seed") {
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         <div style={{ padding: 30 }}>
           <h3 style={{ ...styles.headerTitle, marginBottom: 12 }}>Secret Recovery Phrase</h3>
           <p style={{ color: 'rgba(255, 255, 255, 0.5)', fontSize: 14, marginBottom: 24, lineHeight: '1.5' }}>
@@ -3250,7 +4008,7 @@ function IndexPopup() {
     }
 
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Confirm Modal */}
         {confirmModal.show && (
           <>
@@ -4975,10 +5733,15 @@ function IndexPopup() {
                         if (voiceUnlockEnabled) {
                           setConfirmPassword("")
                           setConfirmPasswordError("")
+                          // Check if this is an imported Vault - use active wallet context
+                          const activeWallet = walletAccounts[activeAccountIndex]
+                          const isImportedVault = activeWallet?.isImported && activeWallet?.isVault
                           setConfirmModal({
                             show: true,
                             title: 'Disable Voice Unlock',
-                            message: 'Enter your password to disable voice unlock.',
+                            message: isImportedVault 
+                              ? 'Enter the Vault\'s original password to disable voice unlock.'
+                              : 'Enter your password to disable voice unlock.',
                             confirmText: 'Disable',
                             danger: true,
                             requirePassword: true,
@@ -5477,10 +6240,13 @@ function IndexPopup() {
                     } else {
                       setConfirmPassword("")
                       setConfirmPasswordError("")
+                      const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                       setConfirmModal({
                         show: true,
                         title: t('revealPrivateKey', lang),
-                        message: t('enterPasswordRevealKey', lang),
+                        message: isImportedVault 
+                          ? 'Enter this Vault\'s original password to reveal your private key.'
+                          : t('enterPasswordRevealKey', lang),
                         confirmText: t('reveal', lang),
                         danger: false,
                         requirePassword: true,
@@ -5493,7 +6259,8 @@ function IndexPopup() {
                             const response = await chrome.runtime.sendMessage({
                               type: "VERIFY_SERVER_PASSWORD",
                               password: password,
-                              publicKey: editingWallet.publicKey
+                              publicKey: editingWallet.publicKey,
+                              isImportedVault: isImportedVault
                             })
                             if (response.success) {
                               setShowPrivateKey(true)
@@ -5641,10 +6408,13 @@ function IndexPopup() {
                     } else {
                       setConfirmPassword("")
                       setConfirmPasswordError("")
+                      const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                       setConfirmModal({
                         show: true,
                         title: t('revealRecoveryPhrase', lang),
-                        message: t('enterPasswordRevealPhrase', lang),
+                        message: isImportedVault 
+                          ? 'Enter this Vault\'s original password to reveal your recovery phrase.'
+                          : t('enterPasswordRevealPhrase', lang),
                         confirmText: t('reveal', lang),
                         danger: false,
                         requirePassword: true,
@@ -5654,7 +6424,7 @@ function IndexPopup() {
                             return
                           }
                           try {
-                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: editingWallet.publicKey })
+                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: editingWallet.publicKey, isImportedVault })
                             if (response && response.success) {
                               fetchSeedPhrase()
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
@@ -5770,7 +6540,7 @@ function IndexPopup() {
             </div>
           </div>
 
-          {/* GeoArgus Vault Section */}
+          {/* ARGUS Vault Section */}
           <div style={{ marginBottom: 24 }}>
             <div style={{
               display: 'flex',
@@ -6492,7 +7262,7 @@ function IndexPopup() {
   // Manage Wallets View
   if (view === "manage-wallets") {
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Header */}
         <div style={{
           display: 'flex',
@@ -6908,117 +7678,331 @@ function IndexPopup() {
                   {/* Import Private Key View */}
                   {addWalletView === 'import-pk' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                      <input
-                        type="password"
-                        value={importInput}
-                        onChange={(e) => setImportInput(e.target.value)}
-                        placeholder="Enter private key (Base58)"
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          fontFamily: 'monospace',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                      <input
-                        type="text"
-                        value={newWalletName}
-                        onChange={(e) => setNewWalletName(e.target.value)}
-                        placeholder="Wallet name (optional)"
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                      <button
-                        onClick={importWalletFromPrivateKey}
-                        disabled={isAddingWallet || !importInput.trim()}
-                        style={{
-                          width: '100%',
-                          padding: '14px',
-                          background: importInput.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
-                          border: 'none',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          fontWeight: 600,
-                          color: importInput.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
-                          cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer'
-                        }}
-                      >
-                        {isAddingWallet ? 'Importing...' : 'Import Wallet'}
-                      </button>
+                      {!importVaultDetected.detected ? (
+                        <>
+                          <input
+                            type="password"
+                            value={importInput}
+                            onChange={(e) => setImportInput(e.target.value)}
+                            placeholder="Enter private key (Base58)"
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              fontFamily: 'monospace',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                          <input
+                            type="text"
+                            value={newWalletName}
+                            onChange={(e) => setNewWalletName(e.target.value)}
+                            placeholder="Wallet name (optional)"
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                          <button
+                            onClick={importWalletFromPrivateKey}
+                            disabled={isAddingWallet || !importInput.trim()}
+                            style={{
+                              width: '100%',
+                              padding: '14px',
+                              background: importInput.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
+                              border: 'none',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 600,
+                              color: importInput.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
+                              cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {isAddingWallet ? (isCheckingVault ? 'Checking...' : 'Importing...') : 'Import Wallet'}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {/* Vault Detected - Show password input */}
+                          <div style={{
+                            padding: '16px',
+                            background: 'rgba(16, 185, 129, 0.08)',
+                            border: '1px solid rgba(16, 185, 129, 0.2)',
+                            borderRadius: 12,
+                            textAlign: 'center'
+                          }}>
+                            <div style={{
+                              width: 48,
+                              height: 48,
+                              borderRadius: 12,
+                              background: 'rgba(16, 185, 129, 0.15)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              margin: '0 auto 12px auto'
+                            }}>
+                              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                              </svg>
+                            </div>
+                            <div style={{ fontSize: 14, fontWeight: 600, color: '#10b981', marginBottom: 4 }}>
+                              ARGUS Vault Detected
+                            </div>
+                            <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>
+                              Enter the vault's password to import
+                            </div>
+                          </div>
+                          
+                          <input
+                            type="password"
+                            value={importVaultPassword}
+                            onChange={(e) => {
+                              setImportVaultPassword(e.target.value)
+                              setImportVaultError("")
+                            }}
+                            placeholder="Vault Password"
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && importVaultPassword.trim()) {
+                                completeVaultImport()
+                              }
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: importVaultError ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                          
+                          {importVaultError && (
+                            <div style={{ fontSize: 12, color: '#ef4444', marginTop: -8 }}>
+                              {importVaultError}
+                            </div>
+                          )}
+                          
+                          <button
+                            onClick={completeVaultImport}
+                            disabled={isVerifyingImportPassword === "verifying" || !importVaultPassword.trim()}
+                            style={{
+                              width: '100%',
+                              padding: '14px',
+                              background: importVaultPassword.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
+                              border: 'none',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 600,
+                              color: importVaultPassword.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
+                              cursor: isVerifyingImportPassword === "verifying" || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {isVerifyingImportPassword === "verifying" ? 'Verifying...' : 'Import Vault'}
+                          </button>
+                          
+                          <button
+                            onClick={() => {
+                              setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' })
+                              setImportVaultPassword("")
+                              setImportVaultError("")
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '12px',
+                              background: 'transparent',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 13,
+                              color: 'rgba(255, 255, 255, 0.5)',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            ← Back
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
 
                   {/* Import Seed Phrase View */}
                   {addWalletView === 'import-seed' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                      <textarea
-                        value={importInput}
-                        onChange={(e) => setImportInput(e.target.value)}
-                        placeholder="Enter seed phrase (12 or 24 words)"
-                        rows={3}
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          resize: 'none',
-                          fontFamily: 'monospace',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                      <input
-                        type="text"
-                        value={newWalletName}
-                        onChange={(e) => setNewWalletName(e.target.value)}
-                        placeholder="Wallet name (optional)"
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                      <button
-                        onClick={importWalletFromSeedPhrase}
-                        disabled={isAddingWallet || !importInput.trim()}
-                        style={{
-                          width: '100%',
-                          padding: '14px',
-                          background: importInput.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
-                          border: 'none',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          fontWeight: 600,
-                          color: importInput.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
-                          cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer'
-                        }}
-                      >
-                        {isAddingWallet ? 'Importing...' : 'Import Wallet'}
-                      </button>
+                      {!importVaultDetected.detected ? (
+                        <>
+                          <textarea
+                            value={importInput}
+                            onChange={(e) => setImportInput(e.target.value)}
+                            placeholder="Enter seed phrase (12 or 24 words)"
+                            rows={3}
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              resize: 'none',
+                              fontFamily: 'monospace',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                          <input
+                            type="text"
+                            value={newWalletName}
+                            onChange={(e) => setNewWalletName(e.target.value)}
+                            placeholder="Wallet name (optional)"
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                          <button
+                            onClick={importWalletFromSeedPhrase}
+                            disabled={isAddingWallet || !importInput.trim()}
+                            style={{
+                              width: '100%',
+                              padding: '14px',
+                              background: importInput.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
+                              border: 'none',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 600,
+                              color: importInput.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                              cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {isAddingWallet ? (isCheckingVault ? 'Checking...' : 'Importing...') : 'Import Wallet'}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {/* Vault Detected - Show password input */}
+                          <div style={{
+                            padding: '16px',
+                            background: 'rgba(139, 92, 246, 0.08)',
+                            border: '1px solid rgba(139, 92, 246, 0.2)',
+                            borderRadius: 12,
+                            textAlign: 'center'
+                          }}>
+                            <div style={{
+                              width: 48,
+                              height: 48,
+                              borderRadius: 12,
+                              background: 'rgba(139, 92, 246, 0.15)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              margin: '0 auto 12px auto'
+                            }}>
+                              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                              </svg>
+                            </div>
+                            <div style={{ fontSize: 14, fontWeight: 600, color: '#8b5cf6', marginBottom: 4 }}>
+                              ARGUS Vault Detected
+                            </div>
+                            <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>
+                              Enter the vault's password to import
+                            </div>
+                          </div>
+                          
+                          <input
+                            type="password"
+                            value={importVaultPassword}
+                            onChange={(e) => {
+                              setImportVaultPassword(e.target.value)
+                              setImportVaultError("")
+                            }}
+                            placeholder="Vault Password"
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && importVaultPassword.trim()) {
+                                completeVaultImport()
+                              }
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: importVaultError ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                          
+                          {importVaultError && (
+                            <div style={{ fontSize: 12, color: '#ef4444', marginTop: -8 }}>
+                              {importVaultError}
+                            </div>
+                          )}
+                          
+                          <button
+                            onClick={completeVaultImport}
+                            disabled={isVerifyingImportPassword === "verifying" || !importVaultPassword.trim()}
+                            style={{
+                              width: '100%',
+                              padding: '14px',
+                              background: importVaultPassword.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
+                              border: 'none',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 600,
+                              color: importVaultPassword.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                              cursor: isVerifyingImportPassword === "verifying" || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {isVerifyingImportPassword === "verifying" ? 'Verifying...' : 'Import Vault'}
+                          </button>
+                          
+                          <button
+                            onClick={() => {
+                              setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' })
+                              setImportVaultPassword("")
+                              setImportVaultError("")
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '12px',
+                              background: 'transparent',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 13,
+                              color: 'rgba(255, 255, 255, 0.5)',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            ← Back
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -7202,7 +8186,7 @@ function IndexPopup() {
     const isPositiveChange = priceChange && priceChange >= 0;
 
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Banner Background - More prominent */}
         {(tokenDetailData?.bannerURI || selectedToken.bannerURI) && (
           <div style={{
@@ -7429,7 +8413,7 @@ function IndexPopup() {
           {/* External Links - Cleaner buttons */}
           <div style={{ display: 'flex', gap: 10, paddingBottom: 20 }}>
             <a
-              href={`https://solscan.io/token/${selectedToken.mint}`}
+              href={`https://orb.helius.dev/address/${selectedToken.mint}`}
               target="_blank"
               rel="noopener noreferrer"
               style={{
@@ -7546,7 +8530,7 @@ function IndexPopup() {
     }
 
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Confirm Modal */}
         {confirmModal.show && (
           <>
@@ -8577,10 +9561,14 @@ function IndexPopup() {
                     // Disable 2FA Mobile - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
+                    // Check if this is an imported wallet that has its own vault (use dynamic editingWalletVault check)
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable 2FA Mobile',
-                      message: 'Enter your password to disable 2FA Mobile verification.',
+                      message: isImportedVault 
+                        ? 'Enter the Vault\'s original password to disable 2FA Mobile verification.'
+                        : 'Enter your password to disable 2FA Mobile verification.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -8593,7 +9581,8 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('wifi')
@@ -8689,10 +9678,13 @@ function IndexPopup() {
                     // Disable Bluetooth - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable Bluetooth',
-                      message: 'Enter your password to disable Bluetooth security layer.',
+                      message: isImportedVault 
+                        ? 'Enter the Vault\'s original password to disable Bluetooth security layer.'
+                        : 'Enter your password to disable Bluetooth security layer.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -8705,7 +9697,8 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('bluetooth')
@@ -8797,10 +9790,13 @@ function IndexPopup() {
                     // Disable USB - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable USB Key',
-                      message: 'Enter your password to disable USB key security layer.',
+                      message: isImportedVault 
+                        ? 'Enter the Vault\'s original password to disable USB key security layer.'
+                        : 'Enter your password to disable USB key security layer.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -8813,7 +9809,8 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('usb')
@@ -8905,10 +9902,13 @@ function IndexPopup() {
                     // Disable Biometric - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable Biometric',
-                      message: 'Enter your password to disable biometric (FaceID/TouchID) verification.',
+                      message: isImportedVault 
+                        ? 'Enter the Vault\'s original password to disable biometric (FaceID/TouchID) verification.'
+                        : 'Enter your password to disable biometric (FaceID/TouchID) verification.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -8921,7 +9921,8 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('biometric')
@@ -8974,7 +9975,7 @@ function IndexPopup() {
               </button>
             </div>
 
-            {/* Voice Unlock Layer */}
+            {/* Voice Layer for Transactions (separate from wallet unlock) */}
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
@@ -8987,12 +9988,12 @@ function IndexPopup() {
                   width: 32,
                   height: 32,
                   borderRadius: 8,
-                  background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                  background: securitySettings?.voiceLayerEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.voiceLayerEnabled ? '#22c55e' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                     <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
                     <line x1="12" y1="19" x2="12" y2="23"/>
@@ -9000,33 +10001,130 @@ function IndexPopup() {
                   </svg>
                 </div>
                 <div>
-                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Voice Unlock</div>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500 }}>Voice Layer</div>
                   <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
-                    {voiceUnlockEnabled 
-                      ? 'Voice authenticated'
-                      : 'Unlock with your voice'}
+                    {securitySettings?.voiceLayerEnabled 
+                      ? 'Required for transactions'
+                      : voiceUnlockEnabled 
+                        ? 'Enable for transaction security'
+                        : 'Set up Voice Unlock first'}
                   </div>
                 </div>
               </div>
               <button
-                onClick={() => {
-                  // Scroll to settings and trigger voice setup
-                  // For now just show a message directing to settings
-                  setStatus('Configure Voice Unlock in Settings → Security')
-                  setTimeout(() => setStatus(''), 3000)
+                onClick={async () => {
+                  if (updatingSecurityLayer) return
+                  
+                  // Check if voice is enrolled (voiceUnlockEnabled means fingerprint exists)
+                  if (!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled) {
+                    // Voice not enrolled - redirect to settings to set it up
+                    setStatus('Set up Voice Unlock in Settings first')
+                    setTimeout(() => setStatus(''), 3000)
+                    return
+                  }
+                  
+                  if (securitySettings?.voiceLayerEnabled) {
+                    // Disable Voice Layer - requires password
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
+                    setConfirmModal({
+                      show: true,
+                      title: 'Disable Voice Layer',
+                      message: isImportedVault 
+                        ? 'Enter the Vault\'s original password to disable voice as a security layer.'
+                        : 'Enter your password to disable voice as a security layer.',
+                      confirmText: 'Disable',
+                      danger: true,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: isImportedVault
+                          })
+                          if (response.success) {
+                            setUpdatingSecurityLayer('voice')
+                            await updateSecurityLayer(editingWallet.publicKey, 'voice', false)
+                            setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: false } : null)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'disabled', deviceType: 'mobile' })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to update")
+                        } finally {
+                          setUpdatingSecurityLayer(null)
+                        }
+                      }
+                    })
+                  } else {
+                    // Enable Voice Layer - requires password
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
+                    setConfirmModal({
+                      show: true,
+                      title: 'Enable Voice Layer',
+                      message: isImportedVault 
+                        ? 'Enter the Vault\'s original password to enable voice as a security layer for transactions.'
+                        : 'Enter your password to enable voice as a security layer for transactions.',
+                      confirmText: 'Enable',
+                      danger: false,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: isImportedVault
+                          })
+                          if (response.success) {
+                            setUpdatingSecurityLayer('voice')
+                            await updateSecurityLayer(editingWallet.publicKey, 'voice', true)
+                            setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: true } : null)
+                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                            setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'enabled', deviceType: 'mobile' })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                          } else {
+                            setConfirmPasswordError("Incorrect password")
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to update")
+                        } finally {
+                          setUpdatingSecurityLayer(null)
+                        }
+                      }
+                    })
+                  }
                 }}
+                disabled={!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled}
                 style={{
                   padding: '6px 12px',
-                  background: voiceUnlockEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)',
-                  border: `1px solid ${voiceUnlockEnabled ? 'rgba(239, 68, 68, 0.2)' : 'rgba(34, 197, 94, 0.2)'}`,
+                  background: securitySettings?.voiceLayerEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)',
+                  border: `1px solid ${securitySettings?.voiceLayerEnabled ? 'rgba(239, 68, 68, 0.2)' : 'rgba(34, 197, 94, 0.2)'}`,
                   borderRadius: 8,
                   fontSize: 11,
-                  color: voiceUnlockEnabled ? '#ef4444' : '#22c55e',
+                  color: securitySettings?.voiceLayerEnabled ? '#ef4444' : '#22c55e',
                   fontWeight: 600,
-                  cursor: 'pointer'
+                  cursor: (!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled) ? 'not-allowed' : 'pointer',
+                  opacity: (!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled) ? 0.5 : 1
                 }}
               >
-                {voiceUnlockEnabled ? 'Disable' : 'Enable'}
+                {securitySettings?.voiceLayerEnabled ? 'Disable' : 'Enable'}
               </button>
             </div>
           </div>
@@ -9116,10 +10214,13 @@ function IndexPopup() {
                   onClick={() => {
                     setConfirmPassword("")
                     setConfirmPasswordError("")
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: t('revealPrivateKey', lang),
-                      message: t('enterPasswordRevealKey', lang),
+                      message: isImportedVault 
+                        ? 'Enter this Vault\'s original password to reveal your private key.'
+                        : t('enterPasswordRevealKey', lang),
                       confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
@@ -9132,7 +10233,8 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: isImportedVault
                           })
                           if (response.success) {
                             setShowEditPrivateKey(true)
@@ -9272,10 +10374,13 @@ function IndexPopup() {
                   onClick={() => {
                     setConfirmPassword("")
                     setConfirmPasswordError("")
+                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: t('revealRecoveryPhrase', lang),
-                      message: t('enterPasswordRevealPhrase', lang),
+                      message: isImportedVault 
+                        ? 'Enter this Vault\'s original password to reveal your recovery phrase.'
+                        : t('enterPasswordRevealPhrase', lang),
                       confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
@@ -9288,7 +10393,8 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey
+                            publicKey: editingWallet.publicKey,
+                            isImportedVault: isImportedVault
                           })
                           if (response.success) {
                             // Get the seed phrase
@@ -9579,7 +10685,7 @@ function IndexPopup() {
     // Step 1: Select Token
     if (sendStep === "select") {
       return (
-        <div style={styles.container}>
+        <div style={containerStyle}>
           {/* Header */}
           <div style={{
             display: 'flex',
@@ -9730,10 +10836,10 @@ function IndexPopup() {
       // Check if recipient is master key or vault
       const isMasterKey = wallet && recipient === wallet.publicKey.toBase58()
       const isVault = vaultPda && recipient === vaultPda
-      const specialRecipientLabel = isMasterKey ? 'MasterKey' : isVault ? 'Geo-Vault' : null
+      const specialRecipientLabel = isMasterKey ? 'MasterKey' : isVault ? 'Vault' : null
 
       return (
-        <div style={styles.container}>
+        <div style={containerStyle}>
           {/* Header */}
           <div style={{
             display: 'flex',
@@ -10062,7 +11168,7 @@ function IndexPopup() {
             {/* View Transaction Link */}
             {lastTxSignature && (
               <button
-                onClick={() => window.open(`https://solscan.io/tx/${lastTxSignature}`, '_blank')}
+                onClick={() => window.open(`https://orb.helius.dev/tx/${lastTxSignature}`, '_blank')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -10121,7 +11227,7 @@ function IndexPopup() {
     // Step 2: Enter Details
     if (sendStep === "details") {
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* USB Device Not Connected Modal */}
         {usbErrorModal.show && (
           <>
@@ -10477,7 +11583,7 @@ function IndexPopup() {
     }
 
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Add/Edit Address Modal */}
         {showAddressModal && (
           <>
@@ -11019,7 +12125,7 @@ function IndexPopup() {
     // Step 1: Token Selection
     if (!receiveSelectedToken) {
       return (
-        <div style={styles.container}>
+        <div style={containerStyle}>
           {/* Header */}
           <div style={{
             display: 'flex',
@@ -11183,7 +12289,7 @@ function IndexPopup() {
 
     // Step 2: Show QR Code for selected token
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Header */}
         <div style={{
           display: 'flex',
@@ -11366,7 +12472,7 @@ function IndexPopup() {
     }
     
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Header */}
         <div style={{
           display: 'flex',
@@ -11765,6 +12871,7 @@ function IndexPopup() {
                 priorityLevel: swapPriorityLevel,
                 dynamicComputeUnitLimit: true,
                 wrapAndUnwrapSol: true,
+                feeAccount: getSwapFeeAccount(swapFromToken.mint, swapToToken.mint),
               })
               
               const result = await executeSwap(swapTx, wallet, connection)
@@ -11804,6 +12911,7 @@ function IndexPopup() {
                   priorityLevel: swapPriorityLevel,
                   dynamicComputeUnitLimit: true,
                   wrapAndUnwrapSol: true,
+                  feeAccount: getSwapFeeAccount(swapFromToken.mint, swapToToken.mint),
                 })
                 
                 const result = await executeSwap(swapTx, wallet, connection)
@@ -12034,7 +13142,7 @@ function IndexPopup() {
       }
 
       return (
-        <div style={styles.container}>
+        <div style={containerStyle}>
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -12208,7 +13316,7 @@ function IndexPopup() {
     // Swap Result Screen (Success/Error)
     if (swapResult) {
       return (
-        <div style={styles.container}>
+        <div style={containerStyle}>
           <div style={{
             flex: 1,
             display: 'flex',
@@ -12274,7 +13382,7 @@ function IndexPopup() {
             
             {swapResult.signature && (
               <button
-                onClick={() => window.open(`https://solscan.io/tx/${swapResult.signature}`, '_blank')}
+                onClick={() => window.open(`https://orb.helius.dev/tx/${swapResult.signature}`, '_blank')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -12324,7 +13432,7 @@ function IndexPopup() {
     // Swap Settings Panel
     if (swapShowSettings) {
       return (
-        <div style={styles.container}>
+        <div style={containerStyle}>
           {/* Header */}
           <div style={{
             display: 'flex',
@@ -12454,7 +13562,7 @@ function IndexPopup() {
             </div>
 
             {/* Transaction Speed / Priority */}
-            <div>
+            <div style={{ marginBottom: 24 }}>
               <div style={{ marginBottom: 12 }}>
                 <div style={{ fontSize: 14, fontWeight: 600, color: '#fff', marginBottom: 2 }}>Transaction Speed</div>
                 <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)' }}>
@@ -12505,6 +13613,265 @@ function IndexPopup() {
                 })}
               </div>
             </div>
+
+            {/* Degen Tools Divider */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: 12, 
+              margin: '8px 0 20px',
+              paddingTop: 20,
+              borderTop: '1px solid rgba(255, 255, 255, 0.08)'
+            }}>
+              <div style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: 6,
+                padding: '4px 10px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: 8
+              }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.6)" strokeWidth="2">
+                  <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+                </svg>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255, 255, 255, 0.7)' }}>Trading Tools</span>
+              </div>
+              <div style={{ flex: 1, height: 1, background: 'rgba(255, 255, 255, 0.06)' }} />
+            </div>
+
+            {/* Degen Mode Toggle */}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '14px 16px',
+                background: degenMode ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.03)',
+                border: degenMode ? '1px solid rgba(16, 185, 129, 0.2)' : '1px solid rgba(255, 255, 255, 0.06)',
+                borderRadius: 12,
+                cursor: 'pointer',
+                transition: 'all 0.2s ease'
+              }}
+              onClick={() => {
+                const newValue = !degenMode;
+                setDegenMode(newValue);
+                // Save to storage and notify background
+                chrome.storage.sync.set({ 
+                  degen_settings: { 
+                    degenMode: newValue, 
+                    sniperShortcuts, 
+                    snipeAmounts 
+                  } 
+                });
+              }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: degenMode ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={degenMode ? '#10b981' : 'rgba(255,255,255,0.5)'} strokeWidth="2">
+                      <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Quick Trade Mode</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>
+                      Side panel + auto-detect tokens from charts
+                    </div>
+                  </div>
+                </div>
+                <div style={{
+                  width: 44,
+                  height: 24,
+                  borderRadius: 12,
+                  background: degenMode ? '#10b981' : 'rgba(255, 255, 255, 0.15)',
+                  padding: 2,
+                  transition: 'all 0.2s ease'
+                }}>
+                  <div style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    background: '#fff',
+                    transform: degenMode ? 'translateX(20px)' : 'translateX(0)',
+                    transition: 'transform 0.2s ease',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+                  }} />
+                </div>
+              </div>
+              {degenMode && (
+                <div style={{
+                  marginTop: 8,
+                  padding: '10px 12px',
+                  background: 'rgba(16, 185, 129, 0.08)',
+                  borderRadius: 8,
+                  fontSize: 11,
+                  color: 'rgba(16, 185, 129, 0.9)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+                    Opens as side panel on DEX sites
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                    Auto-detects token from DexScreener/Pump.fun URL
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Sniper Shortcuts Toggle */}
+            <div>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '14px 16px',
+                background: sniperShortcuts ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.03)',
+                border: sniperShortcuts ? '1px solid rgba(16, 185, 129, 0.2)' : '1px solid rgba(255, 255, 255, 0.06)',
+                borderRadius: 12,
+                cursor: 'pointer',
+                transition: 'all 0.2s ease'
+              }}
+              onClick={() => {
+                const newValue = !sniperShortcuts;
+                setSniperShortcuts(newValue);
+                // Save to storage and notify background
+                chrome.storage.sync.set({ 
+                  degen_settings: { 
+                    degenMode, 
+                    sniperShortcuts: newValue, 
+                    snipeAmounts 
+                  } 
+                });
+              }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: sniperShortcuts ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={sniperShortcuts ? '#10b981' : 'rgba(255,255,255,0.5)'} strokeWidth="2">
+                      <circle cx="12" cy="12" r="10"/>
+                      <circle cx="12" cy="12" r="6"/>
+                      <circle cx="12" cy="12" r="2"/>
+                      <line x1="12" y1="2" x2="12" y2="6"/>
+                      <line x1="12" y1="18" x2="12" y2="22"/>
+                      <line x1="2" y1="12" x2="6" y2="12"/>
+                      <line x1="18" y1="12" x2="22" y2="12"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>Quick Snipe</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>
+                      Right-click → ARGUS Snipe on addresses
+                    </div>
+                  </div>
+                </div>
+                <div style={{
+                  width: 44,
+                  height: 24,
+                  borderRadius: 12,
+                  background: sniperShortcuts ? '#10b981' : 'rgba(255, 255, 255, 0.15)',
+                  padding: 2,
+                  transition: 'all 0.2s ease'
+                }}>
+                  <div style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    background: '#fff',
+                    transform: sniperShortcuts ? 'translateX(20px)' : 'translateX(0)',
+                    transition: 'transform 0.2s ease',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+                  }} />
+                </div>
+              </div>
+
+              {/* Snipe Amount Inputs - Only show when Sniper Shortcuts is ON */}
+              {sniperShortcuts && (
+                <div style={{
+                  marginTop: 12,
+                  padding: 14,
+                  background: 'rgba(255, 255, 255, 0.03)',
+                  borderRadius: 10,
+                  border: '1px solid rgba(255, 255, 255, 0.06)'
+                }}>
+                  <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)', marginBottom: 10 }}>
+                    Quick buy amounts (SOL)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    {snipeAmounts.map((amount, index) => (
+                      <div key={index} style={{ position: 'relative' }}>
+                        <input
+                          type="text"
+                          value={amount}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/[^0-9.]/g, '');
+                            const newAmounts = [...snipeAmounts] as [string, string, string, string];
+                            newAmounts[index] = val;
+                            setSnipeAmounts(newAmounts);
+                            // Save to storage
+                            chrome.storage.sync.set({ 
+                              degen_settings: { 
+                                degenMode, 
+                                sniperShortcuts, 
+                                snipeAmounts: newAmounts 
+                              } 
+                            });
+                          }}
+                          placeholder={`Amount ${index + 1}`}
+                          style={{
+                            width: '100%',
+                            padding: '10px 40px 10px 12px',
+                            background: 'rgba(255, 255, 255, 0.05)',
+                            border: '1px solid rgba(255, 255, 255, 0.1)',
+                            borderRadius: 8,
+                            color: '#fff',
+                            fontSize: 13,
+                            outline: 'none'
+                          }}
+                        />
+                        <span style={{
+                          position: 'absolute',
+                          right: 10,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          fontSize: 11,
+                          color: 'rgba(255, 255, 255, 0.4)'
+                        }}>SOL</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{
+                    marginTop: 10,
+                    padding: '8px 10px',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    borderRadius: 6,
+                    fontSize: 10,
+                    color: 'rgba(239, 68, 68, 0.8)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6
+                  }}>
+                    <span>⚡</span>
+                    Select any token address → Right-click → ARGUS Snipe → Buy instantly
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Save Button */}
@@ -12531,7 +13898,7 @@ function IndexPopup() {
     }
 
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         {/* Header */}
         <div style={{
           display: 'flex',
@@ -13183,10 +14550,1269 @@ function IndexPopup() {
     )
   }
 
+  // ==========================================
+  // DEGEN MODE - Quick Trading Panel
+  // ==========================================
+  if (view === "degen") {
+    // Refresh detected token balance
+    const refreshDegenTokenBalance = async () => {
+      if (wallet && detectedToken && connection) {
+        try {
+          const tokenAccounts = await connection.getParsedTokenAccountsByOwner(
+            wallet.publicKey,
+            { mint: new PublicKey(detectedToken.address) }
+          );
+          if (tokenAccounts.value.length > 0) {
+            const tokenInfo = tokenAccounts.value[0].account.data.parsed.info.tokenAmount;
+            const bal = tokenInfo.uiAmount || 0;
+            const decimals = tokenInfo.decimals || 6;
+            setDegenTokenBalance(bal);
+            setDegenTokenDecimals(decimals);
+          } else {
+            setDegenTokenBalance(0);
+          }
+        } catch (e) {
+          console.error('[Degen] Failed to refresh token balance:', e);
+        }
+      }
+    };
+
+    // Execute quick buy with retry logic
+    const executeDegenBuy = async (solAmount: string) => {
+      if (!wallet || !detectedToken) return;
+      
+      setDegenTradeExecuting(`buy_${solAmount}`);
+      
+      const amountLamports = Math.floor(parseFloat(solAmount) * 1_000_000_000).toString();
+      
+      // Retry logic - get fresh quote each attempt
+      const maxRetries = 3;
+      let lastError: Error | null = null;
+      let expectedTokens = 0;
+      
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        // Escalate slippage each attempt: 49% -> 65% -> 85%
+        const slippageBps = attempt === 1 ? 4900 : attempt === 2 ? 6500 : 8500;
+        
+        try {
+          console.log(`[Degen] Buy attempt ${attempt}/${maxRetries} (slippage: ${slippageBps/100}%)`);
+          
+          // Get FRESH quote each attempt - use direct routes
+          const quote = await getSwapQuote({
+            inputMint: 'So11111111111111111111111111111111111111112',
+            outputMint: detectedToken.address,
+            amount: amountLamports,
+            slippageBps,
+            onlyDirectRoutes: true, // Direct route = less slippage risk
+          });
+          
+          if (!quote) throw new Error('Failed to get quote');
+          
+          expectedTokens = parseFloat(quote.outAmount) / 1_000_000_000;
+          
+          console.log('[Degen] Quote:', {
+            outAmount: quote.outAmount,
+            minOutput: quote.otherAmountThreshold,
+            slippage: quote.slippageBps,
+            route: quote.routePlan?.map(r => r.label).join(' → ')
+          });
+          
+          // Build transaction IMMEDIATELY after quote
+          const swapTx = await buildSwapTransaction({
+            quote,
+            userPublicKey: wallet.publicKey.toBase58(),
+            priorityLevel: 'TURBO', // Always TURBO for degen
+            feeAccount: getSwapFeeAccount('So11111111111111111111111111111111111111112', detectedToken.address),
+          });
+          
+          // Execute IMMEDIATELY
+          const result = degenMevProtection 
+            ? await executeSwapJito(swapTx, wallet, 1_000_000, connection)
+            : await executeSwap(swapTx, wallet, connection);
+          
+          if (result.success) {
+            const newTrade: DegenTrade = { 
+              type: 'buy', 
+              amount: solAmount, 
+              success: true, 
+              signature: result.signature,
+              solAmount: parseFloat(solAmount),
+              tokenAmount: expectedTokens,
+              symbol: detectedToken.symbol,
+              tokenAddress: detectedToken.address,
+              tokenLogo: detectedToken.logoURI,
+              priceUsd: detectedToken.priceUsd,
+              costBasisAtTrade: degenCostBasis ? { ...degenCostBasis } : null,
+              timestamp: Date.now(),
+            };
+            setDegenTradeHistory(prev => [newTrade, ...prev].slice(0, 10)); // Keep last 10 trades
+            
+            // Update cost basis for PNL tracking
+            const solSpent = parseFloat(solAmount);
+            const newCostBasis = degenCostBasis 
+              ? {
+                  totalSolSpent: degenCostBasis.totalSolSpent + solSpent,
+                  totalTokensBought: degenCostBasis.totalTokensBought + expectedTokens
+                }
+              : { totalSolSpent: solSpent, totalTokensBought: expectedTokens };
+            
+            setDegenCostBasis(newCostBasis);
+            saveCostBasis(detectedToken.address, newCostBasis);
+            
+            // Refresh balances
+            const newBalance = await connection.getBalance(wallet.publicKey);
+            setBalance(newBalance / 1_000_000_000);
+            setTimeout(() => refreshDegenTokenBalance(), 1500);
+            setTimeout(() => refreshDegenTokenBalance(), 4000);
+            
+            setDegenTradeExecuting(null);
+            return; // Success!
+          }
+          
+          // Check if slippage error - retry
+          if (result.errorCode === 'SLIPPAGE_EXCEEDED' || result.errorCode === 'TX_FAILED') {
+            console.log(`[Degen] Attempt ${attempt} failed with slippage, retrying...`);
+            lastError = new Error(result.error || 'Slippage exceeded');
+            continue;
+          }
+          
+          throw new Error(result.error || 'Swap failed');
+          
+        } catch (e) {
+          lastError = e as Error;
+          console.error(`[Degen] Attempt ${attempt} error:`, e);
+          
+          if (attempt < maxRetries) {
+            await new Promise(r => setTimeout(r, 500));
+          }
+        }
+      }
+      
+      // All retries failed
+      console.error('[Degen] All buy attempts failed:', lastError);
+      setDegenTradeHistory(prev => [{ type: 'buy', amount: solAmount, success: false, timestamp: Date.now(), symbol: detectedToken?.symbol } as DegenTrade, ...prev].slice(0, 10));
+      setDegenTradeExecuting(null);
+    };
+
+    // Execute quick sell with retry logic
+    const executeDegenSell = async (percentage: string) => {
+      if (!wallet || !detectedToken || degenTokenBalance <= 0) return;
+      
+      setDegenTradeExecuting(`sell_${percentage}`);
+      
+      // Calculate amount based on percentage - use ACTUAL token decimals!
+      const sellAmount = (degenTokenBalance * parseFloat(percentage)) / 100;
+      const amountSmallest = Math.floor(sellAmount * Math.pow(10, degenTokenDecimals)).toString();
+      console.log(`[Degen] Selling ${sellAmount} tokens (${amountSmallest} smallest units, ${degenTokenDecimals} decimals)`);
+      
+      // Retry logic - get fresh quote each attempt
+      const maxRetries = 3;
+      let lastError: Error | null = null;
+      
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        // Escalate slippage each attempt: 49% -> 65% -> 85%
+        const slippageBps = attempt === 1 ? 4900 : attempt === 2 ? 6500 : 8500;
+        
+        try {
+          console.log(`[Degen] Sell attempt ${attempt}/${maxRetries} (slippage: ${slippageBps/100}%)`);
+          
+          // Get FRESH quote each attempt - this is crucial!
+          // Use direct routes only to avoid multi-hop slippage compound
+          const quote = await getSwapQuote({
+            inputMint: detectedToken.address,
+            outputMint: 'So11111111111111111111111111111111111111112',
+            amount: amountSmallest,
+            slippageBps,
+            onlyDirectRoutes: true, // Direct route = less slippage risk
+          });
+          
+          if (!quote) throw new Error('Failed to get quote');
+          
+          console.log('[Degen] Quote:', {
+            outAmount: quote.outAmount,
+            minOutput: quote.otherAmountThreshold,
+            slippage: quote.slippageBps,
+            route: quote.routePlan?.map(r => r.label).join(' → ')
+          });
+          
+          // Build transaction IMMEDIATELY after quote
+          const swapTx = await buildSwapTransaction({
+            quote,
+            userPublicKey: wallet.publicKey.toBase58(),
+            priorityLevel: 'TURBO', // Always use TURBO for degen
+            feeAccount: getSwapFeeAccount(detectedToken.address, 'So11111111111111111111111111111111111111112'),
+          });
+          
+          // Execute IMMEDIATELY - no delays!
+          const result = degenMevProtection 
+            ? await executeSwapJito(swapTx, wallet, 1_000_000, connection)
+            : await executeSwap(swapTx, wallet, connection);
+          
+          if (result.success) {
+            const solReceived = parseFloat(quote.outAmount) / 1_000_000_000;
+            const newTrade: DegenTrade = { 
+              type: 'sell', 
+              amount: percentage, 
+              success: true, 
+              signature: result.signature,
+              solAmount: solReceived,
+              tokenAmount: sellAmount,
+              symbol: detectedToken.symbol,
+              tokenAddress: detectedToken.address,
+              tokenLogo: detectedToken.logoURI,
+              priceUsd: detectedToken.priceUsd,
+              costBasisAtTrade: degenCostBasis ? { ...degenCostBasis } : null,
+              timestamp: Date.now(),
+            };
+            setDegenTradeHistory(prev => [newTrade, ...prev].slice(0, 10)); // Keep last 10 trades
+            
+            // Refresh balances
+            const newBalance = await connection.getBalance(wallet.publicKey);
+            setBalance(newBalance / 1_000_000_000);
+            // If selling 100%, immediately set to 0 and clear cost basis
+            if (percentage === '100') {
+              setDegenTokenBalance(0);
+              setDegenCostBasis(null);
+              saveCostBasis(detectedToken.address, null);
+            } else {
+              const expectedRemaining = degenTokenBalance * (1 - parseFloat(percentage) / 100);
+              setDegenTokenBalance(expectedRemaining);
+            }
+            setTimeout(() => refreshDegenTokenBalance(), 1500);
+            setTimeout(() => refreshDegenTokenBalance(), 4000);
+            
+            setDegenTradeExecuting(null);
+            return; // Success! Exit retry loop
+          }
+          
+          // Check if it's a slippage error - retry with fresh quote
+          if (result.errorCode === 'SLIPPAGE_EXCEEDED' || result.errorCode === 'TX_FAILED') {
+            console.log(`[Degen] Attempt ${attempt} failed with slippage, retrying with fresh quote...`);
+            lastError = new Error(result.error || 'Slippage exceeded');
+            continue; // Try again with fresh quote
+          }
+          
+          // Other error - don't retry
+          throw new Error(result.error || 'Swap failed');
+          
+        } catch (e) {
+          lastError = e as Error;
+          console.error(`[Degen] Attempt ${attempt} error:`, e);
+          
+          if (attempt < maxRetries) {
+            // Small delay before retry
+            await new Promise(r => setTimeout(r, 500));
+          }
+        }
+      }
+      
+      // All retries failed
+      console.error('[Degen] All sell attempts failed:', lastError);
+      setDegenTradeHistory(prev => [{ type: 'sell', amount: percentage, success: false, timestamp: Date.now(), symbol: detectedToken?.symbol } as DegenTrade, ...prev].slice(0, 10));
+      setDegenTradeExecuting(null);
+    };
+
+    return (
+      <div style={{
+        ...styles.container,
+        height: 'auto',
+        minHeight: '100%',
+        background: 'linear-gradient(180deg, rgba(15, 15, 20, 1) 0%, rgba(8, 8, 12, 1) 100%)',
+      }}>
+        {/* Header */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '10px 14px',
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+          background: 'rgba(18, 18, 22, 0.95)',
+          backdropFilter: 'blur(20px)'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button 
+              onClick={() => setView("main")}
+              style={{ background: 'none', border: 'none', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', padding: 4 }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="15 18 9 12 15 6"/>
+              </svg>
+            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+              </svg>
+              <span style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>
+                Quick Trade
+              </span>
+              {/* LIVE indicator when using scraped data */}
+              {dataSource === 'scraper' && (
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '2px 6px',
+                  background: 'rgba(16, 185, 129, 0.15)',
+                  borderRadius: 4,
+                  fontSize: 9,
+                  fontWeight: 600,
+                  color: '#10b981'
+                }}>
+                  <div style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: '#10b981',
+                    animation: 'pulse 1.5s ease-in-out infinite'
+                  }} />
+                  LIVE
+                </div>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {/* MEV Protection Toggle */}
+            <div 
+              onClick={() => setDegenMevProtection(!degenMevProtection)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '4px 8px',
+                background: degenMevProtection ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                border: `1px solid ${degenMevProtection ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255, 255, 255, 0.1)'}`,
+                borderRadius: 6,
+                cursor: 'pointer',
+                fontSize: 10,
+                color: degenMevProtection ? '#10b981' : 'rgba(255, 255, 255, 0.5)'
+              }}
+            >
+              <svg width="10" height="10" viewBox="0 0 24 24" fill={degenMevProtection ? '#10b981' : 'none'} stroke="currentColor" strokeWidth="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+              MEV
+            </div>
+            {/* Settings */}
+            <button 
+              onClick={() => setSwapShowSettings(true)}
+              style={{ background: 'rgba(255, 255, 255, 0.05)', border: 'none', borderRadius: 6, padding: 6, cursor: 'pointer', color: 'rgba(255, 255, 255, 0.5)' }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        {/* Balance Display - More compact */}
+        <div style={{ padding: '10px 14px', borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 1 }}>Available</div>
+              <div style={{ fontSize: 16, fontWeight: 700 }}>{balance.toFixed(4)} <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)' }}>SOL</span></div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 1 }}>≈ USD</div>
+              <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.7)' }}>{formatCurrency(balance * solPrice)}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Token Info - Compact Design */}
+        <div style={{ padding: '10px 14px' }}>
+          {isLoadingDetectedToken ? (
+            <div style={{
+              padding: '20px',
+              background: 'rgba(255, 255, 255, 0.03)',
+              borderRadius: 12,
+              textAlign: 'center'
+            }}>
+              <div style={{ 
+                width: 24, height: 24, 
+                border: '2px solid rgba(255, 255, 255, 0.1)', 
+                borderTopColor: 'rgba(255, 255, 255, 0.6)',
+                borderRadius: '50%',
+                animation: 'spin 1s linear infinite',
+                margin: '0 auto 12px'
+              }} />
+              <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Detecting token...</div>
+            </div>
+          ) : detectedToken ? (
+            <div style={{
+              background: 'rgba(255, 255, 255, 0.03)',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: 16,
+              overflow: 'hidden'
+            }}>
+              {/* Banner with Token Logo */}
+              <div style={{ 
+                position: 'relative',
+                height: 70,
+                background: detectedToken.headerURI 
+                  ? `linear-gradient(to bottom, rgba(0,0,0,0.3), rgba(18,18,22,0.9)), url(${detectedToken.headerURI})`
+                  : 'linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%)',
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+              }}>
+                {/* Token Logo - positioned on right side of banner */}
+                <div style={{
+                  position: 'absolute',
+                  right: 16,
+                  bottom: -24,
+                  width: 56,
+                  height: 56,
+                  borderRadius: 14,
+                  border: '3px solid #121216',
+                  background: '#1a1a1f',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  {detectedToken.logoURI ? (
+                    <img src={detectedToken.logoURI} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <div style={{ 
+                      width: '100%', height: '100%',
+                      background: 'rgba(255, 255, 255, 0.1)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 20, fontWeight: 700, color: 'rgba(255, 255, 255, 0.6)'
+                    }}>
+                      {detectedToken.symbol?.[0] || '?'}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Token Info Below Banner */}
+              <div style={{ padding: '14px 16px 12px' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
+                  <div style={{ flex: 1, paddingRight: 70 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontSize: 18, fontWeight: 700 }}>{detectedToken.symbol || 'Unknown'}</span>
+                      {/* DEX Badge with Logo */}
+                      {detectedToken.dexId && (() => {
+                        const dexId = detectedToken.dexId || ''
+                        const getDexName = (id: string) => {
+                          if (id.includes('pumpswap') || id.includes('pumpfun') || id.includes('pump')) return 'PumpSwap'
+                          if (id.includes('raydium')) return 'Raydium'
+                          if (id.includes('orca')) return 'Orca'
+                          if (id.includes('meteora')) return 'Meteora'
+                          if (id.includes('jupiter')) return 'Jupiter'
+                          if (id.includes('lifinity')) return 'Lifinity'
+                          if (id.includes('phoenix')) return 'Phoenix'
+                          return id.charAt(0).toUpperCase() + id.slice(1)
+                        }
+                        const dexName = getDexName(dexId)
+                        const logoUrl = `https://dd.dexscreener.com/ds-data/dexes/${dexId}.png`
+                        return (
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '2px 6px 2px 4px',
+                            background: 'rgba(255, 255, 255, 0.05)',
+                            border: '1px solid rgba(255, 255, 255, 0.1)',
+                            borderRadius: 6,
+                            fontSize: 9,
+                            fontWeight: 500,
+                            color: 'rgba(255, 255, 255, 0.6)'
+                          }}>
+                            <img 
+                              src={logoUrl} 
+                              alt="" 
+                              style={{ width: 12, height: 12, borderRadius: 2, opacity: 0.8 }}
+                              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
+                            />
+                            {dexName}
+                          </div>
+                        )
+                      })()}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', fontFamily: 'monospace' }}>
+                      {detectedToken.address.slice(0, 8)}...{detectedToken.address.slice(-6)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Price Display */}
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 16 }}>
+                  <div style={{ fontSize: 24, fontWeight: 700 }}>
+                    ${detectedToken.priceUsd ? (detectedToken.priceUsd < 0.0001 ? detectedToken.priceUsd.toExponential(2) : detectedToken.priceUsd < 1 ? detectedToken.priceUsd.toFixed(6) : detectedToken.priceUsd.toFixed(4)) : '—'}
+                  </div>
+                  {detectedToken.priceChange5m !== undefined && (
+                    <div style={{ 
+                      fontSize: 13, 
+                      fontWeight: 600,
+                      color: detectedToken.priceChange5m >= 0 ? '#10b981' : '#ef4444',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 3
+                    }}>
+                      {detectedToken.priceChange5m >= 0 ? '▲' : '▼'} {Math.abs(detectedToken.priceChange5m).toFixed(1)}%
+                      <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.35)', fontWeight: 400 }}>5m</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Market Stats - LIQ | MCAP | VOL 24H */}
+                <div style={{ 
+                  display: 'grid', 
+                  gridTemplateColumns: 'repeat(3, 1fr)', 
+                  gap: 12,
+                  padding: '14px 0',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+                }}>
+                  {/* Liquidity */}
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 4, fontWeight: 500 }}>LIQ</div>
+                    <div style={{ fontSize: 14, fontWeight: 700 }}>
+                      {detectedToken.liquidity ? (detectedToken.liquidity >= 1_000_000 ? `$${(detectedToken.liquidity / 1_000_000).toFixed(1)}M` : `$${(detectedToken.liquidity / 1_000).toFixed(0)}K`) : '—'}
+                    </div>
+                  </div>
+                  {/* Market Cap - CENTER */}
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 4, fontWeight: 500 }}>MCAP</div>
+                    <div style={{ fontSize: 14, fontWeight: 700 }}>
+                      {detectedToken.marketCap ? (detectedToken.marketCap >= 1_000_000 ? `$${(detectedToken.marketCap / 1_000_000).toFixed(1)}M` : `$${(detectedToken.marketCap / 1_000).toFixed(0)}K`) : '—'}
+                    </div>
+                  </div>
+                  {/* 24h Volume */}
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 4, fontWeight: 500 }}>VOL 24H</div>
+                    <div style={{ fontSize: 14, fontWeight: 700 }}>
+                      {detectedToken.volume24h ? (detectedToken.volume24h >= 1_000_000 ? `$${(detectedToken.volume24h / 1_000_000).toFixed(1)}M` : `$${(detectedToken.volume24h / 1_000).toFixed(0)}K`) : '—'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Price Changes Row */}
+              {(detectedToken.priceChange1h !== undefined || detectedToken.priceChange6h !== undefined || detectedToken.priceChange24h !== undefined) && (
+                <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-around' }}>
+                  {detectedToken.priceChange1h !== undefined && (
+                    <div style={{ textAlign: 'center' }}>
+                      <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 2 }}>1H</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: detectedToken.priceChange1h >= 0 ? '#10b981' : '#ef4444' }}>
+                        {detectedToken.priceChange1h >= 0 ? '+' : ''}{detectedToken.priceChange1h.toFixed(1)}%
+                      </div>
+                    </div>
+                  )}
+                  {detectedToken.priceChange6h !== undefined && (
+                    <div style={{ textAlign: 'center' }}>
+                      <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 2 }}>6H</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: detectedToken.priceChange6h >= 0 ? '#10b981' : '#ef4444' }}>
+                        {detectedToken.priceChange6h >= 0 ? '+' : ''}{detectedToken.priceChange6h.toFixed(1)}%
+                      </div>
+                    </div>
+                  )}
+                  {detectedToken.priceChange24h !== undefined && (
+                    <div style={{ textAlign: 'center' }}>
+                      <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 2 }}>24H</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: detectedToken.priceChange24h >= 0 ? '#10b981' : '#ef4444' }}>
+                        {detectedToken.priceChange24h >= 0 ? '+' : ''}{detectedToken.priceChange24h.toFixed(1)}%
+                      </div>
+                    </div>
+                  )}
+                  {detectedToken.txns24h && (
+                    <div style={{ textAlign: 'center' }}>
+                      <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.35)', marginBottom: 2 }}>TXS</div>
+                      <div style={{ fontSize: 12, fontWeight: 600 }}>
+                        <span style={{ color: '#10b981' }}>{detectedToken.txns24h.buys}</span>
+                        <span style={{ color: 'rgba(255, 255, 255, 0.3)' }}>/</span>
+                        <span style={{ color: '#ef4444' }}>{detectedToken.txns24h.sells}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Token holdings */}
+              {degenTokenBalance > 0 && (
+                <div style={{
+                  padding: '12px 16px',
+                  background: 'rgba(0, 0, 0, 0.15)',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.05)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center'
+                }}>
+                  <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Your balance</span>
+                  <div style={{ textAlign: 'right' }}>
+                    <span style={{ fontSize: 14, fontWeight: 600 }}>
+                      {degenTokenBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })} {detectedToken.symbol}
+                    </span>
+                    {detectedToken.priceUsd && (
+                      <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                        ≈ ${(degenTokenBalance * detectedToken.priceUsd).toFixed(2)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Auto-refresh indicator */}
+              <div style={{ 
+                padding: '8px 16px', 
+                borderTop: '1px solid rgba(255, 255, 255, 0.03)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: 10,
+                color: 'rgba(255, 255, 255, 0.3)'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {degenAutoRefresh && (
+                    <>
+                      <div style={{ 
+                        width: 6, height: 6, 
+                        borderRadius: '50%', 
+                        background: '#10b981',
+                        animation: 'pulse 2s infinite'
+                      }} />
+                      <span>LIVE</span>
+                    </>
+                  )}
+                </div>
+                <span>via DexScreener</span>
+              </div>
+            </div>
+          ) : (
+            <div style={{
+              padding: '32px 20px',
+              background: 'rgba(255, 255, 255, 0.02)',
+              border: '1px dashed rgba(255, 255, 255, 0.1)',
+              borderRadius: 14,
+              textAlign: 'center'
+            }}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.2)" strokeWidth="1.5" style={{ margin: '0 auto 12px' }}>
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 4 }}>No token detected</div>
+              <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.25)' }}>Open a chart on DexScreener or Pump.fun</div>
+            </div>
+          )}
+        </div>
+
+        {/* Quick Trade Buttons - Clean Minimal Design */}
+        {detectedToken && (
+          <div style={{ padding: '0 16px 16px' }}>
+            {/* Buy Row */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: 6,
+              marginBottom: 8
+            }}>
+              <span style={{ 
+                fontSize: 13, 
+                fontWeight: 500, 
+                color: 'rgba(255, 255, 255, 0.4)',
+                width: 32
+              }}>Buy</span>
+              {degenBuyAmounts.map((amt) => (
+                <button
+                  key={`buy_${amt}`}
+                  onClick={() => executeDegenBuy(amt)}
+                  disabled={!!degenTradeExecuting || balance < parseFloat(amt)}
+                  style={{
+                    flex: 1,
+                    padding: '10px 0',
+                    background: 'transparent',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    borderRadius: 8,
+                    color: balance < parseFloat(amt) ? 'rgba(255, 255, 255, 0.2)' : '#fff',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    cursor: balance < parseFloat(amt) ? 'not-allowed' : 'pointer',
+                    opacity: degenTradeExecuting ? 0.5 : 1,
+                    transition: 'border-color 0.15s'
+                  }}
+                  onMouseEnter={(e) => { if (balance >= parseFloat(amt)) e.currentTarget.style.borderColor = '#10b981'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.12)'; }}
+                >
+                  {degenTradeExecuting === `buy_${amt}` ? '•••' : amt}
+                </button>
+              ))}
+              {/* Custom Buy Input */}
+              <div style={{ display: 'flex', alignItems: 'center', width: 70 }}>
+                <input
+                  type="text"
+                  value={degenCustomBuy}
+                  onChange={(e) => setDegenCustomBuy(e.target.value.replace(/[^0-9.]/g, ''))}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && degenCustomBuy && parseFloat(degenCustomBuy) > 0) executeDegenBuy(degenCustomBuy); }}
+                  placeholder="SOL"
+                  style={{
+                    width: '100%',
+                    padding: '10px 6px',
+                    background: 'transparent',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    borderRadius: 8,
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    textAlign: 'center',
+                    outline: 'none'
+                  }}
+                  onFocus={(e) => e.currentTarget.style.borderColor = '#10b981'}
+                  onBlur={(e) => e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.12)'}
+                />
+              </div>
+            </div>
+
+            {/* Sell Row */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: 6,
+              marginBottom: 12
+            }}>
+              <span style={{ 
+                fontSize: 13, 
+                fontWeight: 500, 
+                color: 'rgba(255, 255, 255, 0.4)',
+                width: 32
+              }}>Sell</span>
+              {degenSellPercentages.map((pct) => (
+                <button
+                  key={`sell_${pct}`}
+                  onClick={() => executeDegenSell(pct)}
+                  disabled={!!degenTradeExecuting || degenTokenBalance <= 0}
+                  style={{
+                    flex: 1,
+                    padding: '10px 0',
+                    background: 'transparent',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    borderRadius: 8,
+                    color: degenTokenBalance <= 0 ? 'rgba(255, 255, 255, 0.2)' : '#fff',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    cursor: degenTokenBalance <= 0 ? 'not-allowed' : 'pointer',
+                    opacity: degenTradeExecuting ? 0.5 : 1,
+                    transition: 'border-color 0.15s'
+                  }}
+                  onMouseEnter={(e) => { if (degenTokenBalance > 0) e.currentTarget.style.borderColor = '#ef4444'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.12)'; }}
+                >
+                  {degenTradeExecuting === `sell_${pct}` ? '•••' : `${pct}%`}
+                </button>
+              ))}
+              {/* Custom Sell Input */}
+              <div style={{ display: 'flex', alignItems: 'center', width: 70 }}>
+                <input
+                  type="text"
+                  value={degenCustomSell}
+                  onChange={(e) => setDegenCustomSell(e.target.value.replace(/[^0-9.]/g, ''))}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && degenCustomSell && parseFloat(degenCustomSell) > 0) executeDegenSell(degenCustomSell); }}
+                  placeholder="%"
+                  style={{
+                    width: '100%',
+                    padding: '10px 6px',
+                    background: 'transparent',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    borderRadius: 8,
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    textAlign: 'center',
+                    outline: 'none'
+                  }}
+                  onFocus={(e) => e.currentTarget.style.borderColor = '#ef4444'}
+                  onBlur={(e) => e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.12)'}
+                />
+              </div>
+            </div>
+
+            {/* Stats Row - Minimal */}
+            <div style={{ 
+              display: 'flex', 
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '10px 0',
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+              fontSize: 12,
+              color: 'rgba(255, 255, 255, 0.4)'
+            }}>
+              <span>
+                {degenTokenBalance > 0 
+                  ? `${degenTokenBalance < 1000 ? degenTokenBalance.toFixed(1) : (degenTokenBalance/1000).toFixed(1)+'K'} ${detectedToken.symbol?.slice(0,5)}`
+                  : 'No holdings'}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {/* PNL Display - show if we have cost basis and valid data */}
+                {degenCostBasis && degenCostBasis.totalTokensBought > 0 && degenTokenBalance > 0 && detectedToken.priceUsd && solPrice > 0 && (() => {
+                  // Calculate average cost per token in USD
+                  const avgCostPerTokenSol = degenCostBasis.totalSolSpent / degenCostBasis.totalTokensBought;
+                  const avgCostPerTokenUsd = avgCostPerTokenSol * solPrice;
+                  
+                  // Current value per token
+                  const currentPriceUsd = detectedToken.priceUsd;
+                  
+                  // PNL percentage based on price change
+                  const pnl = ((currentPriceUsd - avgCostPerTokenUsd) / avgCostPerTokenUsd) * 100;
+                  
+                  // Sanity check - if PNL is absurdly large, something is wrong
+                  if (Math.abs(pnl) > 10000) return null;
+                  
+                  return (
+                    <span style={{ color: pnl >= 0 ? '#10b981' : '#ef4444', fontWeight: 500 }}>
+                      {pnl >= 0 ? '+' : ''}{pnl.toFixed(1)}%
+                    </span>
+                  );
+                })()}
+                
+                {/* Share PNL Button - show when user has holdings OR cost basis */}
+                {(degenTokenBalance > 0 || degenCostBasis) && detectedToken.priceUsd && (
+                  <button
+                    onClick={() => setShowPnlCard(true)}
+                    style={{
+                      background: 'rgba(16, 185, 129, 0.15)',
+                      border: '1px solid rgba(16, 185, 129, 0.3)',
+                      borderRadius: 6,
+                      padding: '4px 8px',
+                      color: '#10b981',
+                      fontSize: 10,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4
+                    }}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <circle cx="18" cy="5" r="3"/>
+                      <circle cx="6" cy="12" r="3"/>
+                      <circle cx="18" cy="19" r="3"/>
+                      <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+                      <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+                    </svg>
+                    Share
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Trade History Feed */}
+            {degenTradeHistory.length > 0 && (
+              <div style={{
+                marginTop: 4,
+                maxHeight: 120,
+                overflowY: 'auto',
+                borderRadius: 8,
+                background: 'rgba(0,0,0,0.2)',
+              }}>
+                {degenTradeHistory.map((trade, index) => (
+                  <div 
+                    key={trade.signature || index}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '6px 10px',
+                      background: trade.success 
+                        ? (trade.type === 'buy' ? 'rgba(59, 130, 246, 0.08)' : 'rgba(16, 185, 129, 0.08)')
+                        : 'rgba(239, 68, 68, 0.08)',
+                      borderBottom: index < degenTradeHistory.length - 1 ? '1px solid rgba(255,255,255,0.03)' : 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ 
+                        fontSize: 10, 
+                        color: trade.success 
+                          ? (trade.type === 'buy' ? '#3b82f6' : '#10b981')
+                          : '#ef4444',
+                        fontWeight: 600,
+                      }}>
+                        {trade.success ? '✓' : '✕'}
+                      </span>
+                      <span style={{ fontSize: 11, color: trade.success ? '#fff' : '#ef4444' }}>
+                        {trade.success 
+                          ? (trade.type === 'buy' 
+                              ? `Bought ${trade.tokenAmount ? (trade.tokenAmount < 1000 ? trade.tokenAmount.toFixed(1) : (trade.tokenAmount/1000).toFixed(1)+'K') : ''} ${trade.symbol || ''}`
+                              : `Sold ${trade.tokenAmount ? (trade.tokenAmount < 1000 ? trade.tokenAmount.toFixed(1) : (trade.tokenAmount/1000).toFixed(1)+'K') : ''} ${trade.symbol || ''}`)
+                          : (trade.type === 'buy' 
+                              ? `Buy failed`
+                              : `Sell failed`)
+                        }
+                      </span>
+                      <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
+                        {trade.solAmount ? `${trade.type === 'buy' ? '-' : '+'}${trade.solAmount.toFixed(4)} SOL` : ''}
+                      </span>
+                    </div>
+                    {trade.success && trade.signature && (
+                      <button
+                        onClick={() => {
+                          setSelectedTrade(trade);
+                          setShowTradeSummary(true);
+                        }}
+                        style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', cursor: 'pointer', fontSize: 10, fontWeight: 500 }}
+                      >
+                        View →
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Trade Summary Modal */}
+            {showTradeSummary && selectedTrade && selectedTrade.success && (
+              <div style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'rgba(0,0,0,0.85)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 9999,
+                backdropFilter: 'blur(8px)',
+              }}>
+                <div style={{
+                  background: 'linear-gradient(145deg, rgba(30,30,35,0.98), rgba(20,20,25,0.98))',
+                  borderRadius: 16,
+                  padding: 20,
+                  width: '90%',
+                  maxWidth: 340,
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
+                }}>
+                  {/* Header */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                    <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>Trade Summary</span>
+                    <button
+                      onClick={() => {
+                        setShowTradeSummary(false);
+                        setSelectedTrade(null);
+                      }}
+                      style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', cursor: 'pointer', fontSize: 18 }}
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  {/* Token Info */}
+                  <div style={{ 
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    gap: 12, 
+                    padding: 12,
+                    background: 'rgba(255,255,255,0.03)',
+                    borderRadius: 12,
+                    marginBottom: 12,
+                  }}>
+                    {selectedTrade.tokenLogo ? (
+                      <img src={selectedTrade.tokenLogo} alt="" style={{ width: 40, height: 40, borderRadius: '50%' }} />
+                    ) : (
+                      <div style={{ width: 40, height: 40, borderRadius: '50%', background: 'linear-gradient(135deg, #10b981, #059669)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 16 }}>
+                        {selectedTrade.symbol?.charAt(0) || '?'}
+                      </div>
+                    )}
+                    <div>
+                      <div style={{ fontWeight: 600, color: '#fff', fontSize: 15 }}>{selectedTrade.symbol || 'Token'}</div>
+                      <div style={{ 
+                        fontSize: 11, 
+                        color: selectedTrade.type === 'sell' ? '#10b981' : '#3b82f6',
+                        fontWeight: 600,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.5px',
+                      }}>
+                        {selectedTrade.type === 'sell' ? '✓ SOLD' : '✓ BOUGHT'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Trade Details */}
+                  <div style={{ 
+                    background: 'rgba(255,255,255,0.03)', 
+                    borderRadius: 12, 
+                    padding: 12,
+                    marginBottom: 12,
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>
+                        {selectedTrade.type === 'sell' ? 'Tokens Sold' : 'Tokens Received'}
+                      </span>
+                      <span style={{ color: '#fff', fontSize: 12, fontWeight: 500 }}>
+                        {selectedTrade.tokenAmount ? (selectedTrade.tokenAmount < 1000 ? selectedTrade.tokenAmount.toFixed(2) : (selectedTrade.tokenAmount/1000).toFixed(2)+'K') : '0'} {selectedTrade.symbol}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>
+                        {selectedTrade.type === 'sell' ? 'SOL Received' : 'SOL Spent'}
+                      </span>
+                      <span style={{ color: '#fff', fontSize: 12, fontWeight: 500 }}>
+                        {selectedTrade.solAmount?.toFixed(4)} SOL
+                      </span>
+                    </div>
+                    {selectedTrade.priceUsd && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>USD Value</span>
+                        <span style={{ color: '#fff', fontSize: 12, fontWeight: 500 }}>
+                          ~${((selectedTrade.solAmount || 0) * 230).toFixed(2)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* PNL Section - Only for sells with cost basis */}
+                  {selectedTrade.type === 'sell' && selectedTrade.costBasisAtTrade && (
+                    <div style={{ 
+                      background: 'rgba(255,255,255,0.03)', 
+                      borderRadius: 12, 
+                      padding: 12,
+                      marginBottom: 12,
+                      border: '1px solid rgba(16, 185, 129, 0.2)',
+                    }}>
+                      <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', marginBottom: 8, fontWeight: 500 }}>
+                        PROFIT/LOSS
+                      </div>
+                      {(() => {
+                        const costBasis = selectedTrade.costBasisAtTrade;
+                        const avgCostPerToken = costBasis.totalSolSpent / costBasis.totalTokensBought;
+                        const costOfSoldTokens = (selectedTrade.tokenAmount || 0) * avgCostPerToken;
+                        const profit = (selectedTrade.solAmount || 0) - costOfSoldTokens;
+                        const profitPercent = costOfSoldTokens > 0 ? (profit / costOfSoldTokens) * 100 : 0;
+                        const isProfit = profit >= 0;
+                        
+                        return (
+                          <>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                              <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>Cost Basis</span>
+                              <span style={{ color: '#fff', fontSize: 12 }}>{costOfSoldTokens.toFixed(4)} SOL</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                              <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>Realized P/L</span>
+                              <span style={{ 
+                                color: isProfit ? '#10b981' : '#ef4444', 
+                                fontSize: 12, 
+                                fontWeight: 600 
+                              }}>
+                                {isProfit ? '+' : ''}{profit.toFixed(4)} SOL
+                              </span>
+                            </div>
+                            <div style={{ 
+                              textAlign: 'center', 
+                              padding: '8px 0', 
+                              marginTop: 4,
+                              background: isProfit ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                              borderRadius: 8,
+                            }}>
+                              <span style={{ 
+                                fontSize: 18, 
+                                fontWeight: 700, 
+                                color: isProfit ? '#10b981' : '#ef4444' 
+                              }}>
+                                {isProfit ? '+' : ''}{profitPercent.toFixed(1)}%
+                              </span>
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {/* Action Buttons */}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      onClick={() => window.open(`https://orb.helius.dev/tx/${selectedTrade.signature}`, '_blank')}
+                      style={{
+                        flex: 1,
+                        padding: '10px',
+                        background: 'rgba(255,255,255,0.05)',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        borderRadius: 8,
+                        color: '#fff',
+                        fontSize: 12,
+                        fontWeight: 500,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                        <polyline points="15 3 21 3 21 9"/>
+                        <line x1="10" y1="14" x2="21" y2="3"/>
+                      </svg>
+                      View on Orb
+                    </button>
+                    {selectedTrade.type === 'sell' && (
+                      <button
+                        onClick={() => {
+                          setShowTradeSummary(false);
+                          setShowPnlCard(true);
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: '10px',
+                          background: 'linear-gradient(135deg, #10b981, #059669)',
+                          border: 'none',
+                          borderRadius: 8,
+                          color: '#fff',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <circle cx="18" cy="5" r="3"/>
+                          <circle cx="6" cy="12" r="3"/>
+                          <circle cx="18" cy="19" r="3"/>
+                          <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+                          <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+                        </svg>
+                        Share PNL
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Regular Swap Link */}
+        <div style={{ padding: '0 16px 16px', marginTop: 'auto' }}>
+          <button
+            onClick={() => {
+              if (detectedToken) {
+                // Set up swap with detected token
+                setSwapFromToken({
+                  mint: 'So11111111111111111111111111111111111111112',
+                  symbol: 'SOL',
+                  name: 'Solana',
+                  logoURI: 'https://assets.coingecko.com/coins/images/4128/standard/solana.png',
+                  decimals: 9,
+                  amount: balance,
+                  price: solPrice,
+                  value: balance * solPrice
+                });
+                setSwapToToken({
+                  mint: detectedToken.address,
+                  symbol: detectedToken.symbol,
+                  name: detectedToken.name,
+                  logoURI: detectedToken.logoURI
+                });
+              }
+              setView('swap');
+            }}
+            style={{
+              width: '100%',
+              padding: '12px',
+              background: 'rgba(255, 255, 255, 0.05)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 12,
+              color: 'rgba(255, 255, 255, 0.6)',
+              fontSize: 13,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+              <polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+            </svg>
+            Advanced Swap
+          </button>
+        </div>
+
+        {/* Footer */}
+        <div style={{
+          padding: '10px 16px',
+          borderTop: '1px solid rgba(255, 255, 255, 0.05)',
+          fontSize: 10,
+          color: 'rgba(255, 255, 255, 0.25)',
+          textAlign: 'center'
+        }}>
+          Slippage: {(degenSlippage / 100).toFixed(0)}% · Priority: {degenMevProtection ? 'Turbo (MEV Protected)' : swapPriorityLevel}
+        </div>
+
+        {/* PNL Share Card Modal */}
+        {showPnlCard && detectedToken && (() => {
+          // Current position value
+          const tokenPrice = detectedToken.priceUsd || 0;
+          const positionUsd = degenTokenBalance * tokenPrice;
+          const positionSol = solPrice > 0 ? positionUsd / solPrice : 0;
+          
+          // Calculate PNL if we have cost basis
+          let investedSol = 0;
+          let investedUsd = 0;
+          let pnlSol = 0;
+          let pnlUsd = 0;
+          let pnlPercent = 0;
+          
+          if (degenCostBasis && degenCostBasis.totalSolSpent > 0) {
+            // What we invested
+            investedSol = degenCostBasis.totalSolSpent;
+            investedUsd = investedSol * solPrice;
+            
+            // Simple PNL: current value - invested (adjusted for tokens held)
+            // If we still hold all tokens, PNL = positionUsd - investedUsd
+            // If we hold partial, we scale the cost basis proportionally
+            const holdingRatio = degenCostBasis.totalTokensBought > 0 
+              ? degenTokenBalance / degenCostBasis.totalTokensBought 
+              : 0;
+            
+            const adjustedCostUsd = investedUsd * holdingRatio;
+            const adjustedCostSol = investedSol * holdingRatio;
+            
+            pnlUsd = positionUsd - adjustedCostUsd;
+            pnlSol = positionSol - adjustedCostSol;
+            pnlPercent = adjustedCostUsd > 0 ? (pnlUsd / adjustedCostUsd) * 100 : 0;
+          }
+          
+          console.log('[PNL Card] Data:', {
+            degenTokenBalance,
+            tokenPrice,
+            positionUsd,
+            positionSol,
+            degenCostBasis,
+            investedSol,
+            investedUsd,
+            pnlSol,
+            pnlUsd,
+            pnlPercent
+          });
+          
+          return (
+            <PnlShareCard
+              tokenName={detectedToken.name}
+              tokenSymbol={detectedToken.symbol}
+              tokenLogo={detectedToken.logoURI}
+              invested={investedSol}
+              position={positionSol}
+              pnlSol={pnlSol}
+              pnlPercent={pnlPercent}
+              pnlUsd={pnlUsd}
+              investedUsd={investedUsd}
+              positionUsd={positionUsd}
+              onClose={() => setShowPnlCard(false)}
+              onDownload={() => setShowPnlCard(false)}
+            />
+          );
+        })()}
+      </div>
+    )
+  }
+
   // Vault Rules Configuration Modal
   if (view === "vault_rules") {
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         <div style={styles.header}>
           <button 
             onClick={() => setView("main")}
@@ -13210,7 +15836,7 @@ function IndexPopup() {
             marginBottom: 8
           }}>
             <p style={{ margin: 0, fontSize: 13, color: 'rgba(255, 255, 255, 0.7)', lineHeight: 1.5 }}>
-              Configure the security rules for your Geo-Vault. These settings can only be set once during creation.
+              Configure the security rules for your Vault. These settings can only be set once during creation.
             </p>
           </div>
 
@@ -13332,249 +15958,27 @@ function IndexPopup() {
             )}
           </div>
 
-          {/* 2FA Mobile Rule (WiFi/Mobile verification) */}
+          {/* Additional Security Note */}
           <div style={{
-            background: '#1a1a1f',
-            borderRadius: 16,
-            border: vaultRules.wifiEnabled ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid rgba(255, 255, 255, 0.06)',
-            overflow: 'hidden'
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            borderRadius: 12,
+            padding: 16
           }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: 16
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 10,
-                  background: vaultRules.wifiEnabled ? 'rgba(59, 130, 246, 0.15)' : 'rgba(255, 255, 255, 0.05)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  transition: 'all 0.2s ease'
-                }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={vaultRules.wifiEnabled ? '#3b82f6' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
-                    <line x1="12" y1="18" x2="12.01" y2="18"/>
-                  </svg>
-                </div>
-                <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>2FA Mobile</div>
-                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Mobile app verification</div>
-                </div>
-              </div>
-              
-              {/* Toggle */}
-              <button
-                onClick={() => setVaultRules(prev => ({ ...prev, wifiEnabled: !prev.wifiEnabled }))}
-                style={{
-                  width: 48,
-                  height: 28,
-                  borderRadius: 14,
-                  background: vaultRules.wifiEnabled ? '#3b82f6' : 'rgba(255, 255, 255, 0.1)',
-                  border: 'none',
-                  cursor: 'pointer',
-                  position: 'relative',
-                  transition: 'background 0.2s ease'
-                }}
-              >
-                <div style={{
-                  position: 'absolute',
-                  top: 2,
-                  left: vaultRules.wifiEnabled ? 22 : 2,
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  background: '#fff',
-                  transition: 'left 0.2s ease',
-                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-                }} />
-              </button>
-            </div>
-          </div>
-
-          {/* Bluetooth Signature Rule */}
-          <div style={{
-            background: '#1a1a1f',
-            borderRadius: 16,
-            border: vaultRules.bluetoothEnabled ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid rgba(255, 255, 255, 0.06)',
-            overflow: 'hidden'
-          }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: 16
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 10,
-                  background: vaultRules.bluetoothEnabled ? 'rgba(59, 130, 246, 0.15)' : 'rgba(255, 255, 255, 0.05)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  transition: 'all 0.2s ease'
-                }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={vaultRules.bluetoothEnabled ? '#3b82f6' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
-                  </svg>
-                </div>
-                <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Bluetooth Device</div>
-                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Device pairing verification</div>
-                </div>
-              </div>
-              
-              {/* Toggle */}
-              <button
-                onClick={() => setVaultRules(prev => ({ ...prev, bluetoothEnabled: !prev.bluetoothEnabled }))}
-                style={{
-                  width: 48,
-                  height: 28,
-                  borderRadius: 14,
-                  background: vaultRules.bluetoothEnabled ? '#3b82f6' : 'rgba(255, 255, 255, 0.1)',
-                  border: 'none',
-                  cursor: 'pointer',
-                  position: 'relative',
-                  transition: 'background 0.2s ease'
-                }}
-              >
-                <div style={{
-                  position: 'absolute',
-                  top: 2,
-                  left: vaultRules.bluetoothEnabled ? 22 : 2,
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  background: '#fff',
-                  transition: 'left 0.2s ease',
-                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-                }} />
-              </button>
-            </div>
-          </div>
-
-          {/* USB Device Rule */}
-          <div style={{
-            background: '#1a1a1f',
-            borderRadius: 16,
-            border: vaultRules.usbEnabled ? '1px solid rgba(168, 85, 247, 0.3)' : '1px solid rgba(255, 255, 255, 0.06)',
-            overflow: 'hidden'
-          }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: 16
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 10,
-                  background: vaultRules.usbEnabled ? 'rgba(168, 85, 247, 0.15)' : 'rgba(255, 255, 255, 0.05)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  transition: 'all 0.2s ease'
-                }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={vaultRules.usbEnabled ? '#a855f7' : 'rgba(255,255,255,0.4)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 18v-6"/>
-                    <path d="M8 18v-1"/>
-                    <path d="M16 18v-1"/>
-                    <rect x="6" y="18" width="12" height="4" rx="1"/>
-                    <path d="M12 12a2 2 0 100-4 2 2 0 000 4z"/>
-                    <path d="M12 2v6"/>
-                  </svg>
-                </div>
-                <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>USB Device</div>
-                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>
-                    {vaultRules.usbDevice ? vaultRules.usbDevice.productName : 'Hardware key verification'}
-                  </div>
-                </div>
-              </div>
-              
-              {/* Toggle */}
-              <button
-                onClick={handleUsbToggle}
-                style={{
-                  width: 48,
-                  height: 28,
-                  borderRadius: 14,
-                  background: vaultRules.usbEnabled ? '#a855f7' : 'rgba(255, 255, 255, 0.1)',
-                  border: 'none',
-                  cursor: 'pointer',
-                  position: 'relative',
-                  transition: 'background 0.2s ease'
-                }}
-              >
-                <div style={{
-                  position: 'absolute',
-                  top: 2,
-                  left: vaultRules.usbEnabled ? 22 : 2,
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  background: '#fff',
-                  transition: 'left 0.2s ease',
-                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-                }} />
-              </button>
-            </div>
-
-            {/* Selected Device Info */}
-            {vaultRules.usbEnabled && vaultRules.usbDevice && (
-              <div style={{
-                padding: '0 16px 16px 16px',
-                borderTop: '1px solid rgba(255, 255, 255, 0.06)'
-              }}>
-                <div style={{ 
-                  display: 'flex', 
-                  alignItems: 'center',
-                  gap: 8,
-                  marginTop: 12,
-                  padding: '10px 12px',
-                  background: 'rgba(168, 85, 247, 0.1)',
-                  borderRadius: 8
-                }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
-                    <polyline points="20 6 9 17 4 12"/>
-                  </svg>
-                  <span style={{ fontSize: 12, color: '#a855f7', fontWeight: 500 }}>
-                    {vaultRules.usbDevice.productName}
-                  </span>
-                </div>
-                <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', marginTop: 8 }}>
-                  ID: {vaultRules.usbDevice.vendorId.toString(16).padStart(4, '0')}:{vaultRules.usbDevice.productId.toString(16).padStart(4, '0')}
-                  {vaultRules.usbDevice.serialNumber && ` • SN: ${vaultRules.usbDevice.serialNumber.slice(0, 12)}...`}
-                </div>
-              </div>
-            )}
+            <p style={{ margin: 0, fontSize: 13, color: 'rgba(255, 255, 255, 0.7)', lineHeight: 1.6 }}>
+              After activation, you can add more security layers like <span style={{ color: '#3b82f6' }}>2FA Mobile</span>, <span style={{ color: '#3b82f6' }}>Bluetooth</span>, <span style={{ color: '#a855f7' }}>USB Key</span>, <span style={{ color: '#ec4899' }}>Biometric</span>, and <span style={{ color: '#22c55e' }}>Voice Unlock</span> from your wallet settings.
+            </p>
           </div>
 
           {/* Info Note */}
           <div style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: 10,
             padding: 14,
-            background: 'rgba(251, 191, 36, 0.08)',
-            border: '1px solid rgba(251, 191, 36, 0.2)',
+            background: 'rgba(16, 185, 129, 0.06)',
+            border: '1px solid rgba(16, 185, 129, 0.15)',
             borderRadius: 12
           }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 1 }}>
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="12" y1="8" x2="12" y2="12"/>
-              <line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            <p style={{ margin: 0, fontSize: 12, color: 'rgba(251, 191, 36, 0.9)', lineHeight: 1.5 }}>
-              <strong>Geo-location is permanent</strong> and cannot be disabled. Other security layers can be enabled or disabled anytime in wallet settings.
+            <p style={{ margin: 0, fontSize: 12, color: 'rgba(16, 185, 129, 0.9)', lineHeight: 1.5 }}>
+              <strong>Note:</strong> Geo-location cannot be disabled once activated. Other security layers can be managed anytime.
             </p>
           </div>
         </div>
@@ -13620,9 +16024,10 @@ function IndexPopup() {
     )
   }
 
+
   if (view === "activation_disclosure") {
     return (
-      <div style={styles.container}>
+      <div style={containerStyle}>
         <div style={styles.header}>
           <button 
             onClick={() => setView("vault_rules")}
@@ -13918,8 +16323,8 @@ function IndexPopup() {
 
   // Main View
   return (
-    <div style={styles.container}>
-      {/* Vault Background Globe - Shows when geo-vault is active */}
+    <div style={containerStyle}>
+      {/* Vault Background Globe - Shows when vault is active */}
       {activeWallet === "vault" && multisigPda && (
         <div style={{
           position: 'absolute',
@@ -14127,7 +16532,7 @@ function IndexPopup() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <img 
               src={chrome.runtime.getURL('assets/arguslogo.png')} 
-              alt="GeoArgus" 
+              alt="ARGUS" 
               style={{ width: 28, height: 28, objectFit: 'contain' }}
               onError={(e) => { e.currentTarget.style.display = 'none' }}
             />
@@ -14678,182 +17083,408 @@ function IndexPopup() {
                 {/* Import Private Key View */}
                 {addWalletView === 'import-pk' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
-                        Private Key (Base58 or Base64)
-                      </label>
-                      <input
-                        type="password"
-                        value={importInput}
-                        onChange={(e) => setImportInput(e.target.value)}
-                        placeholder="Enter your private key..."
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                    {!importVaultDetected.detected ? (
+                      <>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                            Private Key (Base58 or Base64)
+                          </label>
+                          <input
+                            type="password"
+                            value={importInput}
+                            onChange={(e) => setImportInput(e.target.value)}
+                            placeholder="Enter your private key..."
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              fontFamily: 'monospace',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                            Wallet Name (optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={newWalletName}
+                            onChange={(e) => setNewWalletName(e.target.value)}
+                            placeholder="My Imported Wallet"
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                        </div>
+                        {status && (
+                          <div style={{ fontSize: 12, color: '#ef4444', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 8 }}>
+                            {status}
+                          </div>
+                        )}
+                        <button
+                          onClick={importWalletFromPrivateKey}
+                          disabled={isAddingWallet || !importInput.trim()}
+                          style={{
+                            width: '100%',
+                            padding: '14px',
+                            background: importInput.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
+                            border: 'none',
+                            borderRadius: 12,
+                            fontSize: 14,
+                            fontWeight: 600,
+                            color: importInput.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
+                            cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer',
+                            transition: 'all 0.2s ease',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 8
+                          }}
+                        >
+                          {isAddingWallet ? (
+                            <>
+                              <div style={{
+                                width: 16,
+                                height: 16,
+                                border: '2px solid rgba(0, 0, 0, 0.2)',
+                                borderTopColor: '#000',
+                                borderRadius: '50%',
+                                animation: 'spin 1s linear infinite'
+                              }} />
+                              {isCheckingVault ? 'Checking...' : 'Importing...'}
+                            </>
+                          ) : 'Import Wallet'}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {/* Vault Detected - Show password input */}
+                        <div style={{
+                          padding: '16px',
+                          background: 'rgba(16, 185, 129, 0.08)',
+                          border: '1px solid rgba(16, 185, 129, 0.2)',
                           borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          fontFamily: 'monospace',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
-                        Wallet Name (optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={newWalletName}
-                        onChange={(e) => setNewWalletName(e.target.value)}
-                        placeholder="My Imported Wallet"
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                    </div>
-                    {status && (
-                      <div style={{ fontSize: 12, color: '#ef4444', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 8 }}>
-                        {status}
-                      </div>
-                    )}
-                    <button
-                      onClick={importWalletFromPrivateKey}
-                      disabled={isAddingWallet || !importInput.trim()}
-                      style={{
-                        width: '100%',
-                        padding: '14px',
-                        background: importInput.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
-                        border: 'none',
-                        borderRadius: 12,
-                        fontSize: 14,
-                        fontWeight: 600,
-                        color: importInput.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
-                        cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer',
-                        transition: 'all 0.2s ease',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 8
-                      }}
-                    >
-                      {isAddingWallet ? (
-                        <>
+                          textAlign: 'center'
+                        }}>
                           <div style={{
-                            width: 16,
-                            height: 16,
-                            border: '2px solid rgba(0, 0, 0, 0.2)',
-                            borderTopColor: '#000',
-                            borderRadius: '50%',
-                            animation: 'spin 1s linear infinite'
-                          }} />
-                          Importing...
-                        </>
-                      ) : 'Import Wallet'}
-                    </button>
+                            width: 48,
+                            height: 48,
+                            borderRadius: 12,
+                            background: 'rgba(16, 185, 129, 0.15)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            margin: '0 auto 12px auto'
+                          }}>
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            </svg>
+                          </div>
+                          <div style={{ fontSize: 14, fontWeight: 600, color: '#10b981', marginBottom: 4 }}>
+                            ARGUS Vault Detected
+                          </div>
+                          <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>
+                            This wallet has security layers enabled
+                          </div>
+                        </div>
+
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                            Vault Password
+                          </label>
+                          <input
+                            type="password"
+                            value={importVaultPassword}
+                            onChange={(e) => {
+                              setImportVaultPassword(e.target.value)
+                              setImportVaultError("")
+                            }}
+                            placeholder="Enter the vault's password"
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: importVaultError ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && importVaultPassword.trim()) {
+                                completeVaultImport()
+                              }
+                            }}
+                            autoFocus
+                          />
+                          {importVaultError && (
+                            <div style={{ fontSize: 12, color: '#ef4444', marginTop: 8 }}>
+                              {importVaultError}
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 12 }}>
+                          <button
+                            onClick={() => {
+                              setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' })
+                              setImportVaultPassword("")
+                              setImportVaultError("")
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '14px',
+                              background: 'rgba(255, 255, 255, 0.05)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 500,
+                              color: 'rgba(255, 255, 255, 0.7)',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Back
+                          </button>
+                          <button
+                            onClick={completeVaultImport}
+                            disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
+                            style={{
+                              flex: 1,
+                              padding: '14px',
+                              background: importVaultPassword.trim() ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'rgba(255, 255, 255, 0.1)',
+                              border: 'none',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 600,
+                              color: importVaultPassword.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
+                              cursor: isVerifyingImportPassword || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {isVerifyingImportPassword ? 'Verifying...' : 'Import Vault'}
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
                 {/* Import Seed Phrase View */}
                 {addWalletView === 'import-seed' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
-                        Seed Phrase (12 or 24 words)
-                      </label>
-                      <textarea
-                        value={importInput}
-                        onChange={(e) => setImportInput(e.target.value)}
-                        placeholder="Enter your seed phrase separated by spaces..."
-                        rows={4}
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                    {!importVaultDetected.detected ? (
+                      <>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                            Seed Phrase (12 or 24 words)
+                          </label>
+                          <textarea
+                            value={importInput}
+                            onChange={(e) => setImportInput(e.target.value)}
+                            placeholder="Enter your seed phrase separated by spaces..."
+                            rows={4}
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              resize: 'none',
+                              fontFamily: 'monospace',
+                              boxSizing: 'border-box',
+                              lineHeight: 1.6
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                            Wallet Name (optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={newWalletName}
+                            onChange={(e) => setNewWalletName(e.target.value)}
+                            placeholder="My Imported Wallet"
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                          />
+                        </div>
+                        {status && (
+                          <div style={{ fontSize: 12, color: '#ef4444', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 8 }}>
+                            {status}
+                          </div>
+                        )}
+                        <button
+                          onClick={importWalletFromSeedPhrase}
+                          disabled={isAddingWallet || !importInput.trim()}
+                          style={{
+                            width: '100%',
+                            padding: '14px',
+                            background: importInput.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
+                            border: 'none',
+                            borderRadius: 12,
+                            fontSize: 14,
+                            fontWeight: 600,
+                            color: importInput.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                            cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer',
+                            transition: 'all 0.2s ease',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 8
+                          }}
+                        >
+                          {isAddingWallet ? (
+                            <>
+                              <div style={{
+                                width: 16,
+                                height: 16,
+                                border: '2px solid rgba(255, 255, 255, 0.2)',
+                                borderTopColor: '#fff',
+                                borderRadius: '50%',
+                                animation: 'spin 1s linear infinite'
+                              }} />
+                              {isCheckingVault ? 'Checking...' : 'Importing...'}
+                            </>
+                          ) : 'Import Wallet'}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {/* Vault Detected - Show password input */}
+                        <div style={{
+                          padding: '16px',
+                          background: 'rgba(139, 92, 246, 0.08)',
+                          border: '1px solid rgba(139, 92, 246, 0.2)',
                           borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          resize: 'none',
-                          fontFamily: 'monospace',
-                          boxSizing: 'border-box',
-                          lineHeight: 1.6
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
-                        Wallet Name (optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={newWalletName}
-                        onChange={(e) => setNewWalletName(e.target.value)}
-                        placeholder="My Imported Wallet"
-                        style={{
-                          width: '100%',
-                          padding: '14px 16px',
-                          background: 'rgba(255, 255, 255, 0.03)',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: 12,
-                          fontSize: 14,
-                          color: '#fff',
-                          outline: 'none',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                    </div>
-                    {status && (
-                      <div style={{ fontSize: 12, color: '#ef4444', padding: '8px 12px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: 8 }}>
-                        {status}
-                      </div>
-                    )}
-                    <button
-                      onClick={importWalletFromSeedPhrase}
-                      disabled={isAddingWallet || !importInput.trim()}
-                      style={{
-                        width: '100%',
-                        padding: '14px',
-                        background: importInput.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
-                        border: 'none',
-                        borderRadius: 12,
-                        fontSize: 14,
-                        fontWeight: 600,
-                        color: importInput.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
-                        cursor: isAddingWallet || !importInput.trim() ? 'not-allowed' : 'pointer',
-                        transition: 'all 0.2s ease',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 8
-                      }}
-                    >
-                      {isAddingWallet ? (
-                        <>
+                          textAlign: 'center'
+                        }}>
                           <div style={{
-                            width: 16,
-                            height: 16,
-                            border: '2px solid rgba(255, 255, 255, 0.2)',
-                            borderTopColor: '#fff',
-                            borderRadius: '50%',
-                            animation: 'spin 1s linear infinite'
-                          }} />
-                          Importing...
-                        </>
-                      ) : 'Import Wallet'}
-                    </button>
+                            width: 48,
+                            height: 48,
+                            borderRadius: 12,
+                            background: 'rgba(139, 92, 246, 0.15)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            margin: '0 auto 12px auto'
+                          }}>
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" strokeWidth="2">
+                              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            </svg>
+                          </div>
+                          <div style={{ fontSize: 14, fontWeight: 600, color: '#8b5cf6', marginBottom: 4 }}>
+                            ARGUS Vault Detected
+                          </div>
+                          <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>
+                            This wallet has security layers enabled
+                          </div>
+                        </div>
+
+                        <div>
+                          <label style={{ display: 'block', fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 8 }}>
+                            Vault Password
+                          </label>
+                          <input
+                            type="password"
+                            value={importVaultPassword}
+                            onChange={(e) => {
+                              setImportVaultPassword(e.target.value)
+                              setImportVaultError("")
+                            }}
+                            placeholder="Enter the vault's password"
+                            style={{
+                              width: '100%',
+                              padding: '14px 16px',
+                              background: 'rgba(255, 255, 255, 0.03)',
+                              border: importVaultError ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              color: '#fff',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && importVaultPassword.trim()) {
+                                completeVaultImport()
+                              }
+                            }}
+                            autoFocus
+                          />
+                          {importVaultError && (
+                            <div style={{ fontSize: 12, color: '#ef4444', marginTop: 8 }}>
+                              {importVaultError}
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 12 }}>
+                          <button
+                            onClick={() => {
+                              setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' })
+                              setImportVaultPassword("")
+                              setImportVaultError("")
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '14px',
+                              background: 'rgba(255, 255, 255, 0.05)',
+                              border: '1px solid rgba(255, 255, 255, 0.1)',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 500,
+                              color: 'rgba(255, 255, 255, 0.7)',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Back
+                          </button>
+                          <button
+                            onClick={completeVaultImport}
+                            disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
+                            style={{
+                              flex: 1,
+                              padding: '14px',
+                              background: importVaultPassword.trim() ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' : 'rgba(255, 255, 255, 0.1)',
+                              border: 'none',
+                              borderRadius: 12,
+                              fontSize: 14,
+                              fontWeight: 600,
+                              color: importVaultPassword.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                              cursor: isVerifyingImportPassword || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {isVerifyingImportPassword ? 'Verifying...' : 'Import Vault'}
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -15185,7 +17816,7 @@ function IndexPopup() {
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {/* Geo-Protection Toggle with Hover Tooltip */}
             <div 
                 ref={geoToggleRef}
@@ -15231,15 +17862,103 @@ function IndexPopup() {
                 </div>
             </div>
 
+            {/* Open as Side Panel button - only show in popup mode */}
+            {!isPanelMode && (
+              <button 
+                onClick={async () => {
+                  try {
+                    // Get current tab and window to open side panel
+                    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+                    if (tabs[0]?.id && tabs[0]?.windowId) {
+                      await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+                      await chrome.sidePanel.setOptions({
+                        tabId: tabs[0].id,
+                        path: 'popup.html',
+                        enabled: true
+                      });
+                      // Send message to background to open side panel
+                      chrome.runtime.sendMessage({ 
+                        type: 'OPEN_SIDE_PANEL', 
+                        windowId: tabs[0].windowId 
+                      });
+                      // Close this popup
+                      window.close();
+                    }
+                  } catch (e) {
+                    console.error('Failed to open side panel:', e);
+                  }
+                }}
+                style={{ 
+                  background: 'rgba(255, 255, 255, 0.05)', 
+                  border: '1px solid rgba(255, 255, 255, 0.1)', 
+                  color: 'rgba(255, 255, 255, 0.6)', 
+                  cursor: 'pointer', 
+                  fontSize: 14, 
+                  padding: '5px 7px', 
+                  borderRadius: 8, 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  justifyContent: 'center' 
+                }}
+                title="Open as Side Panel"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                  <line x1="15" y1="3" x2="15" y2="21"/>
+                </svg>
+              </button>
+            )}
+
+            {/* Switch to Popup mode button - only show in panel mode */}
+            {isPanelMode && (
+              <button 
+                onClick={async () => {
+                  try {
+                    // Disable side panel on action click to restore popup behavior
+                    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+                    // Open as popup window
+                    chrome.windows.create({
+                      url: chrome.runtime.getURL('popup.html'),
+                      type: 'popup',
+                      width: 380,
+                      height: 650,
+                      focused: true
+                    });
+                  } catch (e) {
+                    console.error('Failed to switch to popup:', e);
+                  }
+                }}
+                style={{ 
+                  background: 'rgba(255, 255, 255, 0.05)', 
+                  border: '1px solid rgba(255, 255, 255, 0.1)', 
+                  color: 'rgba(255, 255, 255, 0.6)', 
+                  cursor: 'pointer', 
+                  fontSize: 14, 
+                  padding: '5px 7px', 
+                  borderRadius: 8, 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  justifyContent: 'center' 
+                }}
+                title="Open as Popup"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                  <polyline points="15 3 21 3 21 9"/>
+                  <line x1="10" y1="14" x2="21" y2="3"/>
+                </svg>
+              </button>
+            )}
+
             <button 
             onClick={async () => {
               await chrome.runtime.sendMessage({ type: "LOCK_WALLET" })
               window.location.reload()
             }}
-            style={{ background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.1)', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14, padding: '6px 8px', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.1)', color: 'rgba(255, 255, 255, 0.6)', cursor: 'pointer', fontSize: 14, padding: '5px 7px', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             title="Lock Wallet"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0110 0v4"></path></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0110 0v4"></path></svg>
             </button>
         </div>
       </div>
@@ -15281,7 +18000,7 @@ function IndexPopup() {
           >
             <div>
               <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 3, textTransform: 'uppercase', letterSpacing: '0.3px' }}>
-                {walletAccounts[activeAccountIndex]?.isWatchOnly ? 'Tracked Wallet' : 'Master Key (Hot)'}
+                {walletAccounts[activeAccountIndex]?.isWatchOnly ? 'Tracked Wallet' : 'MasterKey'}
               </div>
               <div style={{ fontSize: 13, color: '#fff', fontFamily: 'monospace' }}>
                 {shortenAddress(walletAccounts[activeAccountIndex]?.isWatchOnly 
@@ -15342,7 +18061,7 @@ function IndexPopup() {
               onMouseLeave={(e) => e.currentTarget.style.background = activeWallet === "vault" ? 'rgba(255, 255, 255, 0.08)' : '#131318'}
             >
               <div>
-                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 3, textTransform: 'uppercase', letterSpacing: '0.3px' }}>GeoArgus Vault</div>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 3, textTransform: 'uppercase', letterSpacing: '0.3px' }}>ARGUS Vault</div>
                 <div style={{ fontSize: 13, color: '#fff', fontFamily: 'monospace' }}>{shortenAddress(vaultPda)}</div>
               </div>
               <div 
@@ -15655,6 +18374,54 @@ function IndexPopup() {
         </div>
       )}
 
+      {/* Quick Trade Quick Access */}
+      {degenMode && !walletAccounts[activeAccountIndex]?.isWatchOnly && (
+        <div 
+          onClick={() => setView("degen")}
+          style={{
+            margin: '0 16px 8px',
+            padding: '12px 14px',
+            background: 'rgba(255, 255, 255, 0.03)',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: 12,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            transition: 'all 0.2s ease'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{
+              width: 32,
+              height: 32,
+              borderRadius: 8,
+              background: 'rgba(16, 185, 129, 0.1)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+              </svg>
+            </div>
+            <div>
+              <div style={{ 
+                fontSize: 13, 
+                fontWeight: 600,
+                color: '#fff'
+              }}>Quick Trade</div>
+              <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)' }}>
+                {detectedToken ? `${detectedToken.symbol} detected` : 'Open DexScreener to trade'}
+              </div>
+            </div>
+          </div>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
+            <polyline points="9 18 15 12 9 6"/>
+          </svg>
+        </div>
+      )}
+
       {/* Tabs */}
       <div style={styles.tabs}>
         <div style={activeTab === 'tokens' ? styles.tab : styles.inactiveTab} onClick={() => setActiveTab('tokens')}>{t('tokens', lang)}</div>
@@ -15803,17 +18570,39 @@ function IndexPopup() {
                     cursor: 'pointer',
                     transition: 'all 0.2s ease',
                   }}
-                  onClick={() => window.open(`https://solscan.io/tx/${tx.signature}`, '_blank')}
+                  onClick={() => setSelectedTransaction(tx)}
                   onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)'}
                   onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)'}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontSize: '14px', fontWeight: '500', marginBottom: '4px' }}>
-                        {tx.type === 'receive' ? 'Received' : tx.type === 'send' ? 'Sent' : 'Transaction'}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      {/* Transaction Type Icon */}
+                      <div style={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: 12,
+                        background: tx.type === 'receive' ? 'rgba(16, 185, 129, 0.15)' : tx.type === 'send' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 255, 255, 0.1)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={tx.type === 'receive' ? '#10b981' : tx.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
+                          {tx.type === 'receive' ? (
+                            <><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></>
+                          ) : tx.type === 'send' ? (
+                            <><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></>
+                          ) : (
+                            <><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></>
+                          )}
+                        </svg>
                       </div>
-                      <div style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.4)' }}>
-                        {new Date(tx.timestamp).toLocaleDateString()} {new Date(tx.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <div>
+                        <div style={{ fontSize: '14px', fontWeight: '500', marginBottom: '4px' }}>
+                          {tx.type === 'receive' ? 'Received' : tx.type === 'send' ? 'Sent' : 'Transaction'}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.4)' }}>
+                          {new Date(tx.timestamp).toLocaleDateString()} {new Date(tx.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </div>
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
@@ -15825,8 +18614,16 @@ function IndexPopup() {
                       }}>
                         {tx.type === 'receive' ? '+' : tx.type === 'send' ? '-' : ''}{tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })} SOL
                       </div>
-                      <div style={{ fontSize: '11px', color: tx.status === 'success' ? '#10b981' : '#ef4444' }}>
-                        {tx.status === 'success' ? 'Success' : 'Failed'}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                        {/* Show shield icon if vault transaction */}
+                        {activeWallet === 'vault' && tx.type === 'send' && (
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="#10b981" stroke="none">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                          </svg>
+                        )}
+                        <span style={{ fontSize: '11px', color: tx.status === 'success' ? '#10b981' : '#ef4444' }}>
+                          {tx.status === 'success' ? 'Success' : 'Failed'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -15838,6 +18635,269 @@ function IndexPopup() {
               <div style={{ fontSize: 14 }}>No recent transactions</div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Transaction Detail Modal */}
+      {selectedTransaction && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(0, 0, 0, 0.85)',
+          backdropFilter: 'blur(12px)',
+          zIndex: 10000,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 16,
+          animation: 'fadeIn 0.2s ease-out'
+        }} onClick={() => setSelectedTransaction(null)}>
+          <div style={{
+            background: 'linear-gradient(180deg, rgba(20, 20, 25, 0.98) 0%, rgba(12, 12, 16, 0.98) 100%)',
+            borderRadius: 24,
+            padding: 24,
+            maxWidth: 360,
+            width: '100%',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)',
+            animation: 'slideUp 0.3s ease-out'
+          }} onClick={(e) => e.stopPropagation()}>
+            {/* Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+              <h2 style={{ fontSize: 18, fontWeight: 600, margin: 0 }}>Transaction Details</h2>
+              <button onClick={() => setSelectedTransaction(null)} style={{
+                background: 'rgba(255, 255, 255, 0.1)',
+                border: 'none',
+                borderRadius: 8,
+                width: 32,
+                height: 32,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: 'rgba(255, 255, 255, 0.6)'
+              }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            </div>
+
+            {/* Transaction Icon & Amount */}
+            <div style={{ textAlign: 'center', marginBottom: 24 }}>
+              <div style={{
+                width: 64,
+                height: 64,
+                borderRadius: 20,
+                background: selectedTransaction.type === 'receive' ? 'rgba(16, 185, 129, 0.15)' : selectedTransaction.type === 'send' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 255, 255, 0.1)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 16px'
+              }}>
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={selectedTransaction.type === 'receive' ? '#10b981' : selectedTransaction.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
+                  {selectedTransaction.type === 'receive' ? (
+                    <><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></>
+                  ) : selectedTransaction.type === 'send' ? (
+                    <><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></>
+                  ) : (
+                    <><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></>
+                  )}
+                </svg>
+              </div>
+              <div style={{
+                fontSize: 28,
+                fontWeight: 700,
+                color: selectedTransaction.type === 'receive' ? '#10b981' : selectedTransaction.type === 'send' ? '#ef4444' : '#fff',
+                marginBottom: 4
+              }}>
+                {selectedTransaction.type === 'receive' ? '+' : selectedTransaction.type === 'send' ? '-' : ''}{selectedTransaction.amount.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 6 })} SOL
+              </div>
+              <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>
+                ≈ {formatCurrency(selectedTransaction.amount * (solPrice || 0))}
+              </div>
+            </div>
+
+            {/* Status Badge */}
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 20 }}>
+              <div style={{
+                padding: '6px 14px',
+                borderRadius: 20,
+                background: selectedTransaction.status === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                border: `1px solid ${selectedTransaction.status === 'success' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6
+              }}>
+                <div style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: selectedTransaction.status === 'success' ? '#10b981' : '#ef4444'
+                }} />
+                <span style={{ fontSize: 13, fontWeight: 500, color: selectedTransaction.status === 'success' ? '#10b981' : '#ef4444' }}>
+                  {selectedTransaction.status === 'success' ? 'Confirmed' : 'Failed'}
+                </span>
+              </div>
+            </div>
+
+            {/* Details */}
+            <div style={{ background: 'rgba(255, 255, 255, 0.03)', borderRadius: 16, padding: 16, marginBottom: 20 }}>
+              {/* Type */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Type</span>
+                <span style={{ fontSize: 13, fontWeight: 500 }}>
+                  {selectedTransaction.type === 'receive' ? 'Received' : selectedTransaction.type === 'send' ? 'Sent' : 'Transaction'}
+                </span>
+              </div>
+              
+              {/* Date */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Date</span>
+                <span style={{ fontSize: 13, fontWeight: 500 }}>
+                  {new Date(selectedTransaction.timestamp).toLocaleDateString()} {new Date(selectedTransaction.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </div>
+
+              {/* From Address */}
+              {selectedTransaction.from && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>From</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
+                    {selectedTransaction.from.slice(0, 4)}...{selectedTransaction.from.slice(-4)}
+                  </span>
+                </div>
+              )}
+
+              {/* To Address */}
+              {selectedTransaction.to && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>To</span>
+                  <span style={{ fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
+                    {selectedTransaction.to.slice(0, 4)}...{selectedTransaction.to.slice(-4)}
+                  </span>
+                </div>
+              )}
+
+              {/* Signature */}
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Signature</span>
+                <span 
+                  style={{ fontSize: 13, fontWeight: 500, fontFamily: 'monospace', color: '#3b82f6', cursor: 'pointer' }}
+                  onClick={() => {
+                    navigator.clipboard.writeText(selectedTransaction.signature);
+                  }}
+                >
+                  {selectedTransaction.signature.slice(0, 4)}...{selectedTransaction.signature.slice(-4)}
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: 4, verticalAlign: 'middle' }}>
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                </span>
+              </div>
+            </div>
+
+            {/* Security Layers - Only show for vault outgoing transactions */}
+            {activeWallet === 'vault' && selectedTransaction.type === 'send' && (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 10, textAlign: 'center' }}>
+                  Protected by Security Layers
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {/* Voice */}
+                  <div style={{ 
+                    display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px', 
+                    background: 'rgba(139, 92, 246, 0.15)', border: '1px solid rgba(139, 92, 246, 0.3)',
+                    borderRadius: 8
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" strokeWidth="2">
+                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/>
+                    </svg>
+                    <span style={{ fontSize: 11, color: '#8b5cf6', fontWeight: 500 }}>Voice</span>
+                  </div>
+                  {/* Geo */}
+                  <div style={{ 
+                    display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px', 
+                    background: 'rgba(59, 130, 246, 0.15)', border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: 8
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+                      <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+                    </svg>
+                    <span style={{ fontSize: 11, color: '#3b82f6', fontWeight: 500 }}>Geo</span>
+                  </div>
+                  {/* USB */}
+                  <div style={{ 
+                    display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px', 
+                    background: 'rgba(245, 158, 11, 0.15)', border: '1px solid rgba(245, 158, 11, 0.3)',
+                    borderRadius: 8
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2">
+                      <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                    </svg>
+                    <span style={{ fontSize: 11, color: '#f59e0b', fontWeight: 500 }}>USB</span>
+                  </div>
+                  {/* Bluetooth */}
+                  <div style={{ 
+                    display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px', 
+                    background: 'rgba(6, 182, 212, 0.15)', border: '1px solid rgba(6, 182, 212, 0.3)',
+                    borderRadius: 8
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" strokeWidth="2">
+                      <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+                    </svg>
+                    <span style={{ fontSize: 11, color: '#06b6d4', fontWeight: 500 }}>BT</span>
+                  </div>
+                  {/* WiFi/2FA */}
+                  <div style={{ 
+                    display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px', 
+                    background: 'rgba(16, 185, 129, 0.15)', border: '1px solid rgba(16, 185, 129, 0.3)',
+                    borderRadius: 8
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                      <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>
+                    </svg>
+                    <span style={{ fontSize: 11, color: '#10b981', fontWeight: 500 }}>2FA</span>
+                  </div>
+                  {/* Biometric */}
+                  <div style={{ 
+                    display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px', 
+                    background: 'rgba(236, 72, 153, 0.15)', border: '1px solid rgba(236, 72, 153, 0.3)',
+                    borderRadius: 8
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ec4899" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 11c0-1.1-.9-2-2-2s-2 .9-2 2 .9 2 2 2"/><path d="M16 11c0-1.1-.9-2-2-2"/><path d="M20 11c0-4.4-3.6-8-8-8s-8 3.6-8 8"/><path d="M4 11v3a8 8 0 0 0 16 0v-3"/>
+                    </svg>
+                    <span style={{ fontSize: 11, color: '#ec4899', fontWeight: 500 }}>Bio</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* View on Solscan Button */}
+            <button
+              onClick={() => window.open(`https://orb.helius.dev/tx/${selectedTransaction.signature}`, '_blank')}
+              style={{
+                width: '100%',
+                padding: '14px 20px',
+                background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                border: 'none',
+                borderRadius: 14,
+                color: 'white',
+                fontSize: 14,
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+              </svg>
+              View on Solscan
+            </button>
+          </div>
         </div>
       )}
 

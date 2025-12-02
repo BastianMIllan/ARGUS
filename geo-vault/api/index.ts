@@ -606,7 +606,9 @@ app.get('/security/:publicKey', async (req, res) => {
                 usbSerialNumber: true,
                 usbDeviceName: true,
                 biometricEnabled: true,
-                biometricCredentialId: true
+                biometricCredentialId: true,
+                voiceLayerEnabled: true,
+                voiceEnabled: true // Also return if voice is enrolled (for UI to know if layer can be enabled)
             }
         });
 
@@ -629,7 +631,9 @@ app.get('/security/:publicKey', async (req, res) => {
                 productName: user.usbDeviceName
             } : null,
             biometricEnabled: user.biometricEnabled,
-            biometricCredentialId: user.biometricCredentialId
+            biometricCredentialId: user.biometricCredentialId,
+            voiceLayerEnabled: user.voiceLayerEnabled,
+            voiceEnrolled: user.voiceEnabled // Indicates if voice fingerprint exists (can enable voice layer)
         });
     } catch (e) {
         console.error("DB Error:", e);
@@ -683,6 +687,22 @@ app.post('/security/update', async (req, res) => {
                     biometricEnabled: enabled,
                     biometricCredentialId: enabled && deviceData?.credentialId ? deviceData.credentialId : null,
                     biometricPublicKey: enabled && deviceData?.publicKey ? deviceData.publicKey : null
+                };
+                break;
+            case 'voice':
+                // Voice layer for transactions - requires voice to be enrolled first
+                if (enabled) {
+                    // Check if voice is enrolled before allowing enable
+                    const user = await prisma.user.findUnique({
+                        where: { publicKey: walletPublicKey },
+                        select: { voiceEnabled: true, voiceFingerprint: true }
+                    });
+                    if (!user?.voiceEnabled || !user?.voiceFingerprint) {
+                        return res.status(400).json({ error: "Voice must be enrolled in settings first" });
+                    }
+                }
+                updateData = {
+                    voiceLayerEnabled: enabled
                 };
                 break;
             default:
@@ -2050,5 +2070,5 @@ app.post('/debug/update-home', async (req, res) => {
 });
 
 app.listen(PORT, () => {
-    console.log(`GeoVault API running on port ${PORT}`);
+    console.log(`ARGUS Vault API running on port ${PORT}`);
 });

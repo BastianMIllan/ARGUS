@@ -1,4 +1,4 @@
-# ARGUS - GeoArgus Protocol
+# ARGUS - Security Protocol
 ## Technical Overview & Architecture Documentation
 
 ---
@@ -7,7 +7,7 @@
 
 ARGUS is a next-generation cryptocurrency wallet built as a Chrome extension for the Solana blockchain. It introduces a revolutionary multi-layered security paradigm that combines traditional wallet functionality with advanced biometric authentication, geographic location verification, hardware security keys, and smart contract-based transaction approval through Squads Protocol V4 multisig infrastructure.
 
-The wallet operates on a dual-wallet architecture: a "Master Key" (hot wallet) for everyday transactions and a "Geo-Vault" (cold storage with multi-factor authentication) for high-security fund management. This design allows users to maintain both convenience and maximum security within a single application.
+The wallet operates on a dual-wallet architecture: a "Master Key" (hot wallet) for everyday transactions and a "Vault" (cold storage with multi-factor authentication) for high-security fund management. This design allows users to maintain both convenience and maximum security within a single application.
 
 ---
 
@@ -18,8 +18,8 @@ The wallet operates on a dual-wallet architecture: a "Master Key" (hot wallet) f
 **Master Key (Hot Wallet)**
 The Master Key is a standard Solana keypair wallet that operates like traditional cryptocurrency wallets. It provides immediate access to funds for everyday transactions without requiring additional security verification. Users can send, receive, and swap tokens directly from this wallet with minimal friction. The Master Key is ideal for smaller amounts and frequent transactions where speed is prioritized over maximum security.
 
-**Geo-Vault (Multi-Signature Cold Storage)**
-The Geo-Vault represents the innovative core of ARGUS. It is not merely a wallet but a Squads Protocol V4 multisig account that requires multiple security layers to approve any transaction. When a user initiates a transfer from the Geo-Vault, the following process occurs:
+**Vault (Multi-Signature Cold Storage)**
+The Vault represents the innovative core of ARGUS. It is not merely a wallet but a Squads Protocol V4 multisig account that requires multiple security layers to approve any transaction. When a user initiates a transfer from the Vault, the following process occurs:
 
 1. A transaction proposal is created on-chain through the Squads multisig program
 2. Multiple security verification layers are executed sequentially
@@ -33,12 +33,12 @@ This architecture ensures that even if a user's private key is compromised, an a
 ARGUS leverages Squads Protocol V4, Solana's premier multisig infrastructure, to implement its security model. The integration works as follows:
 
 **Multisig Account Structure**
-- Each Geo-Vault is a Squads multisig account with a 2-of-2 signature threshold
+- Each Vault is a Squads multisig account with a 2-of-2 signature threshold
 - Member 1: The user's Master Key wallet
-- Member 2: The ARGUS backend server controlled by geographic and biometric verification
+- Member 2: The ARGUS backend server controlled by security layer verification
 
 **Transaction Flow**
-1. User initiates a transfer from the Geo-Vault
+1. User initiates a transfer from the Vault
 2. Client creates a VaultTransaction proposal via Squads SDK
 3. User's wallet signs the proposal creation
 4. Client requests server approval, sending current GPS coordinates
@@ -204,7 +204,7 @@ ARGUS integrates with platform biometric authentication through the WebAuthn sta
 
 **Special Recipient Detection**
 - Automatic detection when sending to own Master Key
-- Automatic detection when sending to own Geo-Vault
+- Automatic detection when sending to own Vault
 - Special icons and labels for internal transfers
 - Prevents accidental sends to wrong internal wallet
 
@@ -352,8 +352,8 @@ ARGUS supports multiple languages with complete UI translation:
 - `POST /register`: User registration
 - `POST /voice/enroll`: Voice fingerprint enrollment
 - `POST /voice/verify`: Voice verification
-- `POST /vault/create`: Geo-vault creation with geo-fence
-- `POST /vault/approve`: Transaction approval with location check
+- `POST /vault/create`: Vault creation with security layers
+- `POST /vault/approve`: Transaction approval with security checks
 - `GET /vault/check`: Check for existing vault
 
 ### Blockchain Integration

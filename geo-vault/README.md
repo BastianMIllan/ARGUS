@@ -1,7 +1,7 @@
-# GeoVault Project
+# ARGUS Vault Project
 
 This project consists of two parts:
-1.  **Backend API (`api/`)**: A Node.js server that acts as the "Co-Signer" (Key 2) in the Squads multisig. It verifies location proofs and signs transactions.
+1.  **Backend API (`api/`)**: A Node.js server that acts as the "Co-Signer" (Key 2) in the Squads multisig. It verifies security layers and signs transactions.
 2.  **Extension (`extension/`)**: A Plasmo browser extension that manages the wallet and interacts with Squads and the API.
 
 ## Prerequisites

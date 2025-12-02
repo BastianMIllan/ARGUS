@@ -36,10 +36,13 @@ model User {
   biometricCredentialId String?  // WebAuthn credential ID
   biometricPublicKey  String?   // WebAuthn public key for verification
   
-  // Voice Unlock (Assembly AI voice fingerprint)
+  // Voice Unlock (Assembly AI voice fingerprint) - for wallet unlock
   voiceEnabled        Boolean @default(false)
   voiceFingerprint    String?   // Encrypted voice fingerprint data from Assembly AI
   voiceEnrolledAt     DateTime? // When voice was enrolled
+  
+  // Voice as Security Layer for transactions (separate from wallet unlock)
+  voiceLayerEnabled   Boolean @default(false) // Whether voice is required for transactions
   
   // Password hash for server-side verification (prevents attackers from bypassing layers)
   passwordHash        String?   // bcrypt hash of wallet password

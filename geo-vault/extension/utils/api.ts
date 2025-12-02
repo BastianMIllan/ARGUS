@@ -1,4 +1,4 @@
-// API Client for GeoVault Backend
+// API Client for ARGUS Vault Backend
 
 const API_URL = "https://argus-api-gpcu.onrender.com";
 
@@ -129,7 +129,7 @@ export const getSecuritySettings = async (walletPublicKey: string) => {
 
 export const updateSecurityLayer = async (
     walletPublicKey: string,
-    layer: 'wifi' | 'bluetooth' | 'usb' | 'biometric',
+    layer: 'wifi' | 'bluetooth' | 'usb' | 'biometric' | 'voice',
     enabled: boolean,
     deviceData?: any
 ) => {
