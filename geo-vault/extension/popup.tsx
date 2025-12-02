@@ -690,7 +690,7 @@ function IndexPopup() {
   }>({ detected: false, publicKey: '', keypair: null, walletName: '' })
   const [importVaultPassword, setImportVaultPassword] = useState("")
   const [importVaultError, setImportVaultError] = useState("")
-  const [isVerifyingImportPassword, setIsVerifyingImportPassword] = useState("")
+  const [isVerifyingImportPassword, setIsVerifyingImportPassword] = useState(false)
   const [isCheckingVault, setIsCheckingVault] = useState(false)
   // Change Password state
   const [showChangePassword, setShowChangePassword] = useState(false)
@@ -2201,7 +2201,7 @@ function IndexPopup() {
   const completeVaultImport = async () => {
     if (!importVaultDetected.keypair) return
     
-    setIsVerifyingImportPassword("verifying")
+    setIsVerifyingImportPassword(true)
     setImportVaultError("")
     
     try {
@@ -2209,7 +2209,7 @@ function IndexPopup() {
       const verifyResult = await verifyServerPassword(importVaultDetected.publicKey, importVaultPassword)
       if (!verifyResult.success) {
         setImportVaultError("Incorrect password. Please enter the Vault's original password.")
-        setIsVerifyingImportPassword("")
+        setIsVerifyingImportPassword(false)
         return
       }
       
@@ -2247,7 +2247,7 @@ function IndexPopup() {
       console.error("Failed to verify vault password:", error)
       setImportVaultError("Failed to verify password. Please try again.")
     } finally {
-      setIsVerifyingImportPassword("")
+      setIsVerifyingImportPassword(false)
     }
   }
 
@@ -3948,6 +3948,10 @@ function IndexPopup() {
   }
 
   if (view === "settings") {
+    // Main settings view always operates on the genesis wallet (first wallet in the list)
+    const genesisWallet = walletAccounts[0]
+    const genesisPublicKey = genesisWallet?.publicKey || ''
+    
     const fetchSeedPhrase = async () => {
       try {
         const response = await chrome.runtime.sendMessage({ type: "GET_MNEMONIC_FOR_DERIVATION" })
@@ -5626,7 +5630,7 @@ function IndexPopup() {
                           try {
                             const response = await chrome.runtime.sendMessage({
                               type: "CHANGE_PASSWORD",
-                              publicKey: wallet?.publicKey.toBase58(),
+                              publicKey: genesisPublicKey,
                               oldPassword: currentPassword,
                               newPassword: newPassword
                             })
@@ -5695,7 +5699,8 @@ function IndexPopup() {
                 </div>
               )}
 
-              {/* Voice Unlock */}
+              {/* Voice Unlock - Always tied to genesis wallet (index 0), shown regardless of which wallet is active */}
+              {walletAccounts[0] && (
               <div style={{ 
                 borderTop: '1px solid rgba(255, 255, 255, 0.06)',
                 marginTop: 16,
@@ -5733,9 +5738,8 @@ function IndexPopup() {
                         if (voiceUnlockEnabled) {
                           setConfirmPassword("")
                           setConfirmPasswordError("")
-                          // Check if this is an imported Vault - use active wallet context
-                          const activeWallet = walletAccounts[activeAccountIndex]
-                          const isImportedVault = activeWallet?.isImported && activeWallet?.isVault
+                          // Check if genesis wallet is an imported Vault
+                          const isImportedVault = genesisWallet?.isImported && genesisWallet?.isVault
                           setConfirmModal({
                             show: true,
                             title: 'Disable Voice Unlock',
@@ -5751,7 +5755,7 @@ function IndexPopup() {
                                 return
                               }
                               try {
-                                await disableVoiceAuth(wallet?.publicKey.toBase58() || '', password)
+                                await disableVoiceAuth(genesisPublicKey, password)
                                 setVoiceUnlockEnabled(false)
                                 setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                                 setStatus('Voice unlock disabled')
@@ -5787,8 +5791,8 @@ function IndexPopup() {
                                 console.log('[Voice Setup] Password verified, opening voice recording window...')
                                 setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                                 
-                                // Open the voice recording window
-                                const enrollResult = await startVoiceEnrollment(editingWallet?.publicKey || '')
+                                // Open the voice recording window - use genesis wallet
+                                const enrollResult = await startVoiceEnrollment(genesisPublicKey)
                                 
                                 if (enrollResult.success && enrollResult.fingerprint) {
                                   // Save the voice fingerprint to server
@@ -5796,7 +5800,7 @@ function IndexPopup() {
                                   const saveResult = await chrome.runtime.sendMessage({
                                     type: 'SAVE_VOICE_FINGERPRINT',
                                     fingerprint: enrollResult.fingerprint,
-                                    publicKey: editingWallet?.publicKey
+                                    publicKey: genesisPublicKey
                                   })
                                   console.log('[Voice Setup] Save result:', saveResult)
                                   
@@ -5835,6 +5839,7 @@ function IndexPopup() {
                   )}
                 </div>
               </div>
+              )}
             </div>
           </div>
 
@@ -6046,10 +6051,10 @@ function IndexPopup() {
                                 }, 1200)
                               } else {
                                 setVoiceSetupStatus('Finalizing voice profile...')
-                                const enrollResult = await completeVoiceEnrollment(wallet?.publicKey.toBase58() || '')
+                                const enrollResult = await completeVoiceEnrollment(genesisPublicKey)
                                 
                                 if (enrollResult.success && enrollResult.fingerprint) {
-                                  await enrollVoiceFingerprint(wallet?.publicKey.toBase58() || '', enrollResult.fingerprint)
+                                  await enrollVoiceFingerprint(genesisPublicKey, enrollResult.fingerprint)
                                   setVoiceUnlockEnabled(true)
                                   setShowVoiceSetup(false)
                                   setStatus('Voice unlock enabled!')
@@ -7800,7 +7805,7 @@ function IndexPopup() {
                           
                           <button
                             onClick={completeVaultImport}
-                            disabled={isVerifyingImportPassword === "verifying" || !importVaultPassword.trim()}
+                            disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
                             style={{
                               width: '100%',
                               padding: '14px',
@@ -7810,10 +7815,10 @@ function IndexPopup() {
                               fontSize: 14,
                               fontWeight: 600,
                               color: importVaultPassword.trim() ? '#000' : 'rgba(255, 255, 255, 0.3)',
-                              cursor: isVerifyingImportPassword === "verifying" || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
+                              cursor: isVerifyingImportPassword || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
                             }}
                           >
-                            {isVerifyingImportPassword === "verifying" ? 'Verifying...' : 'Import Vault'}
+                            {isVerifyingImportPassword ? 'Verifying...' : 'Import Vault'}
                           </button>
                           
                           <button
@@ -7966,7 +7971,7 @@ function IndexPopup() {
                           
                           <button
                             onClick={completeVaultImport}
-                            disabled={isVerifyingImportPassword === "verifying" || !importVaultPassword.trim()}
+                            disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
                             style={{
                               width: '100%',
                               padding: '14px',
@@ -7976,10 +7981,10 @@ function IndexPopup() {
                               fontSize: 14,
                               fontWeight: 600,
                               color: importVaultPassword.trim() ? '#fff' : 'rgba(255, 255, 255, 0.3)',
-                              cursor: isVerifyingImportPassword === "verifying" || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
+                              cursor: isVerifyingImportPassword || !importVaultPassword.trim() ? 'not-allowed' : 'pointer'
                             }}
                           >
-                            {isVerifyingImportPassword === "verifying" ? 'Verifying...' : 'Import Vault'}
+                            {isVerifyingImportPassword ? 'Verifying...' : 'Import Vault'}
                           </button>
                           
                           <button
@@ -10005,7 +10010,7 @@ function IndexPopup() {
                   <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
                     {securitySettings?.voiceLayerEnabled 
                       ? 'Required for transactions'
-                      : voiceUnlockEnabled 
+                      : securitySettings?.voiceEnrolled 
                         ? 'Enable for transaction security'
                         : 'Set up Voice Unlock first'}
                   </div>
@@ -10015,8 +10020,8 @@ function IndexPopup() {
                 onClick={async () => {
                   if (updatingSecurityLayer) return
                   
-                  // Check if voice is enrolled (voiceUnlockEnabled means fingerprint exists)
-                  if (!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled) {
+                  // Check if voice is enrolled for this wallet (voiceEnrolled from API)
+                  if (!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled) {
                     // Voice not enrolled - redirect to settings to set it up
                     setStatus('Set up Voice Unlock in Settings first')
                     setTimeout(() => setStatus(''), 3000)
@@ -10111,7 +10116,7 @@ function IndexPopup() {
                     })
                   }
                 }}
-                disabled={!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled}
+                disabled={!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled}
                 style={{
                   padding: '6px 12px',
                   background: securitySettings?.voiceLayerEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)',
@@ -10120,8 +10125,8 @@ function IndexPopup() {
                   fontSize: 11,
                   color: securitySettings?.voiceLayerEnabled ? '#ef4444' : '#22c55e',
                   fontWeight: 600,
-                  cursor: (!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled) ? 'not-allowed' : 'pointer',
-                  opacity: (!voiceUnlockEnabled && !securitySettings?.voiceLayerEnabled) ? 0.5 : 1
+                  cursor: (!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled) ? 'not-allowed' : 'pointer',
+                  opacity: (!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled) ? 0.5 : 1
                 }}
               >
                 {securitySettings?.voiceLayerEnabled ? 'Disable' : 'Enable'}
@@ -17262,7 +17267,7 @@ function IndexPopup() {
                           </button>
                           <button
                             onClick={completeVaultImport}
-                            disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
+                            disabled={isVerifyingImportPassword || importVaultPassword.trim() === ''}
                             style={{
                               flex: 1,
                               padding: '14px',
@@ -17467,7 +17472,7 @@ function IndexPopup() {
                           </button>
                           <button
                             onClick={completeVaultImport}
-                            disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
+                            disabled={isVerifyingImportPassword || importVaultPassword.trim() === ''}
                             style={{
                               flex: 1,
                               padding: '14px',
