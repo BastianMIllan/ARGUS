@@ -2127,6 +2127,32 @@ app.post('/jupiter/swap', async (req, res) => {
     }
 });
 
+// POST /jupiter/swap-instructions - Get swap instructions for vault swaps
+app.post('/jupiter/swap-instructions', async (req, res) => {
+    try {
+        const response = await fetch(`${JUPITER_SWAP_API}/swap-instructions`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            },
+            body: JSON.stringify(req.body)
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Swap instructions error:', e);
+        res.status(500).json({ error: 'Failed to get swap instructions' });
+    }
+});
+
 // POST /jupiter/ultra/order - Ultra API for simplified swaps (recommended)
 app.post('/jupiter/ultra/order', async (req, res) => {
     try {
