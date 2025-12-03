@@ -2,7 +2,7 @@ import "./utils/polyfill"
 import { useState, useEffect, useRef } from "react"
 import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
-import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
+import { createSquad, createTransferProposal, createSwapProposal, approveProposal, executeProposal, executeSwapProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
 import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation, verifyServerPassword, setServerPassword, checkServerPassword } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
@@ -29,8 +29,12 @@ import {
 import { 
   getSwapQuote, 
   buildSwapTransaction, 
+  getSwapInstructions,
   executeSwap,
   executeSwapJito,
+  executeUltraSwapFull,
+  executeSwapWithFallback,
+  getUltraSwapOrder,
   formatAmount,
   formatAmountDisplay, 
   formatRoute, 
@@ -44,6 +48,7 @@ import {
   PRIORITY_LEVELS,
   type SwapQuote,
   type PriceImpactLevel,
+  type UltraSwapOrder,
 } from "./utils/swap"
 
 // WebUSB type declarations
@@ -69,8 +74,9 @@ declare global {
 }
 
 // Minimum SOL to reserve for transaction fees when swapping SOL
-// Covers: base fee (~0.000005) + priority fee (up to 0.001) + token account rent (~0.002) + buffer
-const MIN_SOL_RESERVE_FOR_FEES = 0.005 // 0.005 SOL = 5,000,000 lamports
+// Covers: base fee (~0.000005) + priority fee (up to 0.001) + token account rent (~0.002) 
+// + wSOL temp account (~0.002) + buffer for compute units
+const MIN_SOL_RESERVE_FOR_FEES = 0.01 // 0.01 SOL = 10,000,000 lamports
 
 // Wallet account interface for HD wallets
 interface WalletAccount {
@@ -627,7 +633,14 @@ function IndexPopup() {
   
   // Swap execution state
   const [swapExecuting, setSwapExecuting] = useState(false)    // Transaction in progress
-  const [swapResult, setSwapResult] = useState<{ success: boolean; signature?: string; error?: string } | null>(null)
+  const [swapResult, setSwapResult] = useState<{ 
+    success: boolean; 
+    signature?: string; 
+    error?: string;
+    errorType?: 'insufficient_master_funds' | 'insufficient_vault_funds' | 'network' | 'stale_route' | 'slippage' | 'unknown';
+    neededAmount?: number;
+    currentAmount?: number;
+  } | null>(null)
   // Buy crypto state
   const [buySelectedToken, setBuySelectedToken] = useState<{ symbol: string; name: string; logoURI: string } | null>(null)
   const [buyAmount, setBuyAmount] = useState<string>("50")
@@ -13197,52 +13210,36 @@ function IndexPopup() {
     
     // Execute the swap
     const handleExecuteSwap = async () => {
-      if (!swapQuote || !swapFromToken || !swapToToken || !wallet) return
+      console.log("[Swap] handleExecuteSwap called", { 
+        hasQuote: !!swapQuote, 
+        hasFromToken: !!swapFromToken, 
+        hasToToken: !!swapToToken, 
+        hasWallet: !!wallet,
+        activeWallet 
+      })
+      if (!swapQuote || !swapFromToken || !swapToToken || !wallet) {
+        console.log("[Swap] Early return - missing requirements")
+        return
+      }
+      
+      console.log("[Swap] Proceeding with swap execution")
       
       setSwapExecuting(true)
       setSwapResult(null)
       
       try {
-        // For vault wallet, use security verification modal
+        // For vault wallet, show coming soon message
         if (activeWallet === "vault") {
-          const verified = await runSecurityVerification(
-            {
-              type: 'swap',
-              amount: swapAmount,
-              token: swapFromToken.symbol,
-              toToken: swapToToken.symbol
-            },
-            async () => {
-              // Build and execute swap after security verification
-              const swapTx = await buildSwapTransaction({
-                quote: swapQuote,
-                userPublicKey: wallet.publicKey.toBase58(),
-                priorityLevel: swapPriorityLevel,
-                dynamicComputeUnitLimit: true,
-                wrapAndUnwrapSol: true,
-                feeAccount: getSwapFeeAccount(swapFromToken.mint, swapToToken.mint),
-              })
-              
-              const result = await executeSwap(swapTx, wallet, connection)
-              setSwapResult(result)
-              
-              if (!result.success) {
-                throw new Error(result.error || 'Swap failed')
-              }
-            }
-          )
-          
-          if (verified) {
-            // Refresh balances after successful swap
-            setTimeout(async () => {
-              if (wallet) {
-                const newBalance = await connection.getBalance(wallet.publicKey)
-                setBalance(newBalance / 1e9)
-              }
-            }, 2000)
-          }
+          setSwapResult({
+            success: false,
+            error: "Vault Swap Coming Soon",
+            errorType: "unknown",
+          })
+          setSwapExecuting(false)
+          return
         } else {
-          // Master wallet - use simple confirmation modal (no security layers)
+          // Master wallet - use Jupiter Ultra API with fallback to Legacy
+          console.log("[Swap] Setting simpleTxModal for master wallet (Ultra API with fallback)")
           setSimpleTxModal({
             show: true,
             type: 'swap',
@@ -13251,19 +13248,33 @@ function IndexPopup() {
             toToken: swapToToken.symbol,
             status: 'confirm',
             onConfirm: async () => {
+              console.log("[Swap] onConfirm called - starting swap with fallback")
               setSimpleTxModal(prev => ({ ...prev, status: 'processing' }))
               
               try {
-                const swapTx = await buildSwapTransaction({
-                  quote: swapQuote,
-                  userPublicKey: wallet.publicKey.toBase58(),
-                  priorityLevel: swapPriorityLevel,
-                  dynamicComputeUnitLimit: true,
-                  wrapAndUnwrapSol: true,
-                  feeAccount: getSwapFeeAccount(swapFromToken.mint, swapToToken.mint),
-                })
+                // Calculate amount in smallest unit
+                const fromDecimals = swapFromToken.decimals ?? 9
+                const amountInSmallestUnit = Math.floor(parseFloat(swapAmount) * Math.pow(10, fromDecimals)).toString()
                 
-                const result = await executeSwap(swapTx, wallet, connection)
+                console.log("[Swap] Using Jupiter swap with Ultra + Legacy fallback")
+                console.log("[Swap] Amount:", amountInSmallestUnit, "From:", swapFromToken.symbol, "To:", swapToToken.symbol)
+                
+                // Use the fallback function - tries Ultra first, then Legacy
+                // This provides maximum reliability
+                const result = await executeSwapWithFallback(
+                  {
+                    inputMint: swapFromToken.mint,
+                    outputMint: swapToToken.mint,
+                    amount: amountInSmallestUnit,
+                    taker: wallet.publicKey.toBase58(),
+                    // Pass user's slippage preference for fallback
+                    slippageBps: swapSlippage,
+                  },
+                  wallet,
+                  connection
+                )
+                
+                console.log("[Swap] Final swap result:", result)
                 setSwapResult(result)
                 
                 if (result.success) {
@@ -13285,19 +13296,51 @@ function IndexPopup() {
                   setSimpleTxModal(prev => ({ ...prev, status: 'error', error: result.error }))
                 }
               } catch (e: any) {
-                setSimpleTxModal(prev => ({ ...prev, status: 'error', error: e.message }))
+                console.error("[Swap] Swap error:", e)
+                setSimpleTxModal(prev => ({ ...prev, status: 'error', error: e.message || "Swap failed. Please try again." }))
               }
             }
           })
           setSwapExecuting(false)
           return // Early return - the modal handles execution
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error('Swap execution error:', error)
-        setSwapResult({
-          success: false,
-          error: getSwapErrorMessage(error),
-        })
+        
+        // Detect insufficient master wallet funds error
+        const errorMessage = error?.message || error?.toString() || ''
+        const insufficientMatch = errorMessage.match(/insufficient lamports (\d+), need (\d+)/)
+        
+        if (insufficientMatch) {
+          const currentLamports = parseInt(insufficientMatch[1])
+          const neededLamports = parseInt(insufficientMatch[2])
+          setSwapResult({
+            success: false,
+            error: 'Insufficient funds in master wallet',
+            errorType: 'insufficient_master_funds',
+            currentAmount: currentLamports / 1e9,
+            neededAmount: neededLamports / 1e9,
+          })
+        } else if (errorMessage.includes('InvalidDestination') || errorMessage.includes('0x1789') || errorMessage.includes('InvalidTokenAccount')) {
+          // Stale route/quote error - the AMM pool state has changed
+          setSwapResult({
+            success: false,
+            error: 'Swap route expired. The market moved during execution. Please try again with a smaller amount or higher slippage.',
+            errorType: 'stale_route',
+          })
+        } else if (errorMessage.includes('SlippageToleranceExceeded') || errorMessage.includes('6001')) {
+          setSwapResult({
+            success: false,
+            error: 'Price moved beyond your slippage tolerance. Please try again with higher slippage.',
+            errorType: 'slippage',
+          })
+        } else {
+          setSwapResult({
+            success: false,
+            error: getSwapErrorMessage(error),
+            errorType: 'unknown',
+          })
+        }
       }
       
       setSwapExecuting(false)
@@ -13664,6 +13707,404 @@ function IndexPopup() {
 
     // Swap Result Screen (Success/Error)
     if (swapResult) {
+      // Special UI for insufficient master wallet funds
+      if (swapResult.errorType === 'insufficient_master_funds') {
+        const shortAddress = wallet ? `${wallet.publicKey.toBase58().slice(0, 6)}...${wallet.publicKey.toBase58().slice(-4)}` : ''
+        const neededSol = swapResult.neededAmount ? (swapResult.neededAmount + 0.005).toFixed(4) : '0.02'
+        
+        return (
+          <div style={containerStyle}>
+            <div style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+              textAlign: 'center'
+            }}>
+              {/* Warning Icon with Glow */}
+              <div style={{
+                width: 88,
+                height: 88,
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.2) 0%, rgba(245, 158, 11, 0.1) 100%)',
+                boxShadow: '0 0 40px rgba(251, 191, 36, 0.15)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 24,
+                position: 'relative'
+              }}>
+                <div style={{
+                  position: 'absolute',
+                  inset: -2,
+                  borderRadius: '50%',
+                  background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.3), rgba(245, 158, 11, 0.1))',
+                  opacity: 0.5,
+                  filter: 'blur(8px)'
+                }} />
+                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ position: 'relative', zIndex: 1 }}>
+                  <path d="M12 9v4"/>
+                  <path d="M12 17h.01"/>
+                  <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                </svg>
+              </div>
+              
+              <h2 style={{ 
+                margin: '0 0 8px', 
+                fontSize: 22, 
+                fontWeight: 700, 
+                color: '#fbbf24',
+                letterSpacing: '-0.02em'
+              }}>
+                Master Wallet Needs Funds
+              </h2>
+              
+              <p style={{ 
+                margin: '0 0 24px', 
+                fontSize: 14, 
+                color: 'rgba(255, 255, 255, 0.5)',
+                maxWidth: 280,
+                lineHeight: 1.5
+              }}>
+                Your master wallet needs SOL to pay for creating the swap proposal on Squads multisig.
+              </p>
+              
+              {/* Info Card */}
+              <div style={{
+                width: '100%',
+                maxWidth: 300,
+                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.08) 0%, rgba(245, 158, 11, 0.03) 100%)',
+                border: '1px solid rgba(251, 191, 36, 0.2)',
+                borderRadius: 16,
+                padding: 20,
+                marginBottom: 20
+              }}>
+                <div style={{ 
+                  display: 'flex', 
+                  justifyContent: 'space-between', 
+                  alignItems: 'center',
+                  marginBottom: 16,
+                  paddingBottom: 16,
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+                }}>
+                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Master Wallet</span>
+                  <span style={{ 
+                    fontSize: 13, 
+                    color: 'rgba(255, 255, 255, 0.8)',
+                    fontFamily: 'monospace',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    padding: '4px 8px',
+                    borderRadius: 6
+                  }}>
+                    {shortAddress}
+                  </span>
+                </div>
+                
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Current Balance</span>
+                  <span style={{ fontSize: 14, color: '#ef4444', fontWeight: 600 }}>
+                    {swapResult.currentAmount?.toFixed(6) || '0'} SOL
+                  </span>
+                </div>
+                
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Recommended</span>
+                  <span style={{ fontSize: 14, color: '#22c55e', fontWeight: 600 }}>
+                    ~{neededSol} SOL
+                  </span>
+                </div>
+              </div>
+              
+              {/* Explanation */}
+              <div style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                padding: 14,
+                background: 'rgba(255, 255, 255, 0.03)',
+                borderRadius: 12,
+                maxWidth: 300,
+                textAlign: 'left'
+              }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2" style={{ flexShrink: 0, marginTop: 1 }}>
+                  <circle cx="12" cy="12" r="10"/>
+                  <path d="M12 16v-4"/>
+                  <path d="M12 8h.01"/>
+                </svg>
+                <p style={{ margin: 0, fontSize: 12, color: 'rgba(255, 255, 255, 0.4)', lineHeight: 1.5 }}>
+                  The master wallet pays network fees for Squads proposals. Your vault funds remain secure and untouched until the swap executes.
+                </p>
+              </div>
+              
+              {/* Copy Address Button */}
+              <button
+                onClick={() => {
+                  if (wallet) {
+                    navigator.clipboard.writeText(wallet.publicKey.toBase58())
+                    // Could add a toast notification here
+                  }
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '12px 20px',
+                  marginTop: 20,
+                  background: 'rgba(251, 191, 36, 0.1)',
+                  border: '1px solid rgba(251, 191, 36, 0.3)',
+                  borderRadius: 12,
+                  color: '#fbbf24',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease'
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                  <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+                </svg>
+                Copy Master Wallet Address
+              </button>
+            </div>
+            
+            <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+              <button
+                onClick={() => { resetSwap(); setView("main"); }}
+                style={{
+                  width: '100%',
+                  padding: '16px',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 14,
+                  color: 'rgba(255, 255, 255, 0.9)',
+                  fontSize: 16,
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )
+      }
+      
+      // Success UI
+      if (swapResult.success) {
+        return (
+          <div style={containerStyle}>
+            <div style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+              textAlign: 'center'
+            }}>
+              {/* Success Icon with Animated Glow */}
+              <div style={{
+                width: 100,
+                height: 100,
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)',
+                boxShadow: '0 0 60px rgba(34, 197, 94, 0.2), 0 0 100px rgba(34, 197, 94, 0.1)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 28,
+                position: 'relative'
+              }}>
+                <div style={{
+                  position: 'absolute',
+                  inset: -3,
+                  borderRadius: '50%',
+                  background: 'conic-gradient(from 0deg, rgba(34, 197, 94, 0.4), rgba(16, 185, 129, 0.1), rgba(34, 197, 94, 0.4))',
+                  opacity: 0.6,
+                  filter: 'blur(10px)',
+                  animation: 'spin 3s linear infinite'
+                }} />
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ position: 'relative', zIndex: 1 }}>
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              </div>
+              
+              <h2 style={{ 
+                margin: '0 0 8px', 
+                fontSize: 26, 
+                fontWeight: 700, 
+                background: 'linear-gradient(135deg, #22c55e, #10b981)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                letterSpacing: '-0.02em'
+              }}>
+                Swap Successful!
+              </h2>
+              
+              {swapFromToken && swapToToken && (
+                <>
+                  <p style={{ 
+                    margin: '0 0 24px', 
+                    fontSize: 15, 
+                    color: 'rgba(255, 255, 255, 0.5)'
+                  }}>
+                    Your tokens have been swapped
+                  </p>
+                  
+                  {/* Swap Summary Card */}
+                  <div style={{
+                    width: '100%',
+                    maxWidth: 300,
+                    background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.06) 0%, rgba(16, 185, 129, 0.02) 100%)',
+                    border: '1px solid rgba(34, 197, 94, 0.15)',
+                    borderRadius: 20,
+                    padding: 20,
+                    marginBottom: 24
+                  }}>
+                    {/* From */}
+                    <div style={{ 
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      gap: 12,
+                      marginBottom: 16
+                    }}>
+                      <div style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: '50%',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden'
+                      }}>
+                        {swapFromToken.logoURI ? (
+                          <img src={swapFromToken.logoURI} alt="" style={{ width: 32, height: 32, borderRadius: '50%' }} />
+                        ) : (
+                          <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255, 255, 255, 0.6)' }}>
+                            {swapFromToken.symbol.charAt(0)}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ flex: 1, textAlign: 'left' }}>
+                        <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 2 }}>From</div>
+                        <div style={{ fontSize: 18, fontWeight: 600, color: '#fff' }}>
+                          {swapAmount} {swapFromToken.symbol}
+                        </div>
+                      </div>
+                    </div>
+                    
+                    {/* Arrow */}
+                    <div style={{ 
+                      display: 'flex', 
+                      justifyContent: 'center',
+                      marginBottom: 16
+                    }}>
+                      <div style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: '50%',
+                        background: 'rgba(34, 197, 94, 0.15)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5">
+                          <path d="M12 5v14"/>
+                          <path d="M19 12l-7 7-7-7"/>
+                        </svg>
+                      </div>
+                    </div>
+                    
+                    {/* To */}
+                    <div style={{ 
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      gap: 12
+                    }}>
+                      <div style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: '50%',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden'
+                      }}>
+                        {swapToToken.logoURI ? (
+                          <img src={swapToToken.logoURI} alt="" style={{ width: 32, height: 32, borderRadius: '50%' }} />
+                        ) : (
+                          <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255, 255, 255, 0.6)' }}>
+                            {swapToToken.symbol.charAt(0)}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ flex: 1, textAlign: 'left' }}>
+                        <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 2 }}>To</div>
+                        <div style={{ fontSize: 18, fontWeight: 600, color: '#22c55e' }}>
+                          ~{getOutputAmount()} {swapToToken.symbol}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+              
+              {swapResult.signature && (
+                <button
+                  onClick={() => window.open(`https://solscan.io/tx/${swapResult.signature}`, '_blank')}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '12px 20px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 12,
+                    color: 'rgba(255, 255, 255, 0.7)',
+                    fontSize: 14,
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease'
+                  }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/>
+                    <polyline points="15 3 21 3 21 9"/>
+                    <line x1="10" y1="14" x2="21" y2="3"/>
+                  </svg>
+                  View on Solscan
+                </button>
+              )}
+            </div>
+            
+            <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+              <button
+                onClick={() => { resetSwap(); setView("main"); }}
+                style={{
+                  width: '100%',
+                  padding: '16px',
+                  background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.9), rgba(16, 185, 129, 0.9))',
+                  border: 'none',
+                  borderRadius: 14,
+                  color: '#fff',
+                  fontSize: 16,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 20px rgba(34, 197, 94, 0.3)'
+                }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        )
+      }
+      
+      // Generic Error UI
       return (
         <div style={containerStyle}>
           <div style={{
@@ -13675,85 +14116,73 @@ function IndexPopup() {
             padding: 24,
             textAlign: 'center'
           }}>
-            {/* Status Icon */}
+            {/* Error Icon */}
             <div style={{
-              width: 80,
-              height: 80,
+              width: 88,
+              height: 88,
               borderRadius: '50%',
-              background: swapResult.success 
-                ? 'rgba(34, 197, 94, 0.15)' 
-                : 'rgba(239, 68, 68, 0.15)',
+              background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(220, 38, 38, 0.1) 100%)',
+              boxShadow: '0 0 40px rgba(239, 68, 68, 0.15)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              marginBottom: 24
+              marginBottom: 24,
+              position: 'relative'
             }}>
-              {swapResult.success ? (
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12"/>
-                </svg>
-              ) : (
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18"/>
-                  <line x1="6" y1="6" x2="18" y2="18"/>
-                </svg>
-              )}
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="15" y1="9" x2="9" y2="15"/>
+                <line x1="9" y1="9" x2="15" y2="15"/>
+              </svg>
             </div>
             
             <h2 style={{ 
               margin: '0 0 8px', 
               fontSize: 22, 
               fontWeight: 700, 
-              color: swapResult.success ? '#22c55e' : '#ef4444' 
+              color: '#ef4444',
+              letterSpacing: '-0.02em'
             }}>
-              {swapResult.success ? 'Swap Successful!' : 'Swap Failed'}
+              Swap Failed
             </h2>
-            
-            {swapResult.success && swapFromToken && swapToToken && (
-              <p style={{ margin: '0 0 16px', fontSize: 14, color: 'rgba(255, 255, 255, 0.6)' }}>
-                Swapped {swapAmount} {swapFromToken.symbol} for ~{getOutputAmount()} {swapToToken.symbol}
-              </p>
-            )}
             
             {swapResult.error && (
               <p style={{ 
-                margin: '0 0 16px', 
+                margin: '0 0 24px', 
                 fontSize: 14, 
-                color: 'rgba(255, 255, 255, 0.6)',
-                padding: '12px 16px',
-                background: 'rgba(239, 68, 68, 0.1)',
-                borderRadius: 12,
-                maxWidth: 280
+                color: 'rgba(255, 255, 255, 0.5)',
+                padding: '14px 18px',
+                background: 'rgba(239, 68, 68, 0.08)',
+                border: '1px solid rgba(239, 68, 68, 0.15)',
+                borderRadius: 14,
+                maxWidth: 300,
+                lineHeight: 1.5
               }}>
                 {swapResult.error}
               </p>
             )}
             
-            {swapResult.signature && (
-              <button
-                onClick={() => window.open(`https://orb.helius.dev/tx/${swapResult.signature}`, '_blank')}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 16px',
-                  background: 'rgba(255, 255, 255, 0.05)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                  borderRadius: 10,
-                  color: 'rgba(255, 255, 255, 0.7)',
-                  fontSize: 13,
-                  cursor: 'pointer',
-                  marginBottom: 24
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/>
-                  <polyline points="15 3 21 3 21 9"/>
-                  <line x1="10" y1="14" x2="21" y2="3"/>
-                </svg>
-                View Transaction
-              </button>
-            )}
+            <button
+              onClick={() => { setSwapResult(null); }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '12px 24px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: 12,
+                color: 'rgba(255, 255, 255, 0.7)',
+                fontSize: 14,
+                cursor: 'pointer'
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M1 4v6h6"/>
+                <path d="M3.51 15a9 9 0 102.13-9.36L1 10"/>
+              </svg>
+              Try Again
+            </button>
           </div>
           
           <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
@@ -13762,16 +14191,16 @@ function IndexPopup() {
               style={{
                 width: '100%',
                 padding: '16px',
-                background: 'rgba(255, 255, 255, 0.9)',
-                border: 'none',
+                background: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
                 borderRadius: 14,
-                color: '#000',
+                color: 'rgba(255, 255, 255, 0.9)',
                 fontSize: 16,
                 fontWeight: 600,
                 cursor: 'pointer'
               }}
             >
-              Done
+              Close
             </button>
           </div>
         </div>
@@ -14908,6 +15337,234 @@ function IndexPopup() {
             Powered by Jupiter · Slippage: {getSlippageDisplay()}
           </p>
         </div>
+
+        {/* Simple Transaction Modal (Master Wallet - No Security Layers) */}
+        {simpleTxModal.show && (
+          <>
+            <style>
+              {`
+                @keyframes simpleTxFadeIn {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
+                @keyframes simpleTxSlideUp {
+                  from { transform: translateY(20px); opacity: 0; }
+                  to { transform: translateY(0); opacity: 1; }
+                }
+                @keyframes simpleTxSpin {
+                  from { transform: rotate(0deg); }
+                  to { transform: rotate(360deg); }
+                }
+                @keyframes simpleTxSuccessPop {
+                  0% { transform: scale(0); }
+                  50% { transform: scale(1.2); }
+                  100% { transform: scale(1); }
+                }
+              `}
+            </style>
+            <div style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.85)',
+              backdropFilter: 'blur(10px)',
+              zIndex: 10000,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+              animation: 'simpleTxFadeIn 0.3s ease-out'
+            }}>
+              {/* Warning Banner - Not Protected */}
+              <div style={{
+                background: 'linear-gradient(90deg, rgba(245, 158, 11, 0.15), rgba(239, 68, 68, 0.15))',
+                border: '1px solid rgba(245, 158, 11, 0.3)',
+                borderRadius: 12,
+                padding: '10px 16px',
+                marginBottom: 24,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                animation: 'simpleTxSlideUp 0.3s ease-out'
+              }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+                  <line x1="12" y1="9" x2="12" y2="13"/>
+                  <line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
+                <span style={{ fontSize: 12, color: '#f59e0b', fontWeight: 500 }}>
+                  Master Wallet - Not Protected by ARGUS
+                </span>
+              </div>
+
+              {/* Main Content */}
+              <div style={{
+                background: 'rgba(20, 20, 20, 0.95)',
+                borderRadius: 24,
+                padding: 24,
+                width: '100%',
+                maxWidth: 320,
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                animation: 'simpleTxSlideUp 0.3s ease-out 0.1s both'
+              }}>
+                {/* Status Icon */}
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 20 }}>
+                  {simpleTxModal.status === 'confirm' && (
+                    <div style={{
+                      width: 64, height: 64, borderRadius: '50%',
+                      background: 'rgba(59, 130, 246, 0.1)',
+                      border: '2px solid rgba(59, 130, 246, 0.3)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center'
+                    }}>
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2">
+                        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                      </svg>
+                    </div>
+                  )}
+                  {simpleTxModal.status === 'processing' && (
+                    <div style={{
+                      width: 64, height: 64, borderRadius: '50%',
+                      border: '3px solid rgba(59, 130, 246, 0.2)',
+                      borderTopColor: '#3b82f6',
+                      animation: 'simpleTxSpin 1s linear infinite'
+                    }} />
+                  )}
+                  {simpleTxModal.status === 'success' && (
+                    <div style={{
+                      width: 64, height: 64, borderRadius: '50%',
+                      background: 'rgba(16, 185, 129, 0.1)',
+                      border: '2px solid #10b981',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      animation: 'simpleTxSuccessPop 0.4s ease-out'
+                    }}>
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="3">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                    </div>
+                  )}
+                  {simpleTxModal.status === 'error' && (
+                    <div style={{
+                      width: 64, height: 64, borderRadius: '50%',
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '2px solid #ef4444',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center'
+                    }}>
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2">
+                        <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                      </svg>
+                    </div>
+                  )}
+                </div>
+
+                {/* Title */}
+                <div style={{ textAlign: 'center', marginBottom: 20 }}>
+                  <div style={{ fontSize: 18, fontWeight: 600, color: '#fff', marginBottom: 4 }}>
+                    {simpleTxModal.status === 'confirm' && 'Confirm Swap'}
+                    {simpleTxModal.status === 'processing' && 'Processing...'}
+                    {simpleTxModal.status === 'success' && 'Swap Complete!'}
+                    {simpleTxModal.status === 'error' && 'Swap Failed'}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>
+                    {simpleTxModal.status === 'confirm' && 'Review the details below'}
+                    {simpleTxModal.status === 'processing' && 'Please wait...'}
+                    {simpleTxModal.status === 'success' && 'Your swap was successful'}
+                    {simpleTxModal.status === 'error' && (simpleTxModal.error || 'Something went wrong')}
+                  </div>
+                </div>
+
+                {/* Transaction Details */}
+                <div style={{
+                  background: 'rgba(0, 0, 0, 0.3)',
+                  borderRadius: 12,
+                  padding: 16,
+                  marginBottom: 20
+                }}>
+                  <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: 8 }}>
+                    SWAPPING
+                  </div>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                    {simpleTxModal.amount}
+                    <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>{simpleTxModal.token}</span>
+                    <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.3)', margin: '0 2px' }}>→</span>
+                    <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>{simpleTxModal.toToken}</span>
+                  </div>
+                </div>
+
+                {/* Action Buttons */}
+                {simpleTxModal.status === 'confirm' && (
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button
+                      onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
+                      style={{
+                        flex: 1, padding: '14px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                        borderRadius: 12, color: 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 14, fontWeight: 500, cursor: 'pointer'
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => simpleTxModal.onConfirm()}
+                      style={{
+                        flex: 1, padding: '14px',
+                        background: '#3b82f6', border: 'none',
+                        borderRadius: 12, color: '#fff',
+                        fontSize: 14, fontWeight: 600, cursor: 'pointer'
+                      }}
+                    >
+                      Confirm
+                    </button>
+                  </div>
+                )}
+                {simpleTxModal.status === 'success' && (
+                  <button
+                    onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
+                    style={{
+                      width: '100%', padding: '14px',
+                      background: '#10b981', border: 'none',
+                      borderRadius: 12, color: '#fff',
+                      fontSize: 14, fontWeight: 600, cursor: 'pointer'
+                    }}
+                  >
+                    Done
+                  </button>
+                )}
+                {simpleTxModal.status === 'error' && (
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button
+                      onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
+                      style={{
+                        flex: 1, padding: '14px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                        borderRadius: 12, color: 'rgba(255, 255, 255, 0.7)',
+                        fontSize: 14, fontWeight: 500, cursor: 'pointer'
+                      }}
+                    >
+                      Close
+                    </button>
+                    <button
+                      onClick={() => setSimpleTxModal(prev => ({ ...prev, status: 'confirm' }))}
+                      style={{
+                        flex: 1, padding: '14px',
+                        background: '#ef4444', border: 'none',
+                        borderRadius: 12, color: '#fff',
+                        fontSize: 14, fontWeight: 600, cursor: 'pointer'
+                      }}
+                    >
+                      Try Again
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
     )
   }

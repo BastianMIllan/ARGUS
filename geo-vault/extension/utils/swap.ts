@@ -6,12 +6,15 @@
  * - Error-handled gracefully
  * - Transparently reported to users
  * 
- * Jupiter API Documentation: https://dev.jup.ag/api-reference/swap
+ * Uses Jupiter Ultra API for best execution (handles slippage, MEV protection, etc.)
+ * Falls back to Legacy API for vault swaps requiring custom instructions
+ * 
+ * Jupiter API Documentation: https://dev.jup.ag/docs/ultra
  * 
  * NOTE: All Jupiter API calls are proxied through ARGUS backend to keep API key secure
  */
 
-import { Connection, VersionedTransaction, Keypair, PublicKey } from "@solana/web3.js"
+import { Connection, VersionedTransaction, Keypair, PublicKey, TransactionMessage, AddressLookupTableAccount } from "@solana/web3.js"
 import bs58 from "bs58"
 import { connection } from "./solana"
 
@@ -21,6 +24,12 @@ import { connection } from "./solana"
 
 // ARGUS API Proxy for Jupiter (keeps API key secure on server)
 const ARGUS_API_URL = "https://argus-api-gpcu.onrender.com"
+
+// Jupiter Ultra API (recommended - simpler, better slippage handling)
+const JUPITER_ULTRA_ORDER_API = `${ARGUS_API_URL}/jupiter/ultra/order`
+const JUPITER_ULTRA_EXECUTE_API = `${ARGUS_API_URL}/jupiter/ultra/execute`
+
+// Jupiter Legacy API (for vault swaps requiring custom instructions)
 const JUPITER_QUOTE_API = `${ARGUS_API_URL}/jupiter/quote`
 const JUPITER_SWAP_API = `${ARGUS_API_URL}/jupiter/swap`
 const JUPITER_TOKEN_API = "https://tokens.jup.ag/token"  // Public, no auth needed
@@ -54,8 +63,8 @@ const MAX_PRICE_IMPACT_WARNING = 1    // 1% - show warning
 const MAX_PRICE_IMPACT_DANGER = 5     // 5% - show danger
 const MAX_PRICE_IMPACT_BLOCK = 15     // 15% - block swap (user can override)
 const MAX_ACCOUNTS_LIMIT = 64         // Jupiter recommendation
-const QUOTE_TIMEOUT_MS = 10_000       // 10 seconds
-const SWAP_TIMEOUT_MS = 60_000        // 60 seconds
+const QUOTE_TIMEOUT_MS = 15_000       // 15 seconds
+const SWAP_TIMEOUT_MS = 90_000        // 90 seconds for full execution
 
 // Token Program IDs
 const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
@@ -196,6 +205,28 @@ export interface SwapTransaction {
   prioritizationFeeLamports: number
 }
 
+// Swap instructions for vault swaps (wrapping in Squads transaction)
+export interface SwapInstructionAccount {
+  pubkey: string
+  isSigner: boolean
+  isWritable: boolean
+}
+
+export interface SwapInstructionData {
+  programId: string
+  accounts: SwapInstructionAccount[]
+  data: string  // Base64 encoded
+}
+
+export interface SwapInstructionsResponse {
+  computeBudgetInstructions: SwapInstructionData[]
+  setupInstructions: SwapInstructionData[]
+  swapInstruction: SwapInstructionData
+  cleanupInstruction?: SwapInstructionData
+  otherInstructions: SwapInstructionData[]
+  addressLookupTableAddresses: string[]
+}
+
 export interface SwapResult {
   success: boolean
   signature?: string
@@ -206,7 +237,441 @@ export interface SwapResult {
 export type PriceImpactLevel = "safe" | "warning" | "danger" | "extreme"
 
 // ============================================================================
-// QUOTE FETCHING
+// JUPITER ULTRA API TYPES (Recommended for most swaps)
+// ============================================================================
+
+export interface UltraSwapOrderParams {
+  inputMint: string
+  outputMint: string
+  amount: string
+  taker: string           // The wallet performing the swap
+  slippageBps?: number    // Optional, Ultra has RTSE (Real Time Slippage Estimator)
+}
+
+export interface UltraSwapOrder {
+  requestId: string       // Required for execute
+  transaction: string     // Base64 encoded unsigned transaction
+  inputMint: string
+  outputMint: string
+  inAmount: string
+  outAmount: string
+  otherAmountThreshold: string
+  slippageBps: number
+  priceImpactPct: string
+  priceImpact?: number
+  routePlan: SwapRoute[]
+  platformFee?: {
+    amount: string
+    feeBps: number
+  }
+  prioritizationFeeLamports: number
+  signatureFeeLamports: number
+  rentFeeLamports: number
+  gasless: boolean
+  router: string
+  errorCode?: number
+  errorMessage?: string
+}
+
+export interface UltraExecuteResult {
+  signature: string
+  status: 'Success' | 'Failed' | 'Pending'
+  slot?: number
+  error?: string
+  inputAmountResult?: string
+  outputAmountResult?: string
+}
+
+// ============================================================================
+// JUPITER ULTRA API FUNCTIONS (Best for master wallet swaps)
+// ============================================================================
+
+/**
+ * Get a swap order from Jupiter Ultra API
+ * Ultra handles slippage automatically with RTSE (Real Time Slippage Estimator)
+ * and includes MEV protection and optimized transaction landing
+ * 
+ * @param params - Ultra swap order parameters
+ * @returns UltraSwapOrder with transaction ready to sign
+ */
+export async function getUltraSwapOrder(params: UltraSwapOrderParams): Promise<UltraSwapOrder> {
+  const { inputMint, outputMint, amount, taker, slippageBps } = params
+
+  // Validate inputs
+  if (!inputMint || !outputMint) {
+    throw new SwapError("Invalid token mints", "INVALID_MINTS")
+  }
+  
+  if (!amount || BigInt(amount) <= 0n) {
+    throw new SwapError("Invalid amount", "INVALID_AMOUNT")
+  }
+
+  if (inputMint === outputMint) {
+    throw new SwapError("Cannot swap token to itself", "SAME_TOKEN")
+  }
+
+  if (!taker) {
+    throw new SwapError("Taker wallet address required", "MISSING_TAKER")
+  }
+
+  // Build query parameters for Ultra API
+  const queryParams = new URLSearchParams({
+    inputMint,
+    outputMint,
+    amount,
+    taker,
+  })
+
+  // Only add slippage if explicitly set - Ultra has RTSE by default
+  if (slippageBps !== undefined) {
+    queryParams.set("slippageBps", slippageBps.toString())
+  }
+
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), QUOTE_TIMEOUT_MS)
+
+  try {
+    console.log("[Ultra] Getting swap order:", { inputMint, outputMint, amount, taker })
+    
+    const response = await fetch(`${JUPITER_ULTRA_ORDER_API}?${queryParams}`, {
+      signal: controller.signal,
+      headers: { "Accept": "application/json" }
+    })
+
+    clearTimeout(timeoutId)
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}))
+      console.error("[Ultra] Order failed:", errorData)
+      throw new SwapError(
+        errorData.error || errorData.errorMessage || `Order failed: ${response.status}`,
+        "ORDER_FAILED",
+        response.status
+      )
+    }
+
+    const data = await response.json()
+    console.log("[Ultra] Order received:", { 
+      outAmount: data.outAmount, 
+      slippageBps: data.slippageBps,
+      router: data.router,
+      hasTransaction: !!data.transaction
+    })
+
+    // Check for errors in the response
+    if (data.errorCode || data.errorMessage) {
+      throw new SwapError(
+        data.errorMessage || `Order error: ${data.errorCode}`,
+        data.errorCode === 1 ? "INSUFFICIENT_FUNDS" : "ORDER_ERROR"
+      )
+    }
+
+    if (!data.transaction) {
+      throw new SwapError("No transaction returned from Ultra API", "NO_TRANSACTION")
+    }
+
+    // Parse route plan
+    const routePlan: SwapRoute[] = (data.routePlan || []).map((route: any) => ({
+      ammKey: route.swapInfo?.ammKey || "",
+      label: route.swapInfo?.label || "Unknown",
+      inputMint: route.swapInfo?.inputMint || "",
+      outputMint: route.swapInfo?.outputMint || "",
+      inAmount: route.swapInfo?.inAmount || "0",
+      outAmount: route.swapInfo?.outAmount || "0",
+      feeAmount: route.swapInfo?.feeAmount || "0",
+      feeMint: route.swapInfo?.feeMint || "",
+      percent: route.percent || 100,
+    }))
+
+    return {
+      requestId: data.requestId,
+      transaction: data.transaction,
+      inputMint: data.inputMint,
+      outputMint: data.outputMint,
+      inAmount: data.inAmount,
+      outAmount: data.outAmount,
+      otherAmountThreshold: data.otherAmountThreshold,
+      slippageBps: data.slippageBps,
+      priceImpactPct: data.priceImpactPct || "0",
+      priceImpact: data.priceImpact,
+      routePlan,
+      platformFee: data.platformFee,
+      prioritizationFeeLamports: data.prioritizationFeeLamports || 0,
+      signatureFeeLamports: data.signatureFeeLamports || 0,
+      rentFeeLamports: data.rentFeeLamports || 0,
+      gasless: data.gasless || false,
+      router: data.router || "iris",
+    }
+
+  } catch (error) {
+    clearTimeout(timeoutId)
+    
+    if (error instanceof SwapError) throw error
+    
+    if (error instanceof Error) {
+      if (error.name === "AbortError") {
+        throw new SwapError("Order request timed out", "TIMEOUT")
+      }
+      throw new SwapError(error.message, "NETWORK_ERROR")
+    }
+    
+    throw new SwapError("Unknown error getting swap order", "UNKNOWN")
+  }
+}
+
+/**
+ * Execute a signed Ultra swap transaction
+ * Uses Jupiter's optimized transaction sending engine for better landing rates
+ * 
+ * @param order - The Ultra swap order
+ * @param signedTransaction - The base64 encoded SIGNED transaction
+ * @returns UltraExecuteResult with execution status
+ */
+export async function executeUltraSwap(
+  order: UltraSwapOrder,
+  signedTransaction: string
+): Promise<UltraExecuteResult> {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), SWAP_TIMEOUT_MS)
+
+  try {
+    console.log("[Ultra] Executing swap with requestId:", order.requestId)
+    
+    const response = await fetch(JUPITER_ULTRA_EXECUTE_API, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify({
+        signedTransaction,
+        requestId: order.requestId,
+      }),
+      signal: controller.signal,
+    })
+
+    clearTimeout(timeoutId)
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}))
+      console.error("[Ultra] Execute failed:", errorData)
+      throw new SwapError(
+        errorData.error || `Execute failed: ${response.status}`,
+        "EXECUTE_FAILED",
+        response.status
+      )
+    }
+
+    const data = await response.json()
+    console.log("[Ultra] Execute result:", data)
+
+    return {
+      signature: data.signature,
+      status: data.status || 'Pending',
+      slot: data.slot,
+      error: data.error,
+      inputAmountResult: data.inputAmountResult,
+      outputAmountResult: data.outputAmountResult,
+    }
+
+  } catch (error) {
+    clearTimeout(timeoutId)
+    
+    if (error instanceof SwapError) throw error
+    
+    if (error instanceof Error) {
+      if (error.name === "AbortError") {
+        throw new SwapError("Execute request timed out", "TIMEOUT")
+      }
+      throw new SwapError(error.message, "NETWORK_ERROR")
+    }
+    
+    throw new SwapError("Unknown error executing swap", "UNKNOWN")
+  }
+}
+
+/**
+ * Full Ultra swap flow - get order, sign, and execute
+ * This is the recommended method for master wallet swaps
+ * 
+ * @param params - Ultra swap parameters
+ * @param signer - The wallet keypair to sign with
+ * @returns SwapResult with signature or error
+ */
+export async function executeUltraSwapFull(
+  params: UltraSwapOrderParams,
+  signer: Keypair
+): Promise<SwapResult> {
+  try {
+    // Step 1: Get swap order from Ultra API
+    console.log("[Ultra] Starting full swap flow")
+    const order = await getUltraSwapOrder(params)
+    
+    // Step 2: Deserialize and sign the transaction
+    const transactionBuffer = Buffer.from(order.transaction, "base64")
+    const transaction = VersionedTransaction.deserialize(new Uint8Array(transactionBuffer))
+    transaction.sign([signer])
+    
+    // Step 3: Get signed transaction as base64
+    const signedTransaction = Buffer.from(transaction.serialize()).toString("base64")
+    
+    // Step 4: Execute via Ultra API (uses their optimized sending engine)
+    const result = await executeUltraSwap(order, signedTransaction)
+    
+    if (result.status === 'Failed') {
+      return {
+        success: false,
+        signature: result.signature,
+        error: result.error || "Swap execution failed",
+        errorCode: "ULTRA_FAILED",
+      }
+    }
+    
+    return {
+      success: true,
+      signature: result.signature,
+    }
+    
+  } catch (error) {
+    console.error("[Ultra] Full swap error:", error)
+    
+    if (error instanceof SwapError) {
+      // Map specific error codes
+      if (error.code === "INSUFFICIENT_FUNDS") {
+        return {
+          success: false,
+          error: "Insufficient funds for this swap",
+          errorCode: "INSUFFICIENT_FUNDS",
+        }
+      }
+      return {
+        success: false,
+        error: error.message,
+        errorCode: error.code,
+      }
+    }
+    
+    if (error instanceof Error) {
+      return {
+        success: false,
+        error: error.message,
+        errorCode: "EXECUTION_ERROR",
+      }
+    }
+    
+    return {
+      success: false,
+      error: "Unknown error during swap",
+      errorCode: "UNKNOWN",
+    }
+  }
+}
+
+/**
+ * Execute swap with automatic fallback - tries Ultra first, then Legacy
+ * This provides the best reliability for user swaps
+ * 
+ * @param params - Swap parameters
+ * @param signer - The wallet keypair to sign with
+ * @param conn - Optional connection for legacy fallback
+ * @returns SwapResult with signature or error
+ */
+export async function executeSwapWithFallback(
+  params: {
+    inputMint: string
+    outputMint: string
+    amount: string
+    taker: string
+    slippageBps?: number
+  },
+  signer: Keypair,
+  conn: Connection = connection
+): Promise<SwapResult> {
+  console.log("[Swap] Starting swap with fallback mechanism")
+  
+  // Try Ultra API first (best execution, handles everything automatically)
+  try {
+    console.log("[Swap] Attempting Ultra API swap...")
+    const ultraResult = await executeUltraSwapFull(
+      {
+        inputMint: params.inputMint,
+        outputMint: params.outputMint,
+        amount: params.amount,
+        taker: params.taker,
+        slippageBps: params.slippageBps,
+      },
+      signer
+    )
+    
+    if (ultraResult.success) {
+      console.log("[Swap] Ultra API swap succeeded:", ultraResult.signature)
+      return ultraResult
+    }
+    
+    // Ultra failed but returned a result - check if we should fallback
+    console.log("[Swap] Ultra API returned failure, attempting legacy fallback...")
+  } catch (ultraError) {
+    console.warn("[Swap] Ultra API error, falling back to legacy:", ultraError)
+  }
+  
+  // Fallback to Legacy API with direct send
+  try {
+    console.log("[Swap] Using Legacy API with high slippage and direct routes...")
+    
+    // Get fresh quote with higher slippage for reliability
+    const effectiveSlippage = Math.max(params.slippageBps || 300, 500) // At least 5%
+    
+    const quote = await getSwapQuote({
+      inputMint: params.inputMint,
+      outputMint: params.outputMint,
+      amount: params.amount,
+      slippageBps: effectiveSlippage,
+      onlyDirectRoutes: true,  // More reliable
+      restrictIntermediateTokens: true,
+    })
+    
+    if (!quote) {
+      throw new Error("Failed to get quote")
+    }
+    
+    console.log("[Swap] Legacy quote obtained, building transaction...")
+    
+    // Build transaction with dynamic slippage
+    const swapTx = await buildSwapTransaction({
+      quote,
+      userPublicKey: params.taker,
+      priorityLevel: 'HIGH',
+      dynamicComputeUnitLimit: true,
+      dynamicSlippage: true,
+      maxAutoSlippageBps: 1500,  // Allow up to 15% dynamic
+    })
+    
+    console.log("[Swap] Executing legacy transaction...")
+    const result = await executeSwap(swapTx, signer, conn)
+    
+    if (result.success) {
+      console.log("[Swap] Legacy swap succeeded:", result.signature)
+    } else {
+      console.log("[Swap] Legacy swap failed:", result.error)
+    }
+    
+    return result
+    
+  } catch (legacyError) {
+    console.error("[Swap] Legacy fallback also failed:", legacyError)
+    
+    return {
+      success: false,
+      error: legacyError instanceof Error 
+        ? legacyError.message 
+        : "Swap failed. Please try again with higher slippage.",
+      errorCode: "ALL_METHODS_FAILED",
+    }
+  }
+}
+
+// ============================================================================
+// LEGACY QUOTE FETCHING (for vault swaps and custom flows)
 // ============================================================================
 
 /**
@@ -464,7 +929,120 @@ export async function buildSwapTransaction(params: SwapParams): Promise<SwapTran
 }
 
 // ============================================================================
-// JITO BUNDLE ENDPOINTS
+// SWAP INSTRUCTIONS FOR VAULT SWAPS
+// ============================================================================
+
+/**
+ * Get swap instructions for vault swaps (Squads multisig)
+ * These instructions can be wrapped in a Squads vault transaction
+ * 
+ * @param params - Same as SwapParams but with vaultPda as userPublicKey
+ * @returns SwapInstructionsResponse with individual instructions
+ */
+export async function getSwapInstructions(params: SwapParams & { payer?: string }): Promise<SwapInstructionsResponse> {
+  const {
+    quote,
+    userPublicKey,  // This should be the vaultPda
+    payer,          // This is the master wallet that pays tx fees
+    priorityLevel = "NONE",
+    dynamicComputeUnitLimit = true,
+    wrapAndUnwrapSol = true,
+    feeAccount,
+  } = params
+
+  // Validate inputs
+  if (!quote?._raw) {
+    throw new SwapError("Invalid quote", "INVALID_QUOTE")
+  }
+
+  if (!userPublicKey) {
+    throw new SwapError("User public key (vault PDA) required", "MISSING_PUBKEY")
+  }
+
+  // Build request body - userPublicKey is the vault, payer is master wallet
+  const body: any = {
+    userPublicKey,
+    quoteResponse: quote._raw,
+    wrapAndUnwrapSol,
+    dynamicComputeUnitLimit,
+    skipUserAccountsRpcCalls: false,
+    // Use legacy transaction for Squads compatibility (no address lookup tables)
+    asLegacyTransaction: true,
+  }
+
+  // Add payer if different from userPublicKey (master wallet pays fees)
+  if (payer && payer !== userPublicKey) {
+    body.payer = payer
+  }
+
+  // Add fee account for ARGUS platform fee
+  if (feeAccount) {
+    body.feeAccount = feeAccount
+  }
+
+  // Add priority fee
+  const priority = PRIORITY_LEVELS[priorityLevel]
+  if (priority.level !== "none") {
+    body.prioritizationFeeLamports = priority.maxLamports
+  }
+
+  // Fetch swap instructions
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), QUOTE_TIMEOUT_MS)
+
+  try {
+    const response = await fetch(`${ARGUS_API_URL}/jupiter/swap-instructions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+
+    clearTimeout(timeoutId)
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}))
+      throw new SwapError(
+        errorData.error || `Failed to get swap instructions: ${response.status}`,
+        "INSTRUCTIONS_FAILED",
+        response.status
+      )
+    }
+
+    const data = await response.json()
+
+    if (!data.swapInstruction) {
+      throw new SwapError("No swap instruction returned", "NO_INSTRUCTION")
+    }
+
+    return {
+      computeBudgetInstructions: data.computeBudgetInstructions || [],
+      setupInstructions: data.setupInstructions || [],
+      swapInstruction: data.swapInstruction,
+      cleanupInstruction: data.cleanupInstruction,
+      otherInstructions: data.otherInstructions || [],
+      addressLookupTableAddresses: data.addressLookupTableAddresses || [],
+    }
+
+  } catch (error) {
+    clearTimeout(timeoutId)
+    
+    if (error instanceof SwapError) throw error
+    
+    if (error instanceof Error) {
+      if (error.name === "AbortError") {
+        throw new SwapError("Swap instructions request timed out", "TIMEOUT")
+      }
+      throw new SwapError(error.message, "NETWORK_ERROR")
+    }
+    
+    throw new SwapError("Unknown error getting swap instructions", "UNKNOWN")
+  }
+}
+
 // ============================================================================
 // SWAP EXECUTION
 // ============================================================================

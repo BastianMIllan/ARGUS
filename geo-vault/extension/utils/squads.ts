@@ -1,5 +1,6 @@
 import * as multisig from "@sqds/multisig";
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionMessage, TransactionInstruction, VersionedTransaction, AddressLookupTableAccount } from "@solana/web3.js";
+import type { SwapInstructionsResponse, SwapInstructionData } from "./swap";
 
 const { multisigCreateV2, vaultTransactionCreate, proposalCreate, proposalApprove, vaultTransactionExecute } = multisig.rpc;
 export const { getTransactionPda } = multisig;
@@ -354,6 +355,187 @@ export const createTransferProposal = async (
     }
 };
 
+/**
+ * Convert a Jupiter swap instruction to a Solana TransactionInstruction
+ */
+function convertSwapInstruction(ix: SwapInstructionData): TransactionInstruction {
+    return new TransactionInstruction({
+        programId: new PublicKey(ix.programId),
+        keys: ix.accounts.map(acc => ({
+            pubkey: new PublicKey(acc.pubkey),
+            isSigner: acc.isSigner,
+            isWritable: acc.isWritable
+        })),
+        data: Buffer.from(ix.data, "base64")
+    });
+}
+
+/**
+ * Create a swap proposal for vault token swaps via Jupiter
+ * 
+ * @param connection - Solana connection
+ * @param creator - Keypair that pays for transaction fees and creates the proposal
+ * @param multisigPda - The multisig PDA
+ * @param vaultPda - The vault PDA that holds the tokens
+ * @param swapInstructions - Jupiter swap instructions from getSwapInstructions()
+ * @param transactionIndex - The transaction index (from getNextTransactionIndex)
+ */
+export const createSwapProposal = async (
+    connection: Connection,
+    creator: Keypair,
+    multisigPda: PublicKey,
+    vaultPda: PublicKey,
+    swapInstructions: SwapInstructionsResponse,
+    transactionIndex: bigint
+): Promise<string> => {
+    // 0. SAFETY CHECK: Wait for RPC to index the Multisig
+    console.log("[Squads] Ensuring Multisig is visible to RPC...");
+    let retries = 15;
+    while (retries > 0) {
+        const info = await connection.getAccountInfo(multisigPda, "confirmed");
+        if (info) {
+            console.log("[Squads] Multisig found on RPC.");
+            break;
+        }
+        console.log(`[Squads] Multisig not found yet. Retrying (${retries})...`);
+        await new Promise(r => setTimeout(r, 2000));
+        retries--;
+    }
+
+    // Build all swap instructions
+    const allInstructions: TransactionInstruction[] = [];
+
+    // 1. Add compute budget instructions (priority fees, compute units)
+    if (swapInstructions.computeBudgetInstructions?.length) {
+        console.log(`[Squads] Adding ${swapInstructions.computeBudgetInstructions.length} compute budget instructions`);
+        for (const ix of swapInstructions.computeBudgetInstructions) {
+            allInstructions.push(convertSwapInstruction(ix));
+        }
+    }
+
+    // 2. Add setup instructions (create token accounts, etc)
+    if (swapInstructions.setupInstructions?.length) {
+        console.log(`[Squads] Adding ${swapInstructions.setupInstructions.length} setup instructions`);
+        for (const ix of swapInstructions.setupInstructions) {
+            allInstructions.push(convertSwapInstruction(ix));
+        }
+    }
+
+    // 3. Add the main swap instruction
+    console.log(`[Squads] Adding swap instruction`);
+    allInstructions.push(convertSwapInstruction(swapInstructions.swapInstruction));
+
+    // 4. Add cleanup instruction if present (close WSOL accounts, etc)
+    if (swapInstructions.cleanupInstruction) {
+        console.log(`[Squads] Adding cleanup instruction`);
+        allInstructions.push(convertSwapInstruction(swapInstructions.cleanupInstruction));
+    }
+
+    // 5. Add other instructions if present
+    if (swapInstructions.otherInstructions?.length) {
+        console.log(`[Squads] Adding ${swapInstructions.otherInstructions.length} other instructions`);
+        for (const ix of swapInstructions.otherInstructions) {
+            allInstructions.push(convertSwapInstruction(ix));
+        }
+    }
+
+    console.log(`[Squads] Total instructions for swap: ${allInstructions.length}`);
+
+    // Count ephemeral signers needed (accounts marked as signers but aren't the vault or creator)
+    // These are typically WSOL accounts that Jupiter creates/closes during swaps
+    // NOTE: We exclude the creator (master wallet) since it's not part of the vault transaction
+    let ephemeralSignersNeeded = 0;
+    const seenSigners = new Set<string>();
+    for (const ix of allInstructions) {
+        for (const key of ix.keys) {
+            const pubkeyStr = key.pubkey.toBase58();
+            // Skip if: not a signer, is the vault, is the creator, or already seen
+            if (!key.isSigner) continue;
+            if (key.pubkey.equals(vaultPda)) continue;
+            if (key.pubkey.equals(creator.publicKey)) continue;
+            if (seenSigners.has(pubkeyStr)) continue;
+            
+            seenSigners.add(pubkeyStr);
+            ephemeralSignersNeeded++;
+            console.log(`[Squads] Found ephemeral signer: ${pubkeyStr}`);
+        }
+    }
+    console.log(`[Squads] Ephemeral signers needed: ${ephemeralSignersNeeded}`);
+
+    // Create the transaction message with vault as payer (the vault executes the swap)
+    const transactionMessage = new TransactionMessage({
+        payerKey: vaultPda,
+        recentBlockhash: (await connection.getLatestBlockhash()).blockhash,
+        instructions: allInstructions
+    });
+
+    console.log(`[Squads] Creating vault swap transaction and proposal with index: ${transactionIndex}`);
+    console.log(`[Squads] Parameters:`);
+    console.log(`  - multisigPda: ${multisigPda.toBase58()}`);
+    console.log(`  - vaultPda: ${vaultPda.toBase58()}`);
+    console.log(`  - creator: ${creator.publicKey.toBase58()}`);
+    console.log(`  - transactionIndex: ${transactionIndex}`);
+    console.log(`  - ephemeralSigners: ${ephemeralSignersNeeded}`);
+
+    // Manually derive the expected transaction PDA
+    const [expectedTxPda] = multisig.getTransactionPda({
+        multisigPda,
+        index: transactionIndex,
+        programId: SQUADS_PROGRAM_ID
+    });
+    console.log(`  - Expected Transaction PDA: ${expectedTxPda.toBase58()}`);
+
+    try {
+        const blockhash = (await connection.getLatestBlockhash()).blockhash;
+
+        console.log(`[Squads] Step 1: Building vault swap transaction instruction...`);
+        const vaultTx = multisig.transactions.vaultTransactionCreate({
+            blockhash,
+            feePayer: creator.publicKey,
+            multisigPda,
+            transactionIndex,
+            creator: creator.publicKey,
+            vaultIndex: 0,
+            ephemeralSigners: ephemeralSignersNeeded,
+            transactionMessage,
+            programId: SQUADS_PROGRAM_ID
+        });
+
+        vaultTx.sign([creator]);
+        const vaultTxSig = await connection.sendRawTransaction(vaultTx.serialize(), {
+            skipPreflight: false,
+            preflightCommitment: 'confirmed'
+        });
+        console.log(`[Squads] Vault swap transaction sent: ${vaultTxSig}`);
+        await connection.confirmTransaction(vaultTxSig, 'confirmed');
+
+        console.log(`[Squads] Step 2: Building proposal instruction...`);
+        const proposalTx = multisig.transactions.proposalCreate({
+            blockhash: (await connection.getLatestBlockhash()).blockhash,
+            feePayer: creator.publicKey,
+            multisigPda,
+            transactionIndex,
+            creator: creator.publicKey,
+            programId: SQUADS_PROGRAM_ID
+        });
+
+        proposalTx.sign([creator]);
+        const proposalTxSig = await connection.sendRawTransaction(proposalTx.serialize(), {
+            skipPreflight: false,
+            preflightCommitment: 'confirmed'
+        });
+        console.log(`[Squads] Swap proposal sent: ${proposalTxSig}`);
+        await connection.confirmTransaction(proposalTxSig, 'confirmed');
+
+        console.log(`[Squads] Swap transaction and proposal created successfully`);
+        return proposalTxSig;
+    } catch (e: any) {
+        console.error(`[Squads] Swap proposal creation failed:`, e);
+        console.error(`[Squads] Error logs:`, e.logs);
+        throw e;
+    }
+};
+
 export const approveProposal = async (
     connection: Connection,
     member: Keypair,
@@ -388,4 +570,66 @@ export const executeProposal = async (
     });
     // Return the signature if available
     return result?.signature || null;
+};
+
+/**
+ * Execute a swap proposal with address lookup tables
+ * 
+ * @param connection - Solana connection
+ * @param member - Keypair that executes the proposal
+ * @param multisigPda - The multisig PDA
+ * @param transactionIndex - The transaction index
+ * @param addressLookupTableAddresses - Array of ALT addresses from Jupiter swap instructions
+ */
+export const executeSwapProposal = async (
+    connection: Connection,
+    member: Keypair,
+    multisigPda: PublicKey,
+    transactionIndex: bigint,
+    addressLookupTableAddresses: string[] = []
+): Promise<string | null> => {
+    console.log(`[Squads] Executing swap proposal with ${addressLookupTableAddresses.length} ALTs`);
+    
+    // Resolve address lookup tables if provided
+    let addressLookupTableAccounts: AddressLookupTableAccount[] = [];
+    
+    if (addressLookupTableAddresses.length > 0) {
+        console.log(`[Squads] Fetching address lookup tables...`);
+        const altPromises = addressLookupTableAddresses.map(async (address) => {
+            try {
+                const pubkey = new PublicKey(address);
+                const result = await connection.getAddressLookupTable(pubkey);
+                return result.value;
+            } catch (e) {
+                console.warn(`[Squads] Failed to fetch ALT ${address}:`, e);
+                return null;
+            }
+        });
+        
+        const results = await Promise.all(altPromises);
+        addressLookupTableAccounts = results.filter((alt): alt is AddressLookupTableAccount => alt !== null);
+        console.log(`[Squads] Resolved ${addressLookupTableAccounts.length} ALTs`);
+    }
+    
+    try {
+        const result = await vaultTransactionExecute({
+            connection,
+            feePayer: member,
+            multisigPda,
+            transactionIndex,
+            member: member.publicKey,
+            signers: [member],
+            programId: SQUADS_PROGRAM_ID,
+            sendOptions: {
+                skipPreflight: false,
+            }
+        });
+        
+        console.log(`[Squads] Swap proposal executed:`, result?.signature);
+        return result?.signature || null;
+    } catch (e: any) {
+        console.error(`[Squads] Swap execution failed:`, e);
+        console.error(`[Squads] Error logs:`, e.logs);
+        throw e;
+    }
 };

@@ -2153,10 +2153,41 @@ app.post('/jupiter/swap-instructions', async (req, res) => {
     }
 });
 
-// POST /jupiter/ultra/order - Ultra API for simplified swaps (recommended)
-app.post('/jupiter/ultra/order', async (req, res) => {
+// GET /jupiter/ultra/order - Ultra API for simplified swaps (recommended)
+// Ultra handles slippage automatically with RTSE and has MEV protection
+app.get('/jupiter/ultra/order', async (req, res) => {
     try {
-        const response = await fetch(`${JUPITER_ULTRA_API}/order`, {
+        const queryString = new URLSearchParams(req.query as Record<string, string>).toString();
+        console.log('[JUPITER] Ultra order request:', queryString);
+        
+        const response = await fetch(`${JUPITER_ULTRA_API}/order?${queryString}`, {
+            headers: {
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            }
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            console.error('[JUPITER] Ultra order error response:', error);
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        console.log('[JUPITER] Ultra order success:', { requestId: data.requestId, router: data.router });
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Ultra order error:', e);
+        res.status(500).json({ error: 'Failed to create ultra order' });
+    }
+});
+
+// POST /jupiter/ultra/execute - Execute a signed Ultra swap transaction
+app.post('/jupiter/ultra/execute', async (req, res) => {
+    try {
+        console.log('[JUPITER] Ultra execute request:', { requestId: req.body.requestId });
+        
+        const response = await fetch(`${JUPITER_ULTRA_API}/execute`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -2168,14 +2199,16 @@ app.post('/jupiter/ultra/order', async (req, res) => {
         
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
+            console.error('[JUPITER] Ultra execute error response:', error);
             return res.status(response.status).json(error);
         }
         
         const data = await response.json();
+        console.log('[JUPITER] Ultra execute result:', { status: data.status, signature: data.signature });
         res.json(data);
     } catch (e) {
-        console.error('[JUPITER] Ultra order error:', e);
-        res.status(500).json({ error: 'Failed to create ultra order' });
+        console.error('[JUPITER] Ultra execute error:', e);
+        res.status(500).json({ error: 'Failed to execute ultra swap' });
     }
 });
 
