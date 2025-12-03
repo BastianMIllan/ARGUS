@@ -399,15 +399,14 @@ export async function buildSwapTransaction(params: SwapParams): Promise<SwapTran
     }
   }
 
-  // Add priority fee if not NONE
+  // Add priority fee - use "auto" for automatic or fixed lamports as integer
   const priority = PRIORITY_LEVELS[priorityLevel]
-  if (priority.level !== "none" && priority.maxLamports > 0) {
-    body.prioritizationFeeLamports = {
-      priorityLevelWithMaxLamports: {
-        priorityLevel: priority.level,
-        maxLamports: priority.maxLamports,
-      }
-    }
+  if (priority.level === "none") {
+    // Use auto for no priority (Jupiter handles it)
+    body.prioritizationFeeLamports = "auto"
+  } else {
+    // Use fixed lamports amount as a simple integer
+    body.prioritizationFeeLamports = priority.maxLamports
   }
 
   // Fetch swap transaction with timeout
