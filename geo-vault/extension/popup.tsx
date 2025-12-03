@@ -68,6 +68,10 @@ declare global {
   }
 }
 
+// Minimum SOL to reserve for transaction fees when swapping SOL
+// Covers: base fee (~0.000005) + priority fee (up to 0.001) + token account rent (~0.002) + buffer
+const MIN_SOL_RESERVE_FOR_FEES = 0.005 // 0.005 SOL = 5,000,000 lamports
+
 // Wallet account interface for HD wallets
 interface WalletAccount {
   index: number
@@ -13148,6 +13152,12 @@ function IndexPopup() {
       logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png"
     }
     const allSwapTokens = [solTokenForSwap, ...tokens].filter(t => t.amount > 0)
+    
+    // Helper: Check if swapping SOL leaves enough for fees
+    const isSwappingSOL = swapFromToken?.mint === "So11111111111111111111111111111111111111112"
+    const swapAmountNum = parseFloat(swapAmount) || 0
+    const maxSwappableSOL = isSwappingSOL ? Math.max(0, (swapFromToken?.amount || 0) - MIN_SOL_RESERVE_FOR_FEES) : Infinity
+    const insufficientForFees = isSwappingSOL && swapAmountNum > maxSwappableSOL && swapAmountNum <= (swapFromToken?.amount || 0)
 
     // Fetch Jupiter quote when amount changes - using enhanced swap module
     const fetchSwapQuote = async (amount?: string) => {
@@ -14303,9 +14313,11 @@ function IndexPopup() {
             <div style={{ position: 'relative', zIndex: 1 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
               <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>You pay</span>
-              {swapFromToken && parseFloat(swapAmount) > swapFromToken.amount && (
+              {swapFromToken && parseFloat(swapAmount) > swapFromToken.amount ? (
                 <span style={{ fontSize: 12, color: '#ef4444' }}>Insufficient balance</span>
-              )}
+              ) : insufficientForFees ? (
+                <span style={{ fontSize: 12, color: '#ef4444' }}>Keep ~{MIN_SOL_RESERVE_FOR_FEES} SOL for fees</span>
+              ) : null}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <input
@@ -14394,29 +14406,38 @@ function IndexPopup() {
                     {swapFromToken.amount.toFixed(swapFromToken.amount < 0.01 ? 6 : swapFromToken.amount < 1 ? 4 : 2)}
                   </span>
                 )}
-                {swapFromToken && ['50%', 'MAX'].map(pct => (
-                  <button
-                    key={pct}
-                    onClick={() => {
-                      const amt = pct === '50%' ? String(swapFromToken.amount / 2) : String(swapFromToken.amount)
-                      setSwapAmount(amt)
-                      setSwapQuote(null)
-                      // Auto-fetch quote after setting amount
-                      setTimeout(fetchSwapQuote, 100)
-                    }}
-                    style={{
-                      padding: '2px 8px',
-                      background: 'rgba(255, 255, 255, 0.05)',
-                      border: 'none',
-                      borderRadius: 4,
-                      color: 'rgba(255, 255, 255, 0.5)',
-                      fontSize: 11,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {pct}
-                  </button>
-                ))}
+                {swapFromToken && ['50%', 'MAX'].map(pct => {
+                  // For SOL, MAX should leave reserve for fees
+                  const isSOL = swapFromToken.mint === "So11111111111111111111111111111111111111112"
+                  const maxAmount = isSOL 
+                    ? Math.max(0, swapFromToken.amount - MIN_SOL_RESERVE_FOR_FEES)
+                    : swapFromToken.amount
+                  const amt = pct === '50%' 
+                    ? String(maxAmount / 2) 
+                    : String(maxAmount)
+                  return (
+                    <button
+                      key={pct}
+                      onClick={() => {
+                        setSwapAmount(amt)
+                        setSwapQuote(null)
+                        // Auto-fetch quote after setting amount
+                        setTimeout(fetchSwapQuote, 100)
+                      }}
+                      style={{
+                        padding: '2px 8px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: 'none',
+                        borderRadius: 4,
+                        color: 'rgba(255, 255, 255, 0.5)',
+                        fontSize: 11,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {pct}
+                    </button>
+                  )
+                })}
               </div>
             </div>
             </div>
@@ -14849,22 +14870,22 @@ function IndexPopup() {
         {/* Swap Button */}
         <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
           <button
-            disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && parseFloat(swapAmount) > swapFromToken.amount) || swapExecuting}
+            disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && parseFloat(swapAmount) > swapFromToken.amount) || insufficientForFees || swapExecuting}
             onClick={handleExecuteSwap}
             style={{
               width: '100%',
               padding: '16px',
-              background: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !swapExecuting) 
+              background: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !insufficientForFees && !swapExecuting) 
                 ? 'rgba(255, 255, 255, 0.9)' 
                 : 'rgba(255, 255, 255, 0.1)',
               border: 'none',
               borderRadius: 14,
-              color: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !swapExecuting) 
+              color: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !insufficientForFees && !swapExecuting) 
                 ? '#000' 
                 : 'rgba(255, 255, 255, 0.3)',
               fontSize: 16,
               fontWeight: 600,
-              cursor: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !swapExecuting) 
+              cursor: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !insufficientForFees && !swapExecuting) 
                 ? 'pointer' 
                 : 'not-allowed'
             }}
@@ -14875,6 +14896,8 @@ function IndexPopup() {
               ? 'Enter amount' 
               : swapFromToken && parseFloat(swapAmount) > swapFromToken.amount
               ? 'Insufficient balance'
+              : insufficientForFees
+              ? `Keep ${MIN_SOL_RESERVE_FOR_FEES} SOL for fees`
               : swapLoading 
               ? 'Loading...' 
               : swapExecuting
