@@ -13,7 +13,7 @@ let verificationSucceeded = false;
 // Get params from URL (device info kept private for security)
 const urlParams = new URLSearchParams(window.location.search);
 const requestId = urlParams.get('requestId');
-const expectedId = urlParams.get('id') || '';
+// NOTE: We only match by NAME now - device IDs can change between connections
 const expectedName = urlParams.get('name') || '';
 
 // Helper to store result
@@ -66,10 +66,8 @@ selectBtn.addEventListener('click', async () => {
     }
     
     // SECURITY: Must have a registered device to verify against!
-    // If no expectedId or expectedName was provided, verification FAILS
-    const hasExpectedDevice = expectedId || expectedName;
-    
-    if (!hasExpectedDevice) {
+    // If no expectedName was provided, verification FAILS
+    if (!expectedName) {
       // No registered device - should not happen, but fail securely
       selectBtn.disabled = false;
       cancelBtn.disabled = false;
@@ -79,15 +77,13 @@ selectBtn.addEventListener('click', async () => {
       return;
     }
     
-    // Check if selected device matches the registered one
-    const matches = expectedId 
-      ? (device.id === expectedId) 
-      : (device.name === expectedName);
+    // Check if selected device NAME matches the registered one
+    // NOTE: We match by NAME only since Bluetooth device IDs can change between connections
+    const selectedName = device.name || '';
+    const matches = selectedName.toLowerCase() === expectedName.toLowerCase();
     
     console.log('[Bluetooth Verify] Device check:', {
-      selectedId: device.id,
       selectedName: device.name,
-      expectedId,
       expectedName,
       matches
     });

@@ -7,6 +7,8 @@
  * - Transparently reported to users
  * 
  * Jupiter API Documentation: https://dev.jup.ag/api-reference/swap
+ * 
+ * NOTE: All Jupiter API calls are proxied through ARGUS backend to keep API key secure
  */
 
 import { Connection, VersionedTransaction, Keypair, PublicKey } from "@solana/web3.js"
@@ -17,10 +19,11 @@ import { connection } from "./solana"
 // CONSTANTS & CONFIGURATION
 // ============================================================================
 
-// Jupiter API Endpoints
-const JUPITER_QUOTE_API = "https://lite-api.jup.ag/swap/v1/quote"
-const JUPITER_SWAP_API = "https://lite-api.jup.ag/swap/v1/swap"
-const JUPITER_TOKEN_API = "https://tokens.jup.ag/token"
+// ARGUS API Proxy for Jupiter (keeps API key secure on server)
+const ARGUS_API_URL = "https://argus-api-gpcu.onrender.com"
+const JUPITER_QUOTE_API = `${ARGUS_API_URL}/jupiter/quote`
+const JUPITER_SWAP_API = `${ARGUS_API_URL}/jupiter/swap`
+const JUPITER_TOKEN_API = "https://tokens.jup.ag/token"  // Public, no auth needed
 
 // ARGUS Platform Fee Configuration
 // 1% platform fee on all swaps (buys and sells)
@@ -403,7 +406,6 @@ export async function buildSwapTransaction(params: SwapParams): Promise<SwapTran
       priorityLevelWithMaxLamports: {
         priorityLevel: priority.level,
         maxLamports: priority.maxLamports,
-        global: false,  // Use local fee market for accuracy
       }
     }
   }

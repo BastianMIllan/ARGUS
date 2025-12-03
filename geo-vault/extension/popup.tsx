@@ -4,7 +4,7 @@ import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
 import { createSquad, createTransferProposal, approveProposal, executeProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
-import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation, verifyServerPassword } from "./utils/api"
+import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation, verifyServerPassword, setServerPassword, checkServerPassword } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
@@ -668,6 +668,16 @@ function IndexPopup() {
   const [importInput, setImportInput] = useState("")
   const [trackAddressInput, setTrackAddressInput] = useState("")
   const [newWalletName, setNewWalletName] = useState("")
+  // Vault password setup (when enabling security layers on a wallet without server password)
+  const [vaultPasswordSetup, setVaultPasswordSetup] = useState<{
+    show: boolean
+    publicKey: string
+    password: string
+    confirmPassword: string
+    error: string
+    isSubmitting: boolean
+    layerToEnable: 'voice' | 'geo' | null
+  }>({ show: false, publicKey: '', password: '', confirmPassword: '', error: '', isSubmitting: false, layerToEnable: null })
   const [showSeedPhrase, setShowSeedPhrase] = useState(false)
   const [seedPhrase, setSeedPhrase] = useState("")
   const [editingWallet, setEditingWallet] = useState<WalletAccount | null>(null)
@@ -764,12 +774,15 @@ function IndexPopup() {
     bluetoothDevice: null as { id: string; name: string } | null,
     usbEnabled: false,
     usbDevice: null as { vendorId: number; productId: number; serialNumber: string; productName: string } | null,
-    biometricEnabled: false
+    biometricEnabled: false,
+    password: '',
+    confirmPassword: '',
+    passwordError: ''
   })
   const [showUsbPicker, setShowUsbPicker] = useState(false)
   const [availableUsbDevices, setAvailableUsbDevices] = useState<USBDevice[]>([])
   const [confirmModal, setConfirmModal] = useState<{ show: boolean; title: string; message: string; onConfirm: (password?: string) => void; confirmText?: string; danger?: boolean; requirePassword?: boolean; iconType?: 'shield' | 'usb' | 'warning'; highlightText?: string }>({ show: false, title: '', message: '', onConfirm: () => {} })
-  const [successModal, setSuccessModal] = useState<{ show: boolean; deviceName: string; type: 'enabled' | 'disabled'; deviceType?: 'usb' | 'bluetooth' | 'mobile' | 'biometric' }>({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' })
+  const [successModal, setSuccessModal] = useState<{ show: boolean; deviceName: string; type: 'enabled' | 'disabled'; deviceType?: 'usb' | 'bluetooth' | 'mobile' | 'biometric' | 'voice' }>({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' })
   const [usbErrorModal, setUsbErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
   const [bluetoothErrorModal, setBluetoothErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
   // 2FA Mobile QR Modal (supports wifi and biometric)
@@ -1656,24 +1669,10 @@ function IndexPopup() {
             setTimeout(async () => {
               setConfirmPassword("")
               setConfirmPasswordError("")
-              // Check if wallet has a vault (for imported wallets without isVault flag)
-              let isImportedVault = walletToEdit.isImported && walletToEdit.isVault
-              if (walletToEdit.isImported && !walletToEdit.isVault) {
-                try {
-                  const vaultCheck = await checkVaultExists(walletToEdit.publicKey)
-                  if (vaultCheck && vaultCheck.exists) {
-                    isImportedVault = true
-                  }
-                } catch (err) {
-                  console.log('Failed to check vault:', err)
-                }
-              }
               setConfirmModal({
                 show: true,
                 title: 'Enable Bluetooth',
-                message: isImportedVault 
-                  ? 'Enter this Vault\'s original password to enable this Bluetooth device as a security layer.'
-                  : 'Enter your password to enable this Bluetooth device as a security layer.',
+                message: 'Enter this vault\'s password to enable this Bluetooth device as a security layer.',
                 highlightText: pendingBt.device.name,
                 iconType: 'shield',
                 confirmText: 'Enable',
@@ -1688,8 +1687,7 @@ function IndexPopup() {
                     const verifyResponse = await chrome.runtime.sendMessage({
                       type: "VERIFY_SERVER_PASSWORD",
                       password: password,
-                      publicKey: pendingBt.publicKey,
-                      isImportedVault: isImportedVault
+                      publicKey: pendingBt.publicKey
                     })
                     if (verifyResponse.success) {
                       setUpdatingSecurityLayer('bluetooth')
@@ -1860,6 +1858,7 @@ function IndexPopup() {
       setEditingWalletVault(null)
       setSecuritySettings(null)
       setLoadingEditingWalletVault(true)
+      setStatus("") // Clear any previous status messages
       
       // Check if this specific wallet has a vault
       checkVaultExists(editingWallet.publicKey)
@@ -1909,13 +1908,10 @@ function IndexPopup() {
             // Show password confirmation modal
             setConfirmPassword("")
             setConfirmPasswordError("")
-            const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
             setConfirmModal({
               show: true,
               title: 'Enable USB Key',
-              message: isImportedVault 
-                ? 'Enter this Vault\'s original password to enable this USB device as a security layer.'
-                : 'Enter your password to enable this USB device as a security layer.',
+              message: 'Enter this vault\'s password to enable this USB device as a security layer.',
               highlightText: pendingUsb.device.productName,
               iconType: 'usb',
               confirmText: 'Enable',
@@ -1930,8 +1926,7 @@ function IndexPopup() {
                   const verifyResponse = await chrome.runtime.sendMessage({
                     type: "VERIFY_SERVER_PASSWORD",
                     password: password,
-                    publicKey: pendingUsb.publicKey,
-                    isImportedVault: isImportedVault
+                    publicKey: pendingUsb.publicKey
                   })
                   if (verifyResponse.success) {
                     setUpdatingSecurityLayer('usb')
@@ -1969,13 +1964,10 @@ function IndexPopup() {
             // Show password confirmation modal (like USB)
             setConfirmPassword("")
             setConfirmPasswordError("")
-            const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
             setConfirmModal({
               show: true,
               title: 'Enable Bluetooth',
-              message: isImportedVault 
-                ? 'Enter this Vault\'s original password to enable this Bluetooth device as a security layer.'
-                : 'Enter your password to enable this Bluetooth device as a security layer.',
+              message: 'Enter this vault\'s password to enable this Bluetooth device as a security layer.',
               highlightText: pendingBt.device.name,
               iconType: 'shield',
               confirmText: 'Enable',
@@ -1990,8 +1982,7 @@ function IndexPopup() {
                   const verifyResponse = await chrome.runtime.sendMessage({
                     type: "VERIFY_SERVER_PASSWORD",
                     password: password,
-                    publicKey: pendingBt.publicKey,
-                    isImportedVault: isImportedVault
+                    publicKey: pendingBt.publicKey
                   })
                   if (verifyResponse.success) {
                     setUpdatingSecurityLayer('bluetooth')
@@ -2022,6 +2013,7 @@ function IndexPopup() {
   }, [view, editingWallet])
 
   // Function to derive a new wallet from seed phrase
+  // If no seed phrase exists (genesis was imported via private key), generates a random wallet and prompts for password
   const createNewWalletFromSeed = async () => {
     setIsAddingWallet(true)
     try {
@@ -2057,6 +2049,43 @@ function IndexPopup() {
       setStatus("Failed to create wallet: " + (error as Error).message)
     } finally {
       setIsAddingWallet(false)
+    }
+  }
+
+  // Complete vault password setup (when enabling security layers on wallet without password)
+  const completeVaultPasswordSetup = async () => {
+    if (!vaultPasswordSetup.show) return
+    
+    const { publicKey, password, confirmPassword, layerToEnable } = vaultPasswordSetup
+    
+    // Validate password
+    if (!password || password.length < 6) {
+      setVaultPasswordSetup(prev => ({ ...prev, error: 'Password must be at least 6 characters' }))
+      return
+    }
+    if (password !== confirmPassword) {
+      setVaultPasswordSetup(prev => ({ ...prev, error: 'Passwords do not match' }))
+      return
+    }
+    
+    setVaultPasswordSetup(prev => ({ ...prev, isSubmitting: true, error: '' }))
+    
+    try {
+      // Register user on server if not already registered
+      await registerUser(publicKey)
+      
+      // Set password on server
+      await setServerPassword(publicKey, password)
+      
+      // Close modal
+      setVaultPasswordSetup({ show: false, publicKey: '', password: '', confirmPassword: '', error: '', isSubmitting: false, layerToEnable: null })
+      
+      setStatus("Vault password set! You can now enable security layers.")
+      setTimeout(() => setStatus(""), 3000)
+      
+    } catch (error: any) {
+      console.error("Failed to set vault password:", error)
+      setVaultPasswordSetup(prev => ({ ...prev, error: error.message || 'Failed to set password', isSubmitting: false }))
     }
   }
 
@@ -2549,6 +2578,16 @@ function IndexPopup() {
     }
   }, [wallet, vaultPda, view, activeWallet, walletAccounts, activeAccountIndex])
 
+  // When entering settings view, always fetch voice unlock status for genesis wallet
+  useEffect(() => {
+    if (view === "settings" && walletAccounts[0]?.publicKey) {
+      const genesisPublicKey = walletAccounts[0].publicKey
+      checkVoiceEnabled(genesisPublicKey).then(result => {
+        setVoiceUnlockEnabled(result.enabled || false)
+      }).catch(e => console.error("Failed to check genesis wallet voice status:", e))
+    }
+  }, [view, walletAccounts])
+
   // Fetch Token Detail Data when viewing a token
   useEffect(() => {
     if (view === "token-detail" && selectedToken) {
@@ -2685,6 +2724,11 @@ function IndexPopup() {
       setStatus("Finalizing vault encryption...")
       await registerVault(wallet.publicKey.toBase58(), mPda.toBase58(), vPda.toBase58())
 
+      // 4. Register user and set vault password on server
+      setStatus("Securing vault credentials...")
+      await registerUser(wallet.publicKey.toBase58())
+      await setServerPassword(wallet.publicKey.toBase58(), vaultRules.password)
+
       setMultisigPda(mPda.toBase58())
       setVaultPda(vPda.toBase58())
       
@@ -2727,7 +2771,10 @@ function IndexPopup() {
       bluetoothDevice: null,
       usbEnabled: false,
       usbDevice: null,
-      biometricEnabled: false
+      biometricEnabled: false,
+      password: '',
+      confirmPassword: '',
+      passwordError: ''
     })
     setView("vault_rules")
   }
@@ -2744,7 +2791,10 @@ function IndexPopup() {
         bluetoothDevice: null,
         usbEnabled: false,
         usbDevice: null,
-        biometricEnabled: false
+        biometricEnabled: false,
+        password: '',
+        confirmPassword: '',
+        passwordError: ''
       })
       setView("vault_rules")
   }
@@ -3194,7 +3244,7 @@ function IndexPopup() {
               
               // Open as a FULL TAB - popup windows have WebUSB restrictions!
               const tabUrl = chrome.runtime.getURL(
-                `tabs/usb-verify/index.html?requestId=${requestId}&vendorId=${expectedDevice.vendorId}&productId=${expectedDevice.productId}`
+                `tabs/usb-verify/index.html?requestId=${requestId}&name=${encodeURIComponent(expectedDevice.productName || '')}`
               )
               
               // Set up message listener before opening tab
@@ -3951,6 +4001,9 @@ function IndexPopup() {
     // Main settings view always operates on the genesis wallet (first wallet in the list)
     const genesisWallet = walletAccounts[0]
     const genesisPublicKey = genesisWallet?.publicKey || ''
+    const genesisSecretKey = genesisWallet?.secretKey || ''
+    // Get genesis keypair for private key display
+    const genesisKeypair = genesisSecretKey ? getKeypairFromSecret(genesisSecretKey) : null
     
     const fetchSeedPhrase = async () => {
       try {
@@ -5738,14 +5791,10 @@ function IndexPopup() {
                         if (voiceUnlockEnabled) {
                           setConfirmPassword("")
                           setConfirmPasswordError("")
-                          // Check if genesis wallet is an imported Vault
-                          const isImportedVault = genesisWallet?.isImported && genesisWallet?.isVault
                           setConfirmModal({
                             show: true,
                             title: 'Disable Voice Unlock',
-                            message: isImportedVault 
-                              ? 'Enter the Vault\'s original password to disable voice unlock.'
-                              : 'Enter your password to disable voice unlock.',
+                            message: 'Enter your password to disable voice unlock.',
                             confirmText: 'Disable',
                             danger: true,
                             requirePassword: true,
@@ -6199,7 +6248,7 @@ function IndexPopup() {
                   fontFamily: 'monospace',
                   lineHeight: 1.5
                 }}>
-                  {bs58.encode(wallet!.secretKey)}
+                  {genesisKeypair ? bs58.encode(genesisKeypair.secretKey) : ''}
                 </div>
               ) : (
                 <div style={{
@@ -6245,13 +6294,10 @@ function IndexPopup() {
                     } else {
                       setConfirmPassword("")
                       setConfirmPasswordError("")
-                      const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                       setConfirmModal({
                         show: true,
                         title: t('revealPrivateKey', lang),
-                        message: isImportedVault 
-                          ? 'Enter this Vault\'s original password to reveal your private key.'
-                          : t('enterPasswordRevealKey', lang),
+                        message: 'Enter your password to reveal your private key.',
                         confirmText: t('reveal', lang),
                         danger: false,
                         requirePassword: true,
@@ -6264,8 +6310,7 @@ function IndexPopup() {
                             const response = await chrome.runtime.sendMessage({
                               type: "VERIFY_SERVER_PASSWORD",
                               password: password,
-                              publicKey: editingWallet.publicKey,
-                              isImportedVault: isImportedVault
+                              publicKey: genesisPublicKey
                             })
                             if (response.success) {
                               setShowPrivateKey(true)
@@ -6299,7 +6344,7 @@ function IndexPopup() {
                       alignItems: 'center',
                       gap: 6
                     }}
-                    onClick={() => copyToClipboard(bs58.encode(wallet!.secretKey), 'key')}
+                    onClick={() => copyToClipboard(genesisKeypair ? bs58.encode(genesisKeypair.secretKey) : '', 'key')}
                   >
                     {copiedKey ? (
                       <>
@@ -6413,13 +6458,10 @@ function IndexPopup() {
                     } else {
                       setConfirmPassword("")
                       setConfirmPasswordError("")
-                      const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                       setConfirmModal({
                         show: true,
                         title: t('revealRecoveryPhrase', lang),
-                        message: isImportedVault 
-                          ? 'Enter this Vault\'s original password to reveal your recovery phrase.'
-                          : t('enterPasswordRevealPhrase', lang),
+                        message: 'Enter your password to reveal your recovery phrase.',
                         confirmText: t('reveal', lang),
                         danger: false,
                         requirePassword: true,
@@ -6429,7 +6471,7 @@ function IndexPopup() {
                             return
                           }
                           try {
-                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: editingWallet.publicKey, isImportedVault })
+                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: genesisPublicKey })
                             if (response && response.success) {
                               fetchSeedPhrase()
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
@@ -8173,6 +8215,201 @@ function IndexPopup() {
             </div>
           </>
         )}
+
+        {/* Vault Password Setup Modal (for enabling security layers on wallets without password) */}
+        {vaultPasswordSetup.show && (
+          <>
+            {/* Modal Backdrop */}
+            <div 
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'rgba(0, 0, 0, 0.9)',
+                backdropFilter: 'blur(12px)',
+                zIndex: 2001,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              {/* Modal Content */}
+              <div 
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  width: 320,
+                  background: '#131318',
+                  borderRadius: 16,
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  overflow: 'hidden',
+                  boxShadow: '0 8px 32px rgba(0, 0, 0, 0.9)'
+                }}
+              >
+                {/* Modal Header */}
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '20px 20px 16px 20px',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+                }}>
+                  <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>
+                    Set Vault Password
+                  </span>
+                </div>
+
+                {/* Modal Body */}
+                <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  {/* Info Box */}
+                  <div style={{
+                    padding: '16px',
+                    background: 'rgba(139, 92, 246, 0.1)',
+                    border: '1px solid rgba(139, 92, 246, 0.3)',
+                    borderRadius: 12,
+                    textAlign: 'center'
+                  }}>
+                    <div style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 12,
+                      background: 'rgba(139, 92, 246, 0.15)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      margin: '0 auto 12px auto'
+                    }}>
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                      </svg>
+                    </div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: '#8b5cf6', marginBottom: 4 }}>
+                      Vault Password Required
+                    </div>
+                    <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', lineHeight: 1.5 }}>
+                      Create a password to enable security layers on this wallet. This password will be used for vault transactions.
+                    </div>
+                  </div>
+
+                  {/* Wallet Info */}
+                  <div style={{
+                    padding: '12px',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    borderRadius: 10,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12
+                  }}>
+                    <PlanetAvatar seed={vaultPasswordSetup.publicKey} size={36} />
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>{editingWallet?.name || 'Wallet'}</div>
+                      <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', fontFamily: 'monospace' }}>
+                        {vaultPasswordSetup.publicKey.slice(0, 8)}...{vaultPasswordSetup.publicKey.slice(-6)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Password Input */}
+                  <input
+                    type="password"
+                    value={vaultPasswordSetup.password}
+                    onChange={(e) => {
+                      setVaultPasswordSetup(prev => ({ ...prev, password: e.target.value, error: '' }))
+                    }}
+                    placeholder="Password (min 6 characters)"
+                    autoFocus
+                    style={{
+                      width: '100%',
+                      padding: '14px 16px',
+                      background: 'rgba(255, 255, 255, 0.03)',
+                      border: vaultPasswordSetup.error ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 12,
+                      fontSize: 14,
+                      color: '#fff',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+
+                  {/* Confirm Password Input */}
+                  <input
+                    type="password"
+                    value={vaultPasswordSetup.confirmPassword}
+                    onChange={(e) => {
+                      setVaultPasswordSetup(prev => ({ ...prev, confirmPassword: e.target.value, error: '' }))
+                    }}
+                    placeholder="Confirm Password"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && vaultPasswordSetup.password && vaultPasswordSetup.confirmPassword) {
+                        completeVaultPasswordSetup()
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '14px 16px',
+                      background: 'rgba(255, 255, 255, 0.03)',
+                      border: vaultPasswordSetup.error ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 12,
+                      fontSize: 14,
+                      color: '#fff',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+
+                  {/* Error Message */}
+                  {vaultPasswordSetup.error && (
+                    <div style={{ fontSize: 12, color: '#ef4444', marginTop: -8 }}>
+                      {vaultPasswordSetup.error}
+                    </div>
+                  )}
+
+                  {/* Submit Button */}
+                  <button
+                    onClick={completeVaultPasswordSetup}
+                    disabled={vaultPasswordSetup.isSubmitting || !vaultPasswordSetup.password || !vaultPasswordSetup.confirmPassword}
+                    style={{
+                      width: '100%',
+                      padding: '14px',
+                      background: (vaultPasswordSetup.password && vaultPasswordSetup.confirmPassword) 
+                        ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' 
+                        : 'rgba(255, 255, 255, 0.1)',
+                      border: 'none',
+                      borderRadius: 12,
+                      fontSize: 14,
+                      fontWeight: 600,
+                      color: (vaultPasswordSetup.password && vaultPasswordSetup.confirmPassword) ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                      cursor: vaultPasswordSetup.isSubmitting || !vaultPasswordSetup.password || !vaultPasswordSetup.confirmPassword ? 'not-allowed' : 'pointer'
+                    }}
+                  >
+                    {vaultPasswordSetup.isSubmitting ? 'Setting password...' : 'Set Password & Continue'}
+                  </button>
+
+                  {/* Cancel Button */}
+                  <button
+                    onClick={() => {
+                      setVaultPasswordSetup({ show: false, publicKey: '', password: '', confirmPassword: '', error: '', isSubmitting: false, layerToEnable: null })
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      background: 'transparent',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                      borderRadius: 12,
+                      fontSize: 13,
+                      color: 'rgba(255, 255, 255, 0.5)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     )
   }
@@ -8858,7 +9095,9 @@ function IndexPopup() {
                   letterSpacing: '-0.01em',
                   animation: 'fadeUp 0.4s ease-out 0.15s both'
                 }}>
-                  {successModal.deviceType === 'mobile' 
+                  {successModal.deviceType === 'voice' 
+                    ? (successModal.type === 'enabled' ? 'Voice Layer Enabled' : 'Voice Layer Disabled')
+                    : successModal.deviceType === 'mobile' 
                     ? (successModal.type === 'enabled' ? '2FA Mobile Enabled' : '2FA Mobile Disabled')
                     : successModal.deviceType === 'bluetooth' 
                     ? (successModal.type === 'enabled' ? 'Bluetooth Enabled' : 'Bluetooth Disabled')
@@ -8879,7 +9118,7 @@ function IndexPopup() {
                   {successModal.type === 'enabled' ? (
                     <><span style={{ color: successModal.type === 'enabled' ? '#10b981' : '#ef4444', fontWeight: 500 }}>{successModal.deviceName}</span> is now required for transactions</>
                   ) : (
-                    <>{successModal.deviceType === 'mobile' ? '2FA Mobile' : successModal.deviceType === 'bluetooth' ? 'Bluetooth' : successModal.deviceType === 'biometric' ? 'Biometric' : 'USB'} verification has been removed from your vault</>
+                    <>{successModal.deviceType === 'voice' ? 'Voice Layer' : successModal.deviceType === 'mobile' ? '2FA Mobile' : successModal.deviceType === 'bluetooth' ? 'Bluetooth' : successModal.deviceType === 'biometric' ? 'Biometric' : 'USB'} verification has been removed from your vault</>
                   )}
                 </p>
 
@@ -9566,14 +9805,10 @@ function IndexPopup() {
                     // Disable 2FA Mobile - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    // Check if this is an imported wallet that has its own vault (use dynamic editingWalletVault check)
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable 2FA Mobile',
-                      message: isImportedVault 
-                        ? 'Enter the Vault\'s original password to disable 2FA Mobile verification.'
-                        : 'Enter your password to disable 2FA Mobile verification.',
+                      message: 'Enter this vault\'s password to disable 2FA Mobile verification.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -9586,8 +9821,7 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('wifi')
@@ -9683,13 +9917,10 @@ function IndexPopup() {
                     // Disable Bluetooth - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable Bluetooth',
-                      message: isImportedVault 
-                        ? 'Enter the Vault\'s original password to disable Bluetooth security layer.'
-                        : 'Enter your password to disable Bluetooth security layer.',
+                      message: 'Enter this vault\'s password to disable Bluetooth security layer.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -9702,8 +9933,7 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('bluetooth')
@@ -9795,13 +10025,10 @@ function IndexPopup() {
                     // Disable USB - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable USB Key',
-                      message: isImportedVault 
-                        ? 'Enter the Vault\'s original password to disable USB key security layer.'
-                        : 'Enter your password to disable USB key security layer.',
+                      message: 'Enter this vault\'s password to disable USB key security layer.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -9814,8 +10041,7 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('usb')
@@ -9907,13 +10133,10 @@ function IndexPopup() {
                     // Disable Biometric - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable Biometric',
-                      message: isImportedVault 
-                        ? 'Enter the Vault\'s original password to disable biometric (FaceID/TouchID) verification.'
-                        : 'Enter your password to disable biometric (FaceID/TouchID) verification.',
+                      message: 'Enter this vault\'s password to disable biometric (FaceID/TouchID) verification.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -9926,15 +10149,14 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('biometric')
                             await updateSecurityLayer(editingWallet.publicKey, 'biometric', false)
                             setSecuritySettings(prev => prev ? { ...prev, biometricEnabled: false, biometricCredentialId: null } : null)
                             setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            setSuccessModal({ show: true, deviceName: 'Biometric', type: 'disabled', deviceType: 'mobile' })
+                            setSuccessModal({ show: true, deviceName: 'Biometric', type: 'disabled', deviceType: 'biometric' })
                             setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
                           } else {
                             setConfirmPasswordError("Incorrect password")
@@ -10010,35 +10232,123 @@ function IndexPopup() {
                   <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
                     {securitySettings?.voiceLayerEnabled 
                       ? 'Required for transactions'
-                      : securitySettings?.voiceEnrolled 
-                        ? 'Enable for transaction security'
-                        : 'Set up Voice Unlock first'}
+                      : 'Record voice phrase for security'}
                   </div>
                 </div>
               </div>
               <button
                 onClick={async () => {
+                  console.log('[Voice Layer] Button clicked, updatingSecurityLayer:', updatingSecurityLayer)
+                  console.log('[Voice Layer] securitySettings:', securitySettings)
+                  console.log('[Voice Layer] editingWallet:', editingWallet?.publicKey)
+                  
                   if (updatingSecurityLayer) return
                   
                   // Check if voice is enrolled for this wallet (voiceEnrolled from API)
+                  console.log('[Voice Layer] voiceEnrolled:', securitySettings?.voiceEnrolled, 'voiceLayerEnabled:', securitySettings?.voiceLayerEnabled)
+                  
                   if (!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled) {
-                    // Voice not enrolled - redirect to settings to set it up
-                    setStatus('Set up Voice Unlock in Settings first')
-                    setTimeout(() => setStatus(''), 3000)
+                    console.log('[Voice Layer] Entering enrollment flow (voice not enrolled)')
+                    // Voice not enrolled - start voice enrollment for this wallet
+                    // First check if wallet has a password set on server
+                    try {
+                      const passwordCheck = await checkServerPassword(editingWallet?.publicKey || '')
+                      console.log('[Voice Layer] Password check result:', passwordCheck)
+                    
+                    if (!passwordCheck.hasPassword) {
+                      // No password on server - need to set one first
+                      setVaultPasswordSetup({
+                        show: true,
+                        publicKey: editingWallet?.publicKey || '',
+                        password: '',
+                        confirmPassword: '',
+                        error: '',
+                        isSubmitting: false,
+                        layerToEnable: 'voice'
+                      })
+                      return
+                    }
+                    
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Set Up Voice for This Wallet',
+                      message: 'Enter this vault\'s password to set up voice verification for transactions.',
+                      confirmText: 'Continue',
+                      danger: false,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          // Verify password first
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet?.publicKey
+                          })
+                          if (!response.success) {
+                            setConfirmPasswordError("Incorrect password")
+                            return
+                          }
+                          
+                          // Close modal and start voice enrollment
+                          setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                          
+                          // Open voice enrollment for this wallet
+                          const enrollResult = await startVoiceEnrollment(editingWallet?.publicKey || '')
+                          
+                          if (enrollResult.success && enrollResult.fingerprint) {
+                            // Save the voice fingerprint to server for this wallet
+                            const saveResult = await chrome.runtime.sendMessage({
+                              type: 'SAVE_VOICE_FINGERPRINT',
+                              fingerprint: enrollResult.fingerprint,
+                              publicKey: editingWallet?.publicKey
+                            })
+                            
+                            if (saveResult && saveResult.success) {
+                              // Now enable voice layer
+                              setUpdatingSecurityLayer('voice')
+                              await updateSecurityLayer(editingWallet?.publicKey || '', 'voice', true)
+                              setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: true, voiceEnrolled: true } : null)
+                              setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'enabled', deviceType: 'voice' })
+                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                            } else {
+                              setStatus('Failed to save voice fingerprint')
+                              setTimeout(() => setStatus(''), 3000)
+                            }
+                          } else if (enrollResult.error) {
+                            setStatus(enrollResult.error)
+                            setTimeout(() => setStatus(''), 3000)
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to set up voice")
+                        } finally {
+                          setUpdatingSecurityLayer(null)
+                        }
+                      }
+                    })
                     return
+                    } catch (error: any) {
+                      console.error('[Voice Layer] Error in enrollment flow:', error)
+                      setStatus('Error: ' + (error.message || 'Failed to set up voice'))
+                      setTimeout(() => setStatus(''), 3000)
+                      return
+                    }
                   }
                   
                   if (securitySettings?.voiceLayerEnabled) {
+                    console.log('[Voice Layer] Entering disable flow')
                     // Disable Voice Layer - requires password
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: 'Disable Voice Layer',
-                      message: isImportedVault 
-                        ? 'Enter the Vault\'s original password to disable voice as a security layer.'
-                        : 'Enter your password to disable voice as a security layer.',
+                      message: 'Enter this vault\'s password to disable voice as a security layer.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -10051,15 +10361,14 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: isImportedVault
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setUpdatingSecurityLayer('voice')
                             await updateSecurityLayer(editingWallet.publicKey, 'voice', false)
                             setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: false } : null)
                             setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'disabled', deviceType: 'mobile' })
+                            setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'disabled', deviceType: 'voice' })
                             setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
                           } else {
                             setConfirmPasswordError("Incorrect password")
@@ -10072,17 +10381,32 @@ function IndexPopup() {
                       }
                     })
                   } else {
-                    // Enable Voice Layer - requires password
+                    // Enable Voice Layer - ALWAYS requires re-recording the phrase
+                    // The new fingerprint will overwrite the old one on the server
+                    console.log('[Voice Layer] Entering enable flow - requires voice recording')
+                    
+                    const passwordCheck = await checkServerPassword(editingWallet?.publicKey || '')
+                    
+                    if (!passwordCheck.hasPassword) {
+                      setVaultPasswordSetup({
+                        show: true,
+                        publicKey: editingWallet?.publicKey || '',
+                        password: '',
+                        confirmPassword: '',
+                        error: '',
+                        isSubmitting: false,
+                        layerToEnable: 'voice'
+                      })
+                      return
+                    }
+                    
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
-                      title: 'Enable Voice Layer',
-                      message: isImportedVault 
-                        ? 'Enter the Vault\'s original password to enable voice as a security layer for transactions.'
-                        : 'Enter your password to enable voice as a security layer for transactions.',
-                      confirmText: 'Enable',
+                      title: 'Set Up Voice Layer',
+                      message: 'Enter this vault\'s password to record your voice phrase for transaction security.',
+                      confirmText: 'Continue',
                       danger: false,
                       requirePassword: true,
                       onConfirm: async (password?: string) => {
@@ -10094,21 +10418,41 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: isImportedVault
+                            publicKey: editingWallet?.publicKey
                           })
-                          if (response.success) {
-                            setUpdatingSecurityLayer('voice')
-                            await updateSecurityLayer(editingWallet.publicKey, 'voice', true)
-                            setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: true } : null)
-                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'enabled', deviceType: 'mobile' })
-                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                          } else {
+                          if (!response.success) {
                             setConfirmPasswordError("Incorrect password")
+                            return
+                          }
+                          
+                          setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                          
+                          // Open voice enrollment - will overwrite any existing fingerprint
+                          const enrollResult = await startVoiceEnrollment(editingWallet?.publicKey || '')
+                          
+                          if (enrollResult.success && enrollResult.fingerprint) {
+                            const saveResult = await chrome.runtime.sendMessage({
+                              type: 'SAVE_VOICE_FINGERPRINT',
+                              fingerprint: enrollResult.fingerprint,
+                              publicKey: editingWallet?.publicKey
+                            })
+                            
+                            if (saveResult && saveResult.success) {
+                              setUpdatingSecurityLayer('voice')
+                              await updateSecurityLayer(editingWallet?.publicKey || '', 'voice', true)
+                              setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: true, voiceEnrolled: true } : null)
+                              setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'enabled', deviceType: 'voice' })
+                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                            } else {
+                              setStatus('Failed to save voice fingerprint')
+                              setTimeout(() => setStatus(''), 3000)
+                            }
+                          } else if (enrollResult.error) {
+                            setStatus(enrollResult.error)
+                            setTimeout(() => setStatus(''), 3000)
                           }
                         } catch (error: any) {
-                          setConfirmPasswordError(error.message || "Failed to update")
+                          setConfirmPasswordError(error.message || "Failed to set up voice")
                         } finally {
                           setUpdatingSecurityLayer(null)
                         }
@@ -10116,7 +10460,6 @@ function IndexPopup() {
                     })
                   }
                 }}
-                disabled={!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled}
                 style={{
                   padding: '6px 12px',
                   background: securitySettings?.voiceLayerEnabled ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)',
@@ -10125,11 +10468,10 @@ function IndexPopup() {
                   fontSize: 11,
                   color: securitySettings?.voiceLayerEnabled ? '#ef4444' : '#22c55e',
                   fontWeight: 600,
-                  cursor: (!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled) ? 'not-allowed' : 'pointer',
-                  opacity: (!securitySettings?.voiceEnrolled && !securitySettings?.voiceLayerEnabled) ? 0.5 : 1
+                  cursor: 'pointer'
                 }}
               >
-                {securitySettings?.voiceLayerEnabled ? 'Disable' : 'Enable'}
+                {securitySettings?.voiceLayerEnabled ? 'Disable' : 'Set Up'}
               </button>
             </div>
           </div>
@@ -10219,13 +10561,10 @@ function IndexPopup() {
                   onClick={() => {
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: t('revealPrivateKey', lang),
-                      message: isImportedVault 
-                        ? 'Enter this Vault\'s original password to reveal your private key.'
-                        : t('enterPasswordRevealKey', lang),
+                      message: 'Enter this vault\'s password to reveal your private key.',
                       confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
@@ -10238,8 +10577,7 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: isImportedVault
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             setShowEditPrivateKey(true)
@@ -10379,13 +10717,10 @@ function IndexPopup() {
                   onClick={() => {
                     setConfirmPassword("")
                     setConfirmPasswordError("")
-                    const isImportedVault = editingWallet.isImported && (editingWallet.isVault || editingWalletVault !== null)
                     setConfirmModal({
                       show: true,
                       title: t('revealRecoveryPhrase', lang),
-                      message: isImportedVault 
-                        ? 'Enter this Vault\'s original password to reveal your recovery phrase.'
-                        : t('enterPasswordRevealPhrase', lang),
+                      message: 'Enter this vault\'s password to reveal your recovery phrase.',
                       confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
@@ -10398,8 +10733,7 @@ function IndexPopup() {
                           const response = await chrome.runtime.sendMessage({
                             type: "VERIFY_SERVER_PASSWORD",
                             password: password,
-                            publicKey: editingWallet.publicKey,
-                            isImportedVault: isImportedVault
+                            publicKey: editingWallet.publicKey
                           })
                           if (response.success) {
                             // Get the seed phrase
@@ -15986,17 +16320,99 @@ function IndexPopup() {
               <strong>Note:</strong> Geo-location cannot be disabled once activated. Other security layers can be managed anytime.
             </p>
           </div>
+
+          {/* Vault Password Section */}
+          <div style={{
+            background: '#1a1a1f',
+            borderRadius: 16,
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            padding: 16
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div style={{
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                background: 'rgba(16, 185, 129, 0.15)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+              </div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#fff' }}>Vault Password</div>
+                <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Required for security layer activation</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <input
+                type="password"
+                value={vaultRules.password}
+                onChange={(e) => setVaultRules(prev => ({ ...prev, password: e.target.value, passwordError: '' }))}
+                placeholder="Create password (min 6 characters)"
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'rgba(255, 255, 255, 0.03)',
+                  border: vaultRules.passwordError ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 12,
+                  fontSize: 14,
+                  color: '#fff',
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+              <input
+                type="password"
+                value={vaultRules.confirmPassword}
+                onChange={(e) => setVaultRules(prev => ({ ...prev, confirmPassword: e.target.value, passwordError: '' }))}
+                placeholder="Confirm password"
+                style={{
+                  width: '100%',
+                  padding: '14px 16px',
+                  background: 'rgba(255, 255, 255, 0.03)',
+                  border: vaultRules.passwordError ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 12,
+                  fontSize: 14,
+                  color: '#fff',
+                  outline: 'none',
+                  boxSizing: 'border-box'
+                }}
+              />
+              {vaultRules.passwordError && (
+                <div style={{ fontSize: 12, color: '#ef4444' }}>
+                  {vaultRules.passwordError}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Continue Button */}
         <div style={{ padding: '0 20px 20px 20px', marginTop: 'auto' }}>
           <button 
-            onClick={() => setView("activation_disclosure")}
-            disabled={!vaultRules.geoEnabled}
+            onClick={() => {
+              // Validate password
+              if (!vaultRules.password || vaultRules.password.length < 6) {
+                setVaultRules(prev => ({ ...prev, passwordError: 'Password must be at least 6 characters' }))
+                return
+              }
+              if (vaultRules.password !== vaultRules.confirmPassword) {
+                setVaultRules(prev => ({ ...prev, passwordError: 'Passwords do not match' }))
+                return
+              }
+              setView("activation_disclosure")
+            }}
+            disabled={!vaultRules.geoEnabled || !vaultRules.password || !vaultRules.confirmPassword}
             style={{
               ...styles.button,
-              opacity: vaultRules.geoEnabled ? 1 : 0.5,
-              cursor: vaultRules.geoEnabled ? 'pointer' : 'not-allowed'
+              opacity: (vaultRules.geoEnabled && vaultRules.password && vaultRules.confirmPassword) ? 1 : 0.5,
+              cursor: (vaultRules.geoEnabled && vaultRules.password && vaultRules.confirmPassword) ? 'pointer' : 'not-allowed'
             }}
           >
             Continue to Activation
@@ -17732,6 +18148,201 @@ function IndexPopup() {
         </>
       )}
 
+      {/* Vault Password Setup Modal (for enabling security layers on wallets without password) */}
+      {vaultPasswordSetup.show && (
+        <>
+          {/* Modal Backdrop */}
+          <div 
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.9)',
+              backdropFilter: 'blur(12px)',
+              zIndex: 2001,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            {/* Modal Content */}
+            <div 
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 320,
+                background: '#131318',
+                borderRadius: 16,
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                overflow: 'hidden',
+                boxShadow: '0 8px 32px rgba(0, 0, 0, 0.9)'
+              }}
+            >
+              {/* Modal Header */}
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '20px 20px 16px 20px',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+              }}>
+                <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>
+                  Set Vault Password
+                </span>
+              </div>
+
+              {/* Modal Body */}
+              <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* Info Box */}
+                <div style={{
+                  padding: '16px',
+                  background: 'rgba(139, 92, 246, 0.1)',
+                  border: '1px solid rgba(139, 92, 246, 0.3)',
+                  borderRadius: 12,
+                  textAlign: 'center'
+                }}>
+                  <div style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 12,
+                    background: 'rgba(139, 92, 246, 0.15)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    margin: '0 auto 12px auto'
+                  }}>
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                    </svg>
+                  </div>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#8b5cf6', marginBottom: 4 }}>
+                    Vault Password Required
+                  </div>
+                  <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)', lineHeight: 1.5 }}>
+                    Create a password to enable security layers on this wallet. This password will be used for vault transactions.
+                  </div>
+                </div>
+
+                {/* Wallet Info */}
+                <div style={{
+                  padding: '12px',
+                  background: 'rgba(255, 255, 255, 0.03)',
+                  borderRadius: 10,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12
+                }}>
+                  <PlanetAvatar seed={vaultPasswordSetup.publicKey} size={36} />
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: '#fff' }}>{walletAccounts.find(w => w.publicKey === vaultPasswordSetup.publicKey)?.name || 'Wallet'}</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', fontFamily: 'monospace' }}>
+                      {vaultPasswordSetup.publicKey.slice(0, 8)}...{vaultPasswordSetup.publicKey.slice(-6)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Password Input */}
+                <input
+                  type="password"
+                  value={vaultPasswordSetup.password}
+                  onChange={(e) => {
+                    setVaultPasswordSetup(prev => ({ ...prev, password: e.target.value, error: '' }))
+                  }}
+                  placeholder="Password (min 6 characters)"
+                  autoFocus
+                  style={{
+                    width: '100%',
+                    padding: '14px 16px',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    border: vaultPasswordSetup.error ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 12,
+                    fontSize: 14,
+                    color: '#fff',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                />
+
+                {/* Confirm Password Input */}
+                <input
+                  type="password"
+                  value={vaultPasswordSetup.confirmPassword}
+                  onChange={(e) => {
+                    setVaultPasswordSetup(prev => ({ ...prev, confirmPassword: e.target.value, error: '' }))
+                  }}
+                  placeholder="Confirm Password"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && vaultPasswordSetup.password && vaultPasswordSetup.confirmPassword) {
+                      completeVaultPasswordSetup()
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '14px 16px',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    border: vaultPasswordSetup.error ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 12,
+                    fontSize: 14,
+                    color: '#fff',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                />
+
+                {/* Error Message */}
+                {vaultPasswordSetup.error && (
+                  <div style={{ fontSize: 12, color: '#ef4444', marginTop: -8 }}>
+                    {vaultPasswordSetup.error}
+                  </div>
+                )}
+
+                {/* Submit Button */}
+                <button
+                  onClick={completeVaultPasswordSetup}
+                  disabled={vaultPasswordSetup.isSubmitting || !vaultPasswordSetup.password || !vaultPasswordSetup.confirmPassword}
+                  style={{
+                    width: '100%',
+                    padding: '14px',
+                    background: (vaultPasswordSetup.password && vaultPasswordSetup.confirmPassword) 
+                      ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)' 
+                      : 'rgba(255, 255, 255, 0.1)',
+                    border: 'none',
+                    borderRadius: 12,
+                    fontSize: 14,
+                    fontWeight: 600,
+                    color: (vaultPasswordSetup.password && vaultPasswordSetup.confirmPassword) ? '#fff' : 'rgba(255, 255, 255, 0.3)',
+                    cursor: vaultPasswordSetup.isSubmitting || !vaultPasswordSetup.password || !vaultPasswordSetup.confirmPassword ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {vaultPasswordSetup.isSubmitting ? 'Setting password...' : 'Set Password & Continue'}
+                </button>
+
+                {/* Cancel Button */}
+                <button
+                  onClick={() => {
+                    setVaultPasswordSetup({ show: false, publicKey: '', password: '', confirmPassword: '', error: '', isSubmitting: false, layerToEnable: null })
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    background: 'transparent',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: 12,
+                    fontSize: 13,
+                    color: 'rgba(255, 255, 255, 0.5)',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Header */}
       <div style={styles.header}>
         <div style={styles.headerTitle}>
@@ -18300,7 +18911,7 @@ function IndexPopup() {
               <line x1="15" y1="9" x2="15.01" y2="9"/>
             </svg>
           </div>
-          {/* Voice Unlock Icon (Microphone) */}
+          {/* Voice Layer Icon (Microphone) */}
           <div 
             onClick={() => {
               setEditingWallet(walletAccounts[activeAccountIndex])
@@ -18313,13 +18924,13 @@ function IndexPopup() {
               width: 28,
               height: 28,
               borderRadius: 8,
-              background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.03)',
+              background: securitySettings?.voiceLayerEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.03)',
               cursor: 'pointer',
               transition: 'all 0.2s ease',
-              border: voiceUnlockEnabled ? '1px solid rgba(34, 197, 94, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
+              border: securitySettings?.voiceLayerEnabled ? '1px solid rgba(34, 197, 94, 0.15)' : '1px solid rgba(255, 255, 255, 0.05)'
             }}
           >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={securitySettings?.voiceLayerEnabled ? '#22c55e' : 'rgba(255,255,255,0.3)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
               <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
               <line x1="12" y1="19" x2="12" y2="23"/>

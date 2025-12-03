@@ -2069,6 +2069,160 @@ app.post('/debug/update-home', async (req, res) => {
     }
 });
 
+// ============================================================================
+// JUPITER SWAP PROXY - Keeps API key secure on server
+// ============================================================================
+
+const JUPITER_API_KEY = process.env.JUPITER_API_KEY || '';
+const JUPITER_ULTRA_API = 'https://api.jup.ag/ultra/v1';
+const JUPITER_SWAP_API = 'https://api.jup.ag/swap/v1';
+
+// GET /jupiter/quote - Proxy quote requests to Jupiter
+app.get('/jupiter/quote', async (req, res) => {
+    try {
+        const queryString = new URLSearchParams(req.query as Record<string, string>).toString();
+        const response = await fetch(`${JUPITER_SWAP_API}/quote?${queryString}`, {
+            headers: {
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            }
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Quote error:', e);
+        res.status(500).json({ error: 'Failed to fetch quote' });
+    }
+});
+
+// POST /jupiter/swap - Proxy swap transaction requests to Jupiter
+app.post('/jupiter/swap', async (req, res) => {
+    try {
+        const response = await fetch(`${JUPITER_SWAP_API}/swap`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            },
+            body: JSON.stringify(req.body)
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Swap error:', e);
+        res.status(500).json({ error: 'Failed to build swap transaction' });
+    }
+});
+
+// POST /jupiter/ultra/order - Ultra API for simplified swaps (recommended)
+app.post('/jupiter/ultra/order', async (req, res) => {
+    try {
+        const response = await fetch(`${JUPITER_ULTRA_API}/order`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            },
+            body: JSON.stringify(req.body)
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Ultra order error:', e);
+        res.status(500).json({ error: 'Failed to create ultra order' });
+    }
+});
+
+// GET /jupiter/ultra/order/:signature - Check Ultra order status
+app.get('/jupiter/ultra/order/:signature', async (req, res) => {
+    try {
+        const response = await fetch(`${JUPITER_ULTRA_API}/order/${req.params.signature}`, {
+            headers: {
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            }
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Ultra status error:', e);
+        res.status(500).json({ error: 'Failed to get order status' });
+    }
+});
+
+// GET /jupiter/ultra/balances/:wallet - Get wallet token balances (Ultra API)
+app.get('/jupiter/ultra/balances/:wallet', async (req, res) => {
+    try {
+        const response = await fetch(`${JUPITER_ULTRA_API}/balances/${req.params.wallet}`, {
+            headers: {
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            }
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Balances error:', e);
+        res.status(500).json({ error: 'Failed to get balances' });
+    }
+});
+
+// GET /jupiter/ultra/shield - Check if token is flagged (rug protection)
+app.get('/jupiter/ultra/shield', async (req, res) => {
+    try {
+        const queryString = new URLSearchParams(req.query as Record<string, string>).toString();
+        const response = await fetch(`${JUPITER_ULTRA_API}/shield?${queryString}`, {
+            headers: {
+                'Accept': 'application/json',
+                'x-api-key': JUPITER_API_KEY
+            }
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            return res.status(response.status).json(error);
+        }
+        
+        const data = await response.json();
+        res.json(data);
+    } catch (e) {
+        console.error('[JUPITER] Shield error:', e);
+        res.status(500).json({ error: 'Failed to check token shield' });
+    }
+});
+
 app.listen(PORT, () => {
     console.log(`ARGUS Vault API running on port ${PORT}`);
 });

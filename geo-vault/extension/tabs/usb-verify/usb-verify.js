@@ -13,8 +13,8 @@ let verificationSucceeded = false;
 // Get params from URL (device info kept private for security)
 const urlParams = new URLSearchParams(window.location.search);
 const requestId = urlParams.get('requestId');
-const expectedVendorId = parseInt(urlParams.get('vendorId') || '0');
-const expectedProductId = parseInt(urlParams.get('productId') || '0');
+// NOTE: We only match by NAME now - vendorId/productId can change between connections
+const expectedName = urlParams.get('name') || '';
 
 // Helper to store result
 async function storeVerificationResult(success, errorMsg = null) {
@@ -92,8 +92,16 @@ selectBtn.addEventListener('click', async () => {
       return;
     }
     
-    // Check if device matches
-    const matches = device.vendorId === expectedVendorId && device.productId === expectedProductId;
+    // Check if device NAME matches the registered one
+    // NOTE: We match by NAME only since USB device IDs can change between connections
+    const selectedName = device.productName || '';
+    const matches = selectedName.toLowerCase() === expectedName.toLowerCase();
+    
+    console.log('[USB Verify] Device check:', {
+      selectedName: device.productName,
+      expectedName,
+      matches
+    });
     
     if (matches) {
       status.textContent = 'Device verified ✓';

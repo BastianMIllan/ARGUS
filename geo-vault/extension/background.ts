@@ -394,38 +394,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   // Verify password against SERVER (for security layer operations)
+  // Each wallet/vault has its own password stored on the server
   if (message.type === "VERIFY_SERVER_PASSWORD") {
     (async () => {
       try {
-        const { publicKey, password, isImportedVault } = message
+        const { publicKey, password } = message
         if (!publicKey || !password) {
           sendResponse({ success: false, error: "Missing publicKey or password" })
           return
         }
         
-        // For imported Vaults, ONLY verify against server (skip local check)
-        // The imported Vault has its own password stored on the server
-        if (isImportedVault) {
-          const serverResult = await verifyServerPassword(publicKey, password)
-          if (!serverResult.success) {
-            sendResponse({ success: false, error: "Incorrect vault password" })
-            return
-          }
-          sendResponse({ success: true })
-          return
-        }
-        
-        // For main wallet, first verify locally (to confirm user knows their local password)
-        const localResult = await verifyPassword(password)
-        if (!localResult.success) {
-          sendResponse({ success: false, error: "Incorrect password" })
-          return
-        }
-        
-        // Then verify against server
+        // Always verify against server for the specific wallet's password
+        // Each vault has its own password set during vault creation
         const serverResult = await verifyServerPassword(publicKey, password)
-        if (!serverResult.success && serverResult.hasPassword) {
-          sendResponse({ success: false, error: "This wallet is protected by a different password. Use the original vault password." })
+        if (!serverResult.success) {
+          sendResponse({ success: false, error: "Incorrect vault password" })
           return
         }
         
@@ -1494,6 +1477,7 @@ async function linkSeedPhrase(seedPhrase: string, password: string) {
 }
 
 // Derive a new wallet from the seed phrase at a specific index
+// If no seed phrase exists (private key import), generate a random wallet
 async function deriveNewWallet(index: number) {
   try {
     const isLocked = await sessionStorage.get<boolean>("locked")
@@ -1502,8 +1486,17 @@ async function deriveNewWallet(index: number) {
     }
 
     const encryptedMnemonic = await storage.get<string>("encryptedMnemonic")
+    
+    // If no seed phrase, generate a random wallet instead of deriving
     if (!encryptedMnemonic) {
-      throw new Error("No seed phrase stored. Cannot derive additional wallets from a private key import.")
+      console.log("No seed phrase stored, generating random wallet for index:", index)
+      const keypair = Keypair.generate()
+      return {
+        success: true,
+        publicKey: keypair.publicKey.toBase58(),
+        secretKey: bs58.encode(keypair.secretKey),
+        isRandom: true // Flag to indicate this was randomly generated
+      }
     }
 
     const sessionKey = await sessionStorage.get<string>("sessionKey")

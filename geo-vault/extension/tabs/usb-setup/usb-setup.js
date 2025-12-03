@@ -140,10 +140,11 @@ confirmBtn.addEventListener('click', async () => {
     loading.classList.add('show');
     status.textContent = '';
     
-    // Verify password via background script
+    // Verify password via background script (against server for this specific wallet)
     const response = await chrome.runtime.sendMessage({
-      type: 'VERIFY_PASSWORD',
-      password: password
+      type: 'VERIFY_SERVER_PASSWORD',
+      password: password,
+      publicKey: publicKey
     });
     
     if (!response.success) {
