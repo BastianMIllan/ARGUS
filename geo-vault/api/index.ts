@@ -2282,6 +2282,40 @@ app.get('/jupiter/ultra/shield', async (req, res) => {
     }
 });
 
+// Privacy Policy page
+import path from 'path';
+import fs from 'fs';
+
+app.get('/privacy', (req, res) => {
+    const privacyPath = path.join(__dirname, 'privacy-policy.html');
+    if (fs.existsSync(privacyPath)) {
+        res.sendFile(privacyPath);
+    } else {
+        res.send(`
+            <html>
+            <head><title>Privacy Policy - Argus Wallet</title></head>
+            <body style="font-family: sans-serif; max-width: 800px; margin: 50px auto; padding: 20px;">
+                <h1>Privacy Policy - Argus Wallet</h1>
+                <p>Last Updated: December 4, 2025</p>
+                <h2>Summary</h2>
+                <p>Argus Wallet is designed with privacy as a core principle. Your private keys never leave your device, location data is processed using Zero-Knowledge proofs, and we do not collect, store, or sell your personal information.</p>
+                <h2>Data Collection</h2>
+                <p>We do NOT collect: private keys, exact GPS coordinates, browsing history, or any personal data.</p>
+                <p>All wallet data is stored locally on your device and encrypted.</p>
+                <h2>Location Data</h2>
+                <p>Location is used for geo-fencing security. We use Zero-Knowledge proofs to verify you're in an approved zone without ever knowing your actual position.</p>
+                <h2>Contact</h2>
+                <p>Email: privacy@argus.foundation</p>
+            </body>
+            </html>
+        `);
+    }
+});
+
+app.get('/privacy-policy', (req, res) => {
+    res.redirect('/privacy');
+});
+
 app.listen(PORT, () => {
     console.log(`ARGUS Vault API running on port ${PORT}`);
 });
