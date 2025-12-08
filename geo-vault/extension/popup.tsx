@@ -17,6 +17,8 @@ import Globe from "./components/Globe"
 import { PnlShareCard } from "./components/PnlShareCard"
 import { subscribeToAccountChanges, unsubscribeFromAccountChanges, subscribeToLogs } from "./utils/subscriptions"
 import { t, LANGUAGE_FROM_NAME, type Language } from "./utils/i18n"
+import { FEATURES, getComingSoonMessage } from "./utils/feature-flags"
+import { ComingSoonWrapper, ComingSoonBadge } from "./components/ComingSoon"
 import { 
   startVoiceEnrollment,
   enrollVoiceSample, 
@@ -406,6 +408,82 @@ const shortenAddress = (address: string) => {
     return `${address.slice(0, 4)}...${address.slice(-4)}`;
 }
 
+// Coming Soon Layer Row - shows a disabled layer with "Soon" badge
+const ComingSoonLayerRow = ({ 
+  icon, 
+  title, 
+  subtitle
+}: { 
+  icon: React.ReactNode; 
+  title: string; 
+  subtitle: string;
+}) => {
+  return (
+    <div 
+      style={{ 
+        display: 'flex', 
+        alignItems: 'center', 
+        justifyContent: 'space-between', 
+        padding: '12px 16px',
+        borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+        opacity: 0.5
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{
+          width: 32,
+          height: 32,
+          borderRadius: 8,
+          background: 'rgba(255, 255, 255, 0.05)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center'
+        }}>
+          {icon}
+        </div>
+        <div>
+          <div style={{ 
+            fontSize: 13, 
+            color: '#fff', 
+            fontWeight: 500,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8
+          }}>
+            {title}
+            <span style={{
+              padding: '2px 6px',
+              background: 'rgba(255, 255, 255, 0.08)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: 4,
+              fontSize: 8,
+              fontWeight: 600,
+              color: 'rgba(255, 255, 255, 0.5)',
+              textTransform: 'uppercase' as const
+            }}>
+              Soon
+            </span>
+          </div>
+          <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.3)' }}>
+            {subtitle}
+          </div>
+        </div>
+      </div>
+      <div style={{
+        padding: '6px 12px',
+        background: 'rgba(255, 255, 255, 0.03)',
+        border: '1px solid rgba(255, 255, 255, 0.08)',
+        borderRadius: 8,
+        fontSize: 11,
+        color: 'rgba(255, 255, 255, 0.3)',
+        fontWeight: 500
+      }}>
+        Locked
+      </div>
+    </div>
+  );
+};
+
 function IndexPopup() {
   // Persistent Storage
   const [storedSecret, setStoredSecret] = useStorage<string>("geo_vault_secret")
@@ -693,7 +771,7 @@ function IndexPopup() {
     confirmPassword: string
     error: string
     isSubmitting: boolean
-    layerToEnable: 'voice' | 'geo' | null
+    layerToEnable: 'voice' | 'geo' | 'wifi' | 'biometric' | null
   }>({ show: false, publicKey: '', password: '', confirmPassword: '', error: '', isSubmitting: false, layerToEnable: null })
   const [showSeedPhrase, setShowSeedPhrase] = useState(false)
   const [seedPhrase, setSeedPhrase] = useState("")
@@ -881,6 +959,8 @@ function IndexPopup() {
     recipientName?: string;
     status: 'confirm' | 'processing' | 'success' | 'error';
     error?: string;
+    signature?: string;
+    executionTime?: number;
     onConfirm: () => Promise<void>;
   }>({
     show: false,
@@ -992,7 +1072,7 @@ function IndexPopup() {
               usb: true
             }
             console.log('[Popup] Pre-completed layers:', preCompleted)
-            console.log('[Popup] Verified geo location:', pendingState.verifiedGeoLocation)
+            console.log('[Popup] Resuming with verified geo location')
             console.log('[Popup] Enabled layers from storage:', pendingState.txVerificationModal?.enabledLayers)
             console.log('[Popup] Security settings from storage:', pendingState.securitySettings)
             setPendingVerificationLayers(preCompleted)
@@ -1041,7 +1121,7 @@ function IndexPopup() {
               bluetooth: true
             }
             console.log('[Popup] Pre-completed layers:', preCompleted)
-            console.log('[Popup] Verified geo location:', pendingState.verifiedGeoLocation)
+            console.log('[Popup] Resuming with verified geo location')
             console.log('[Popup] Enabled layers from storage:', pendingState.txVerificationModal?.enabledLayers)
             console.log('[Popup] Security settings from storage:', pendingState.securitySettings)
             setPendingVerificationLayers(preCompleted)
@@ -1632,109 +1712,58 @@ function IndexPopup() {
     }
   }, [storedAccounts, storedSecret, wallet, storedUsername])
 
-  // Check for pending USB device on popup open (e.g., after USB picker closed popup)
+  // Check if we should open a specific vault after USB/Bluetooth setup
   useEffect(() => {
-    // Only run when we have wallet accounts loaded and we're on main view
-    if (walletAccounts.length > 0 && view === 'main') {
-      chrome.runtime.sendMessage({ type: 'GET_PENDING_USB_DEVICE' }).then(response => {
-        if (response?.success && response?.data) {
-          const pendingUsb = response.data
-          console.log('[USB] Found pending USB device on popup open:', pendingUsb)
+    console.log('[Setup] useEffect running, walletAccounts.length:', walletAccounts.length)
+    
+    // Run when we have wallet accounts loaded
+    if (walletAccounts.length > 0) {
+      console.log('[Setup] Checking storage for openVaultAfterSetup...')
+      
+      // Check local storage for vault to open (set by USB/Bluetooth setup tabs)
+      chrome.storage.local.get('openVaultAfterSetup').then(async (result) => {
+        console.log('[Setup] Storage result:', result)
+        
+        const data = result.openVaultAfterSetup
+        if (data && data.publicKey && (Date.now() - data.timestamp) < 60000) {
+          console.log('[Setup] Found valid vault to open:', data.publicKey)
+          console.log('[Setup] Timestamp age:', Date.now() - data.timestamp, 'ms')
+          
+          // Clear it immediately so it doesn't trigger again
+          chrome.storage.local.remove('openVaultAfterSetup')
+          console.log('[Setup] Cleared storage')
           
           // Find the wallet that matches this public key
-          const walletToEdit = walletAccounts.find(w => w.publicKey === pendingUsb.publicKey)
+          const walletToOpen = walletAccounts.find(w => w.publicKey === data.publicKey)
+          console.log('[Setup] Found wallet:', walletToOpen?.name || 'NOT FOUND')
+          console.log('[Setup] All wallet publicKeys:', walletAccounts.map(w => w.publicKey))
           
-          if (walletToEdit) {
-            console.log('[USB] Navigating to edit-wallet for:', walletToEdit.name)
+          if (walletToOpen) {
+            // Find the index of this wallet and set it as active
+            const walletIndex = walletAccounts.findIndex(w => w.publicKey === data.publicKey)
+            console.log('[Setup] Setting activeAccountIndex to:', walletIndex)
+            if (walletIndex !== -1) {
+              setActiveAccountIndex(walletIndex)
+            }
             
-            // Set up the editing wallet and navigate to edit-wallet view
-            setEditingWallet(walletToEdit)
-            setEditWalletName(walletToEdit.name)
-            setShowEditPrivateKey(false)
-            setView('edit-wallet')
-            
-            // The edit-wallet useEffect will then detect the pending USB and show the modal
-          } else {
-            console.log('[USB] Could not find wallet with publicKey:', pendingUsb.publicKey)
-            // Clear it since we can't find the wallet
-            chrome.runtime.sendMessage({ type: 'CLEAR_PENDING_USB_DEVICE' })
+            // Go to main view with this wallet selected
+            console.log('[Setup] Setting view to main')
+            setView('main')
+          }
+        } else {
+          console.log('[Setup] No valid vault data found or expired')
+          if (data) {
+            console.log('[Setup] Data exists but:', {
+              hasPublicKey: !!data.publicKey,
+              age: Date.now() - data.timestamp
+            })
           }
         }
       }).catch(err => {
-        console.log('[USB] Error checking for pending USB:', err)
-      })
-
-      // Also check for pending Bluetooth device on popup open
-      chrome.runtime.sendMessage({ type: 'GET_PENDING_BLUETOOTH_DEVICE' }).then(response => {
-        if (response?.success && response?.data) {
-          const pendingBt = response.data
-          console.log('[Bluetooth] Found pending Bluetooth device on popup open:', pendingBt)
-          
-          // Find the wallet that matches this public key
-          const walletToEdit = walletAccounts.find(w => w.publicKey === pendingBt.publicKey)
-          
-          if (walletToEdit) {
-            console.log('[Bluetooth] Navigating to edit-wallet for:', walletToEdit.name)
-            
-            // Set up the editing wallet and navigate to edit-wallet view
-            setEditingWallet(walletToEdit)
-            setEditWalletName(walletToEdit.name)
-            setShowEditPrivateKey(false)
-            setView('edit-wallet')
-            
-            // Show password confirmation modal directly
-            setTimeout(async () => {
-              setConfirmPassword("")
-              setConfirmPasswordError("")
-              setConfirmModal({
-                show: true,
-                title: 'Enable Bluetooth',
-                message: 'Enter this vault\'s password to enable this Bluetooth device as a security layer.',
-                highlightText: pendingBt.device.name,
-                iconType: 'shield',
-                confirmText: 'Enable',
-                danger: false,
-                requirePassword: true,
-                onConfirm: async (password?: string) => {
-                  if (!password) {
-                    setConfirmPasswordError("Password is required")
-                    return
-                  }
-                  try {
-                    const verifyResponse = await chrome.runtime.sendMessage({
-                      type: "VERIFY_SERVER_PASSWORD",
-                      password: password,
-                      publicKey: pendingBt.publicKey
-                    })
-                    if (verifyResponse.success) {
-                      setUpdatingSecurityLayer('bluetooth')
-                      await updateSecurityLayer(pendingBt.publicKey, 'bluetooth', true, pendingBt.device)
-                      setSecuritySettings(prev => prev ? { ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device } : null)
-                      // Also update vaultRules if in vault creation flow
-                      setVaultRules(prev => ({ ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device }))
-                      setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                      setSuccessModal({ show: true, deviceName: pendingBt.device.name || 'Bluetooth Device', type: 'enabled', deviceType: 'bluetooth' })
-                      setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                    } else {
-                      setConfirmPasswordError("Incorrect password")
-                    }
-                  } catch (error: any) {
-                    setConfirmPasswordError(error.message || "Failed to update")
-                  } finally {
-                    setUpdatingSecurityLayer(null)
-                  }
-                }
-              })
-            }, 100)
-          } else {
-            console.log('[Bluetooth] Could not find wallet with publicKey:', pendingBt.publicKey)
-          }
-        }
-      }).catch(err => {
-        console.log('[Bluetooth] Error checking for pending Bluetooth:', err)
+        console.log('[Setup] Error checking for vault to open:', err)
       })
     }
-  }, [walletAccounts, view])
+  }, [walletAccounts])
 
   // Poll for 2FA Mobile/Biometric session status when QR modal is open
   useEffect(() => {
@@ -1909,122 +1938,6 @@ function IndexPopup() {
         setVoiceUnlockEnabled(result.enabled || false)
       }).catch(err => {
         console.error('Failed to check voice unlock status:', err)
-      })
-      
-      // Check for pending USB device selection (from when popup closed during USB picker)
-      chrome.runtime.sendMessage({ type: 'GET_PENDING_USB_DEVICE' }).then(response => {
-        if (response?.success && response?.data) {
-          const pendingUsb = response.data
-          // Only process if it's for the same wallet
-          if (pendingUsb.publicKey === editingWallet.publicKey) {
-            console.log('[USB] Found pending USB device:', pendingUsb.device)
-            
-            // Clear it so it doesn't show again
-            chrome.runtime.sendMessage({ type: 'CLEAR_PENDING_USB_DEVICE' })
-            
-            // Show password confirmation modal
-            setConfirmPassword("")
-            setConfirmPasswordError("")
-            setConfirmModal({
-              show: true,
-              title: 'Enable USB Key',
-              message: 'Enter this vault\'s password to enable this USB device as a security layer.',
-              highlightText: pendingUsb.device.productName,
-              iconType: 'usb',
-              confirmText: 'Enable',
-              danger: false,
-              requirePassword: true,
-              onConfirm: async (password?: string) => {
-                if (!password) {
-                  setConfirmPasswordError("Password is required")
-                  return
-                }
-                try {
-                  const verifyResponse = await chrome.runtime.sendMessage({
-                    type: "VERIFY_SERVER_PASSWORD",
-                    password: password,
-                    publicKey: pendingUsb.publicKey
-                  })
-                  if (verifyResponse.success) {
-                    setUpdatingSecurityLayer('usb')
-                    await updateSecurityLayer(pendingUsb.publicKey, 'usb', true, pendingUsb.device)
-                    setSecuritySettings(prev => prev ? { ...prev, usbEnabled: true, usbDevice: pendingUsb.device } : null)
-                    setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                    // Show beautiful success modal
-                    setSuccessModal({ show: true, deviceName: pendingUsb.device.productName || 'USB Device', type: 'enabled', deviceType: 'usb' })
-                    // Auto-close after 3 seconds
-                    setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                  } else {
-                    setConfirmPasswordError("Incorrect password")
-                  }
-                } catch (error: any) {
-                  setConfirmPasswordError(error.message || "Failed to update")
-                } finally {
-                  setUpdatingSecurityLayer(null)
-                }
-              }
-            })
-          }
-        }
-      }).catch(err => {
-        console.log('No pending USB device:', err)
-      })
-
-      // Check for pending Bluetooth device setup (from when popup closed during Bluetooth picker)
-      chrome.runtime.sendMessage({ type: 'GET_PENDING_BLUETOOTH_DEVICE' }).then(response => {
-        if (response?.success && response?.data) {
-          const pendingBt = response.data
-          // Only process if it's for the same wallet
-          if (pendingBt.publicKey === editingWallet.publicKey) {
-            console.log('[Bluetooth] Found pending Bluetooth device:', pendingBt.device)
-            
-            // Show password confirmation modal (like USB)
-            setConfirmPassword("")
-            setConfirmPasswordError("")
-            setConfirmModal({
-              show: true,
-              title: 'Enable Bluetooth',
-              message: 'Enter this vault\'s password to enable this Bluetooth device as a security layer.',
-              highlightText: pendingBt.device.name,
-              iconType: 'shield',
-              confirmText: 'Enable',
-              danger: false,
-              requirePassword: true,
-              onConfirm: async (password?: string) => {
-                if (!password) {
-                  setConfirmPasswordError("Password is required")
-                  return
-                }
-                try {
-                  const verifyResponse = await chrome.runtime.sendMessage({
-                    type: "VERIFY_SERVER_PASSWORD",
-                    password: password,
-                    publicKey: pendingBt.publicKey
-                  })
-                  if (verifyResponse.success) {
-                    setUpdatingSecurityLayer('bluetooth')
-                    await updateSecurityLayer(pendingBt.publicKey, 'bluetooth', true, pendingBt.device)
-                    setSecuritySettings(prev => prev ? { ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device } : null)
-                    // Also update vaultRules if in vault creation flow
-                    setVaultRules(prev => ({ ...prev, bluetoothEnabled: true, bluetoothDevice: pendingBt.device }))
-                    setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                    // Show success modal
-                    setSuccessModal({ show: true, deviceName: pendingBt.device.name || 'Bluetooth Device', type: 'enabled', deviceType: 'bluetooth' })
-                    setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                  } else {
-                    setConfirmPasswordError("Incorrect password")
-                  }
-                } catch (error: any) {
-                  setConfirmPasswordError(error.message || "Failed to update")
-                } finally {
-                  setUpdatingSecurityLayer(null)
-                }
-              }
-            })
-          }
-        }
-      }).catch(err => {
-        console.log('No pending Bluetooth device:', err)
       })
     }
   }, [view, editingWallet])
@@ -3071,7 +2984,7 @@ function IndexPopup() {
     preVerifiedGeoLocation?: { latitude: number; longitude: number; accuracy?: number },
     preEnabledLayers?: { voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; wifi: boolean; biometric: boolean }
   ): Promise<boolean> => {
-    console.log('[runSecurityVerification] Called, wallet:', !!wallet, 'preCompletedLayers:', preCompletedLayers, 'preVerifiedGeoLocation:', preVerifiedGeoLocation, 'preEnabledLayers:', preEnabledLayers)
+    console.log('[runSecurityVerification] Called, preCompletedLayers:', preCompletedLayers ? 'yes' : 'no')
     if (!wallet) return false
 
     // Store verified geo location - either from pre-verified or will be set during geo verification
@@ -3207,11 +3120,11 @@ function IndexPopup() {
               if (verified && location) {
                 // Store verified location for later use (server approval) - include accuracy for adaptive geo-fence
                 verifiedGeoLocation = { latitude: location.latitude, longitude: location.longitude, accuracy: location.accuracy }
-                console.log('[Geo] Saved verifiedGeoLocation with accuracy:', verifiedGeoLocation)
+                console.log('[Geo] Location captured')
                 // Also save to state for use in handleVerifyButtonClick (for later USB/Bluetooth saves)
                 setPendingVerifiedGeoLocation(verifiedGeoLocation)
               }
-              console.log('[Geo] Verified:', verified, location?.latitude?.toFixed(4), location?.longitude?.toFixed(4), 'accuracy:', location?.accuracy, 'meters')
+              console.log('[Geo] Verified:', verified)
             } catch (e) {
               console.error('[Geo] Verification error:', e)
               verified = true // Skip on error for demo
@@ -3257,7 +3170,7 @@ function IndexPopup() {
                   timestamp: Date.now()
                 }
               })
-              console.log('[USB] Saved pending transaction state with activeWallet:', activeWallet, 'verifiedGeoLocation:', verifiedGeoLocation)
+              console.log('[USB] Saved pending transaction state')
               
               // Open as a FULL TAB - popup windows have WebUSB restrictions!
               const tabUrl = chrome.runtime.getURL(
@@ -3569,11 +3482,11 @@ function IndexPopup() {
           const multisigKey = new PublicKey(multisigPda)
           const vaultKey = new PublicKey(vaultPda)
           const recipientKey = new PublicKey(recipient)
-          const lamports = parseFloat(amount) * 1e9
+          const lamports = Math.round(parseFloat(amount) * 1e9)
           
           // Use the pre-verified geo location if available, otherwise get a new one
           const location = pendingVerifiedGeoLocation || await getBrowserLocation()
-          console.log("[Security] Using location for server approval:", location, pendingVerifiedGeoLocation ? "(pre-verified)" : "(new)")
+          console.log("[Security] Requesting server approval...")
           
           const txIndex = await getNextTransactionIndex(connection, multisigKey)
           console.log("[Squads] Using transaction index:", txIndex.toString())
@@ -3612,6 +3525,7 @@ function IndexPopup() {
         
         const txEndTime = Date.now()
         setLastTxTime((txEndTime - txStartTime) / 1000)
+        console.log('[Vault Send] Transaction signature:', txSignature)
         setLastTxSignature(txSignature)
         setSendStep("success")
         setStatus("")
@@ -3687,7 +3601,7 @@ function IndexPopup() {
               const multisigKey = new PublicKey(multisigPda)
               const vaultKey = new PublicKey(vaultPda)
               const recipientKey = new PublicKey(recipient)
-              const lamports = parseFloat(amount) * 1e9
+              const lamports = Math.round(parseFloat(amount) * 1e9)
               
               // Get location for server approval
               const location = await getBrowserLocation()
@@ -4853,17 +4767,17 @@ function IndexPopup() {
                   )}
                   {simpleTxModal.status === 'success' && (
                     <div style={{
-                      width: 64,
-                      height: 64,
+                      width: 80,
+                      height: 80,
                       borderRadius: '50%',
-                      background: 'rgba(16, 185, 129, 0.1)',
-                      border: '2px solid #10b981',
+                      background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.15) 0%, rgba(16, 185, 129, 0.08) 100%)',
+                      border: '1px solid rgba(34, 197, 94, 0.2)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       animation: 'simpleTxSuccessPop 0.4s ease-out'
                     }}>
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="3">
+                      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <polyline points="20 6 9 17 4 12"/>
                       </svg>
                     </div>
@@ -4890,90 +4804,128 @@ function IndexPopup() {
                 {/* Title */}
                 <div style={{
                   textAlign: 'center',
-                  marginBottom: 20
+                  marginBottom: simpleTxModal.status === 'success' ? 8 : 20
                 }}>
                   <div style={{
-                    fontSize: 18,
+                    fontSize: simpleTxModal.status === 'success' ? 22 : 18,
                     fontWeight: 600,
                     color: '#fff',
-                    marginBottom: 4
+                    marginBottom: simpleTxModal.status === 'success' ? 6 : 4,
+                    letterSpacing: simpleTxModal.status === 'success' ? '-0.02em' : 'normal'
                   }}>
                     {simpleTxModal.status === 'confirm' && 'Confirm Transaction'}
                     {simpleTxModal.status === 'processing' && 'Processing...'}
-                    {simpleTxModal.status === 'success' && 'Transaction Sent!'}
+                    {simpleTxModal.status === 'success' && 'Transaction Successful'}
                     {simpleTxModal.status === 'error' && 'Transaction Failed'}
                   </div>
-                  <div style={{
-                    fontSize: 12,
-                    color: 'rgba(255, 255, 255, 0.5)'
-                  }}>
-                    {simpleTxModal.status === 'confirm' && 'Review the details below'}
-                    {simpleTxModal.status === 'processing' && 'Please wait...'}
-                    {simpleTxModal.status === 'success' && 'Your transaction was successful'}
-                    {simpleTxModal.status === 'error' && (simpleTxModal.error || 'Something went wrong')}
-                  </div>
-                </div>
-
-                {/* Transaction Details */}
-                <div style={{
-                  background: 'rgba(0, 0, 0, 0.3)',
-                  borderRadius: 12,
-                  padding: 16,
-                  marginBottom: 20
-                }}>
-                  <div style={{
-                    fontSize: 10,
-                    color: 'rgba(255, 255, 255, 0.4)',
-                    textTransform: 'uppercase',
-                    letterSpacing: '1px',
-                    marginBottom: 8
-                  }}>
-                    {simpleTxModal.type === 'send' ? 'SENDING' : 'SWAPPING'}
-                  </div>
-                  <div style={{
-                    fontSize: 24,
-                    fontWeight: 700,
-                    color: '#fff',
-                    display: 'flex',
-                    alignItems: 'baseline',
-                    gap: 6
-                  }}>
-                    {simpleTxModal.amount}
-                    <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
-                      {simpleTxModal.token}
-                    </span>
-                    {simpleTxModal.toToken && (
-                      <>
-                        <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.3)', margin: '0 2px' }}>→</span>
-                        <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
-                          {simpleTxModal.toToken}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  {simpleTxModal.recipient && (
+                  {simpleTxModal.status !== 'success' && (
                     <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      marginTop: 10,
-                      paddingTop: 10,
-                      borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+                      fontSize: 12,
+                      color: 'rgba(255, 255, 255, 0.5)'
                     }}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
-                        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
-                      </svg>
-                      <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontFamily: 'monospace' }}>
-                        {simpleTxModal.recipient}
-                      </span>
-                      {simpleTxModal.recipientName && (
-                        <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)' }}>
-                          ({simpleTxModal.recipientName})
-                        </span>
-                      )}
+                      {simpleTxModal.status === 'confirm' && 'Review the details below'}
+                      {simpleTxModal.status === 'processing' && 'Please wait...'}
+                      {simpleTxModal.status === 'error' && (simpleTxModal.error || 'Something went wrong')}
                     </div>
                   )}
                 </div>
+
+                {/* Success Amount Display */}
+                {simpleTxModal.status === 'success' && (
+                  <div style={{ textAlign: 'center', marginBottom: 16 }}>
+                    <div style={{ fontSize: 32, fontWeight: 700, color: '#fff', marginBottom: 4 }}>
+                      {simpleTxModal.amount} {simpleTxModal.token}
+                    </div>
+                    {simpleTxModal.recipient && (
+                      <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)' }}>
+                        to {simpleTxModal.recipientName || `${simpleTxModal.recipient.slice(0, 4)}...${simpleTxModal.recipient.slice(-4)}`}
+                      </div>
+                    )}
+                    {simpleTxModal.executionTime && (
+                      <div style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        marginTop: 12,
+                        padding: '6px 12px',
+                        background: 'rgba(34, 197, 94, 0.1)',
+                        border: '1px solid rgba(34, 197, 94, 0.2)',
+                        borderRadius: 20,
+                        fontSize: 12,
+                        color: '#22c55e'
+                      }}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <circle cx="12" cy="12" r="10"/>
+                          <polyline points="12 6 12 12 16 14"/>
+                        </svg>
+                        {simpleTxModal.executionTime.toFixed(2)}s
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Transaction Details - only show on confirm/processing */}
+                {(simpleTxModal.status === 'confirm' || simpleTxModal.status === 'processing') && (
+                  <div style={{
+                    background: 'rgba(0, 0, 0, 0.3)',
+                    borderRadius: 12,
+                    padding: 16,
+                    marginBottom: 20
+                  }}>
+                    <div style={{
+                      fontSize: 10,
+                      color: 'rgba(255, 255, 255, 0.4)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '1px',
+                      marginBottom: 8
+                    }}>
+                      {simpleTxModal.type === 'send' ? 'SENDING' : 'SWAPPING'}
+                    </div>
+                    <div style={{
+                      fontSize: 24,
+                      fontWeight: 700,
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      gap: 6
+                    }}>
+                      {simpleTxModal.amount}
+                      <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
+                        {simpleTxModal.token}
+                      </span>
+                      {simpleTxModal.toToken && (
+                        <>
+                          <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.3)', margin: '0 2px' }}>→</span>
+                          <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)', fontWeight: 500 }}>
+                            {simpleTxModal.toToken}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {simpleTxModal.recipient && (
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        marginTop: 10,
+                        paddingTop: 10,
+                        borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+                      }}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2">
+                          <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                        </svg>
+                        <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', fontFamily: 'monospace' }}>
+                          {simpleTxModal.recipient}
+                        </span>
+                        {simpleTxModal.recipientName && (
+                          <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)' }}>
+                            ({simpleTxModal.recipientName})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Action Buttons */}
                 {simpleTxModal.status === 'confirm' && (
@@ -5013,22 +4965,67 @@ function IndexPopup() {
                   </div>
                 )}
                 {simpleTxModal.status === 'success' && (
-                  <button
-                    onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
-                    style={{
-                      width: '100%',
-                      padding: '14px',
-                      background: '#10b981',
-                      border: 'none',
-                      borderRadius: 12,
-                      color: '#fff',
-                      fontSize: 14,
-                      fontWeight: 600,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Done
-                  </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }}>
+                    {/* View on Orbit Button */}
+                    {simpleTxModal.signature && (
+                      <button
+                        onClick={() => window.open(`https://orb.helius.dev/tx/${simpleTxModal.signature}?tab=summary`, '_blank')}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 8,
+                          padding: '12px 16px',
+                          background: 'transparent',
+                          border: '1px solid rgba(255, 255, 255, 0.08)',
+                          borderRadius: 12,
+                          color: 'rgba(255, 255, 255, 0.5)',
+                          fontSize: 14,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+                          e.currentTarget.style.color = 'rgba(255, 255, 255, 0.7)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
+                          e.currentTarget.style.color = 'rgba(255, 255, 255, 0.5)';
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                          <polyline points="15 3 21 3 21 9"/>
+                          <line x1="10" y1="14" x2="21" y2="3"/>
+                        </svg>
+                        View on Orb
+                      </button>
+                    )}
+                    {/* Done Button */}
+                    <button
+                      onClick={() => setSimpleTxModal(prev => ({ ...prev, show: false }))}
+                      style={{
+                        width: '100%',
+                        padding: '14px',
+                        background: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid rgba(255, 255, 255, 0.08)',
+                        borderRadius: 12,
+                        color: '#fff',
+                        fontSize: 15,
+                        fontWeight: 500,
+                        cursor: 'pointer',
+                        transition: 'all 0.2s ease'
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)';
+                      }}
+                    >
+                      Done
+                    </button>
+                  </div>
                 )}
                 {simpleTxModal.status === 'error' && (
                   <div style={{ display: 'flex', gap: 10 }}>
@@ -5770,37 +5767,38 @@ function IndexPopup() {
               )}
 
               {/* Voice Unlock - Always tied to genesis wallet (index 0), shown regardless of which wallet is active */}
-              {walletAccounts[0] && (
-              <div style={{ 
-                borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-                marginTop: 16,
-                paddingTop: 16
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: showVoiceSetup ? 16 : 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: 8,
-                      background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} strokeWidth="2">
-                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                        <line x1="12" y1="19" x2="12" y2="23"/>
-                        <line x1="8" y1="23" x2="16" y2="23"/>
-                      </svg>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 500, color: '#fff' }}>Voice Unlock</div>
-                      <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
-                        {voiceUnlockEnabled ? 'Enabled' : 'Unlock with your voice'}
+              {FEATURES.VOICE_UNLOCK_LAYER ? (
+                walletAccounts[0] && (
+                <div style={{ 
+                  borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                  marginTop: 16,
+                  paddingTop: 16
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: showVoiceSetup ? 16 : 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 8,
+                        background: voiceUnlockEnabled ? 'rgba(34, 197, 94, 0.1)' : 'rgba(255, 255, 255, 0.05)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={voiceUnlockEnabled ? '#22c55e' : 'rgba(255, 255, 255, 0.5)'} strokeWidth="2">
+                          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                          <line x1="12" y1="19" x2="12" y2="23"/>
+                          <line x1="8" y1="23" x2="16" y2="23"/>
+                        </svg>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 500, color: '#fff' }}>Voice Unlock</div>
+                        <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                          {voiceUnlockEnabled ? 'Enabled' : 'Unlock with your voice'}
+                        </div>
                       </div>
                     </div>
-                  </div>
                   
                   {!showVoiceSetup && (
                     <button
@@ -5905,12 +5903,24 @@ function IndexPopup() {
                   )}
                 </div>
               </div>
+              )
+              ) : (
+                <ComingSoonLayerRow 
+                  icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                    <line x1="12" y1="19" x2="12" y2="23"/>
+                    <line x1="8" y1="23" x2="16" y2="23"/>
+                  </svg>}
+                  title="Voice Unlock"
+                  subtitle="Unlock wallet with your voice"
+                />
               )}
             </div>
           </div>
 
           {/* Voice Setup Full-Screen Modal */}
-          {showVoiceSetup && (
+          {FEATURES.VOICE_UNLOCK_LAYER && showVoiceSetup && (
             <>
               <div style={{
                 position: 'fixed',
@@ -8693,11 +8703,12 @@ function IndexPopup() {
               }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                <polyline points="15 3 21 3 21 9"/>
-                <line x1="10" y1="14" x2="21" y2="3"/>
+                <circle cx="12" cy="12" r="10"/>
+                <circle cx="12" cy="12" r="4"/>
+                <line x1="12" y1="2" x2="12" y2="4"/>
+                <line x1="12" y1="20" x2="12" y2="22"/>
               </svg>
-              Solscan
+              Orbit
             </a>
             <a
               href={`https://dexscreener.com/solana/${selectedToken.mint}`}
@@ -8981,46 +8992,21 @@ function IndexPopup() {
           </>
         )}
 
-        {/* USB Success/Disabled Modal - Clean & Elegant */}
+        {/* Security Layer Success/Disabled Modal - Elegant Design */}
         {successModal.show && (
           <>
-            <style>
-              {`
-                @keyframes modalFadeIn {
-                  from { opacity: 0; }
-                  to { opacity: 1; }
-                }
-                @keyframes modalScaleIn {
-                  from { 
-                    opacity: 0; 
-                    transform: scale(0.95);
-                  }
-                  to { 
-                    opacity: 1; 
-                    transform: scale(1);
-                  }
-                }
-                @keyframes checkDraw {
-                  to { stroke-dashoffset: 0; }
-                }
-                @keyframes circleFill {
-                  from { transform: scale(0); opacity: 0; }
-                  to { transform: scale(1); opacity: 1; }
-                }
-                @keyframes fadeUp {
-                  from { opacity: 0; transform: translateY(8px); }
-                  to { opacity: 1; transform: translateY(0); }
-                }
-              `}
-            </style>
+            <style>{`
+              @keyframes modalFadeIn { from { opacity: 0; } to { opacity: 1; } }
+              @keyframes modalScaleIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+            `}</style>
             <div style={{
               position: 'fixed',
               top: 0,
               left: 0,
               right: 0,
               bottom: 0,
-              background: 'rgba(0, 0, 0, 0.8)',
-              backdropFilter: 'blur(12px)',
+              background: 'rgba(0, 0, 0, 0.85)',
+              backdropFilter: 'blur(20px)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -9028,125 +9014,84 @@ function IndexPopup() {
               animation: 'modalFadeIn 0.2s ease-out forwards'
             }}>
               <div style={{
-                background: '#0a0f0a',
+                background: 'linear-gradient(180deg, rgba(17, 17, 20, 0.98) 0%, rgba(12, 12, 14, 0.98) 100%)',
                 borderRadius: 20,
-                padding: '40px 32px 32px',
-                width: '85%',
-                maxWidth: 280,
+                padding: '36px 28px 28px',
+                width: '88%',
+                maxWidth: 300,
                 textAlign: 'center',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.06)',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
                 animation: 'modalScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
               }}>
-                {/* Icon Container */}
+                {/* Icon - Matches swap success design */}
                 <div style={{
                   width: 72,
                   height: 72,
-                  margin: '0 auto 24px',
-                  position: 'relative',
+                  borderRadius: '50%',
+                  background: successModal.type === 'enabled' 
+                    ? 'linear-gradient(135deg, rgba(34, 197, 94, 0.15) 0%, rgba(16, 185, 129, 0.08) 100%)'
+                    : 'linear-gradient(135deg, rgba(239, 68, 68, 0.15) 0%, rgba(220, 38, 38, 0.08) 100%)',
+                  border: `1px solid ${successModal.type === 'enabled' ? 'rgba(34, 197, 94, 0.25)' : 'rgba(239, 68, 68, 0.25)'}`,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center'
+                  justifyContent: 'center',
+                  margin: '0 auto 20px'
                 }}>
-                  {/* Background Circle */}
-                  <div style={{
-                    position: 'absolute',
-                    width: '100%',
-                    height: '100%',
-                    borderRadius: '50%',
-                    background: successModal.type === 'enabled' 
-                      ? 'rgba(16, 185, 129, 0.1)' 
-                      : 'rgba(239, 68, 68, 0.1)',
-                    animation: 'circleFill 0.3s ease-out forwards'
-                  }} />
-                  
-                  {/* Icon */}
                   {successModal.type === 'enabled' ? (
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" style={{ position: 'relative', zIndex: 1 }}>
-                      <path 
-                        d="M5 13l4 4L19 7" 
-                        stroke="#10b981" 
-                        strokeWidth="2.5" 
-                        strokeLinecap="round" 
-                        strokeLinejoin="round"
-                        style={{
-                          strokeDasharray: 24,
-                          strokeDashoffset: 24,
-                          animation: 'checkDraw 0.4s ease-out 0.2s forwards'
-                        }}
-                      />
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12"/>
                     </svg>
                   ) : (
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" style={{ position: 'relative', zIndex: 1 }}>
-                      <path 
-                        d="M18 6L6 18" 
-                        stroke="#ef4444" 
-                        strokeWidth="2.5" 
-                        strokeLinecap="round"
-                        style={{
-                          strokeDasharray: 20,
-                          strokeDashoffset: 20,
-                          animation: 'checkDraw 0.3s ease-out 0.2s forwards'
-                        }}
-                      />
-                      <path 
-                        d="M6 6l12 12" 
-                        stroke="#ef4444" 
-                        strokeWidth="2.5" 
-                        strokeLinecap="round"
-                        style={{
-                          strokeDasharray: 20,
-                          strokeDashoffset: 20,
-                          animation: 'checkDraw 0.3s ease-out 0.35s forwards'
-                        }}
-                      />
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M18 6L6 18M6 6l12 12"/>
                     </svg>
                   )}
                 </div>
 
                 {/* Title */}
                 <h3 style={{
-                  fontSize: 17,
+                  fontSize: 18,
                   fontWeight: 600,
                   color: '#fff',
                   margin: '0 0 8px 0',
-                  letterSpacing: '-0.01em',
-                  animation: 'fadeUp 0.4s ease-out 0.15s both'
+                  letterSpacing: '-0.02em'
                 }}>
-                  {successModal.deviceType === 'voice' 
-                    ? (successModal.type === 'enabled' ? 'Voice Layer Enabled' : 'Voice Layer Disabled')
-                    : successModal.deviceType === 'mobile' 
-                    ? (successModal.type === 'enabled' ? '2FA Mobile Enabled' : '2FA Mobile Disabled')
-                    : successModal.deviceType === 'bluetooth' 
-                    ? (successModal.type === 'enabled' ? 'Bluetooth Enabled' : 'Bluetooth Disabled')
-                    : successModal.deviceType === 'biometric'
-                    ? (successModal.type === 'enabled' ? 'Biometric Enabled' : 'Biometric Disabled')
-                    : (successModal.type === 'enabled' ? 'USB Key Enabled' : 'USB Key Disabled')
-                  }
+                  {successModal.type === 'enabled' ? 'Layer Enabled' : 'Layer Disabled'}
                 </h3>
 
                 {/* Subtitle */}
                 <p style={{
                   fontSize: 13,
-                  color: 'rgba(255, 255, 255, 0.5)',
-                  margin: '0 0 20px 0',
-                  lineHeight: 1.5,
-                  animation: 'fadeUp 0.4s ease-out 0.25s both'
+                  color: 'rgba(255, 255, 255, 0.45)',
+                  margin: '0 0 24px 0',
+                  lineHeight: 1.5
                 }}>
                   {successModal.type === 'enabled' ? (
-                    <><span style={{ color: successModal.type === 'enabled' ? '#10b981' : '#ef4444', fontWeight: 500 }}>{successModal.deviceName}</span> is now required for transactions</>
+                    <><span style={{ color: '#22c55e', fontWeight: 500 }}>{successModal.deviceName}</span> is now active</>
                   ) : (
-                    <>{successModal.deviceType === 'voice' ? 'Voice Layer' : successModal.deviceType === 'mobile' ? '2FA Mobile' : successModal.deviceType === 'bluetooth' ? 'Bluetooth' : successModal.deviceType === 'biometric' ? 'Biometric' : 'USB'} verification has been removed from your vault</>
+                    <>{successModal.deviceType === 'voice' ? 'Voice' : successModal.deviceType === 'mobile' ? '2FA Mobile' : successModal.deviceType === 'bluetooth' ? 'Bluetooth' : successModal.deviceType === 'biometric' ? 'Biometric' : 'USB Key'} has been removed</>
                   )}
                 </p>
 
-                {/* Dismiss hint */}
-                <div style={{
-                  fontSize: 11,
-                  color: 'rgba(255, 255, 255, 0.25)',
-                  animation: 'fadeUp 0.4s ease-out 0.4s both'
-                }}>
-                  Auto-closing...
-                </div>
+                {/* Done Button */}
+                <button
+                  onClick={() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' })}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    borderRadius: 12,
+                    color: 'rgba(255, 255, 255, 0.8)',
+                    fontSize: 14,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease'
+                  }}
+                >
+                  Done
+                </button>
               </div>
             </div>
           </>
@@ -9783,6 +9728,7 @@ function IndexPopup() {
             </div>
 
             {/* 2FA Mobile (WiFi BSSID) Layer */}
+            {FEATURES.MOBILE_2FA_LAYER ? (
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
@@ -9859,20 +9805,68 @@ function IndexPopup() {
                       }
                     })
                   } else {
-                    // Enable 2FA Mobile - Show QR code modal
-                    const { createMobileSession } = await import('./utils/qr-verify')
-                    const session = await createMobileSession(editingWallet.publicKey, 'setup')
-                    if (session) {
-                      setMobileQRModal({
+                    // Enable 2FA Mobile - requires password first
+                    const passwordCheck = await checkServerPassword(editingWallet?.publicKey || '')
+                    
+                    if (!passwordCheck.hasPassword) {
+                      setVaultPasswordSetup({
                         show: true,
-                        mode: 'setup',
-                        layerType: 'wifi',
-                        sessionId: session.sessionId,
-                        qrData: session.qrData,
-                        status: 'pending',
-                        publicKey: editingWallet.publicKey
+                        publicKey: editingWallet?.publicKey || '',
+                        password: '',
+                        confirmPassword: '',
+                        error: '',
+                        isSubmitting: false,
+                        layerToEnable: 'wifi'
                       })
+                      return
                     }
+                    
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Set Up 2FA Mobile',
+                      message: 'Enter this vault\'s password to configure mobile 2FA verification.',
+                      confirmText: 'Continue',
+                      danger: false,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet?.publicKey
+                          })
+                          if (!response.success) {
+                            setConfirmPasswordError("Incorrect password")
+                            return
+                          }
+                          
+                          setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                          
+                          // Now show QR code modal
+                          const { createMobileSession } = await import('./utils/qr-verify')
+                          const session = await createMobileSession(editingWallet.publicKey, 'setup')
+                          if (session) {
+                            setMobileQRModal({
+                              show: true,
+                              mode: 'setup',
+                              layerType: 'wifi',
+                              sessionId: session.sessionId,
+                              qrData: session.qrData,
+                              status: 'pending',
+                              publicKey: editingWallet.publicKey
+                            })
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to verify password")
+                        }
+                      }
+                    })
                   }
                 }}
                 disabled={updatingSecurityLayer === 'wifi'}
@@ -9891,8 +9885,16 @@ function IndexPopup() {
                 {updatingSecurityLayer === 'wifi' ? '...' : (securitySettings?.wifiEnabled ? 'Disable' : 'Enable')}
               </button>
             </div>
+            ) : (
+              <ComingSoonLayerRow
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><path d="M12 18h.01"/></svg>}
+                title="2FA Mobile"
+                subtitle="Mobile ID + WiFi BSSID"
+              />
+            )}
 
             {/* Bluetooth Layer */}
+            {FEATURES.BLUETOOTH_LAYER ? (
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
@@ -9996,8 +9998,16 @@ function IndexPopup() {
                 {updatingSecurityLayer === 'bluetooth' ? '...' : (securitySettings?.bluetoothEnabled ? 'Disable' : 'Enable')}
               </button>
             </div>
+            ) : (
+              <ComingSoonLayerRow
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>}
+                title="Bluetooth"
+                subtitle="Not configured"
+              />
+            )}
 
             {/* USB Device Layer */}
+            {FEATURES.USB_LAYER ? (
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
@@ -10107,8 +10117,16 @@ function IndexPopup() {
                 {updatingSecurityLayer === 'usb' ? '...' : (securitySettings?.usbEnabled ? 'Disable' : 'Enable')}
               </button>
             </div>
+            ) : (
+              <ComingSoonLayerRow
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2"><path d="M12 18v-6"/><path d="M8 18v-1"/><path d="M16 18v-1"/><rect x="6" y="18" width="12" height="4" rx="1"/><path d="M12 12l-4-4h8l-4 4z"/><path d="M12 2v6"/><circle cx="12" cy="5" r="1"/></svg>}
+                title="USB Key"
+                subtitle="Not configured"
+              />
+            )}
 
             {/* Biometric Layer (FaceID/TouchID) */}
+            {FEATURES.BIOMETRIC_LAYER ? (
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
@@ -10186,20 +10204,68 @@ function IndexPopup() {
                       }
                     })
                   } else {
-                    // Enable Biometric - Show QR code modal for mobile setup
-                    const { createBiometricSession } = await import('./utils/qr-verify')
-                    const session = await createBiometricSession(editingWallet.publicKey, 'register')
-                    if (session) {
-                      setMobileQRModal({
+                    // Enable Biometric - requires password first
+                    const passwordCheck = await checkServerPassword(editingWallet?.publicKey || '')
+                    
+                    if (!passwordCheck.hasPassword) {
+                      setVaultPasswordSetup({
                         show: true,
-                        mode: 'setup',
-                        layerType: 'biometric',
-                        sessionId: session.sessionId,
-                        qrData: session.qrData,
-                        status: 'pending',
-                        publicKey: editingWallet.publicKey
+                        publicKey: editingWallet?.publicKey || '',
+                        password: '',
+                        confirmPassword: '',
+                        error: '',
+                        isSubmitting: false,
+                        layerToEnable: 'biometric'
                       })
+                      return
                     }
+                    
+                    setConfirmPassword("")
+                    setConfirmPasswordError("")
+                    setConfirmModal({
+                      show: true,
+                      title: 'Set Up Biometric',
+                      message: 'Enter this vault\'s password to configure FaceID/TouchID verification.',
+                      confirmText: 'Continue',
+                      danger: false,
+                      requirePassword: true,
+                      onConfirm: async (password?: string) => {
+                        if (!password) {
+                          setConfirmPasswordError("Password is required")
+                          return
+                        }
+                        try {
+                          const response = await chrome.runtime.sendMessage({
+                            type: "VERIFY_SERVER_PASSWORD",
+                            password: password,
+                            publicKey: editingWallet?.publicKey
+                          })
+                          if (!response.success) {
+                            setConfirmPasswordError("Incorrect password")
+                            return
+                          }
+                          
+                          setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                          
+                          // Now show QR code modal for mobile setup
+                          const { createBiometricSession } = await import('./utils/qr-verify')
+                          const session = await createBiometricSession(editingWallet.publicKey, 'register')
+                          if (session) {
+                            setMobileQRModal({
+                              show: true,
+                              mode: 'setup',
+                              layerType: 'biometric',
+                              sessionId: session.sessionId,
+                              qrData: session.qrData,
+                              status: 'pending',
+                              publicKey: editingWallet.publicKey
+                            })
+                          }
+                        } catch (error: any) {
+                          setConfirmPasswordError(error.message || "Failed to verify password")
+                        }
+                      }
+                    })
                   }
                 }}
                 disabled={updatingSecurityLayer === 'biometric'}
@@ -10218,8 +10284,16 @@ function IndexPopup() {
                 {updatingSecurityLayer === 'biometric' ? '...' : (securitySettings?.biometricEnabled ? 'Disable' : 'Enable')}
               </button>
             </div>
+            ) : (
+              <ComingSoonLayerRow
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>}
+                title="Biometric"
+                subtitle="FaceID / TouchID"
+              />
+            )}
 
             {/* Voice Layer for Transactions (separate from wallet unlock) */}
+            {FEATURES.VOICE_LAYER ? (
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
@@ -10491,6 +10565,13 @@ function IndexPopup() {
                 {securitySettings?.voiceLayerEnabled ? 'Disable' : 'Set Up'}
               </button>
             </div>
+            ) : (
+              <ComingSoonLayerRow
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>}
+                title="Voice Layer"
+                subtitle="Record voice phrase for security"
+              />
+            )}
           </div>
           )}
 
@@ -11218,41 +11299,41 @@ function IndexPopup() {
           </div>
 
           {/* Content */}
-          <div style={{ flex: 1, padding: '32px 20px', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column' }}>
             
             {/* Amount Section - Clean and prominent */}
             <div style={{
               textAlign: 'center',
-              marginBottom: 32,
-              padding: '24px',
+              marginBottom: 20,
+              padding: '20px',
               background: 'rgba(255, 255, 255, 0.02)',
               borderRadius: 20,
               border: '1px solid rgba(255, 255, 255, 0.04)'
             }}>
               {/* Token Icon */}
               <div style={{
-                width: 52,
-                height: 52,
-                borderRadius: 14,
+                width: 48,
+                height: 48,
+                borderRadius: 12,
                 background: 'rgba(255, 255, 255, 0.05)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                margin: '0 auto 16px',
+                margin: '0 auto 12px',
                 overflow: 'hidden'
               }}>
                 {selectedToken?.logoURI ? (
-                  <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: 32, height: 32, borderRadius: 8 }} />
+                  <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: 28, height: 28, borderRadius: 6 }} />
                 ) : (
-                  <span style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>{(selectedToken?.symbol || 'SOL').slice(0, 2)}</span>
+                  <span style={{ fontSize: 16, fontWeight: 700, color: '#fff' }}>{(selectedToken?.symbol || 'SOL').slice(0, 2)}</span>
                 )}
               </div>
 
               {/* Amount Display */}
-              <div style={{ fontSize: 36, fontWeight: 700, color: '#fff', marginBottom: 6, letterSpacing: '-0.5px' }}>
-                -{amount} <span style={{ fontSize: 24, fontWeight: 500, opacity: 0.8 }}>{selectedToken?.symbol || 'SOL'}</span>
+              <div style={{ fontSize: 28, fontWeight: 700, color: '#fff', marginBottom: 4, letterSpacing: '-0.5px' }}>
+                -{amount} <span style={{ fontSize: 18, fontWeight: 500, opacity: 0.8 }}>{selectedToken?.symbol || 'SOL'}</span>
               </div>
-              <div style={{ fontSize: 15, color: 'rgba(255, 255, 255, 0.4)' }}>
+              <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.4)' }}>
                 ≈ {formatCurrency(usdValue)}
               </div>
             </div>
@@ -11367,42 +11448,33 @@ function IndexPopup() {
                 </span>
               </div>
             </div>
-
-            {/* Security Badge for Vault */}
-            {activeWallet === "vault" && (
-              <div style={{
-                marginTop: 16,
-                padding: '14px 16px',
-                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(16, 185, 129, 0.02))',
-                border: '1px solid rgba(16, 185, 129, 0.15)',
-                borderRadius: 14,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12
-              }}>
-                <div style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: 'rgba(16, 185, 129, 0.15)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                  </svg>
-                </div>
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: '#10b981' }}>Protected by ARGUS</div>
-                  <div style={{ fontSize: 11, color: 'rgba(16, 185, 129, 0.7)' }}>Security verification will be required</div>
-                </div>
-              </div>
-            )}
           </div>
 
+          {/* Spacer to push footer to bottom */}
+          <div style={{ flex: 1 }} />
+
           {/* Footer Buttons */}
-          <div style={{ padding: '16px 20px', display: 'flex', gap: 12 }}>
+          <div style={{ padding: '16px 20px' }}>
+            {/* Security Badge for Vault - Minimal inline version */}
+            {activeWallet === "vault" && (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                marginBottom: 12,
+                padding: '6px 12px',
+                background: 'rgba(16, 185, 129, 0.08)',
+                border: '1px solid rgba(16, 185, 129, 0.15)',
+                borderRadius: 20
+              }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                <span style={{ fontSize: 11, color: '#10b981', fontWeight: 500 }}>Protected by ARGUS</span>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 12 }}>
             <button
               onClick={() => setSendStep("details")}
               style={{
@@ -11456,6 +11528,7 @@ function IndexPopup() {
                 </>
               )}
             </button>
+            </div>
           </div>
         </div>
       )
@@ -11469,25 +11542,25 @@ function IndexPopup() {
         <div style={{ ...styles.container, background: '#0a0a0a' }}>
           {/* Content */}
           <div style={{ flex: 1, padding: '60px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-            {/* Success Icon - Simple green checkmark */}
+            {/* Success Icon - Matches swap success */}
             <div style={{
-              width: 72,
-              height: 72,
+              width: 80,
+              height: 80,
               borderRadius: '50%',
-              background: 'rgba(34, 197, 94, 0.1)',
-              border: '2px solid rgba(34, 197, 94, 0.3)',
+              background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.15) 0%, rgba(16, 185, 129, 0.08) 100%)',
+              border: '1px solid rgba(34, 197, 94, 0.2)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               marginBottom: 24
             }}>
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="20 6 9 17 4 12"/>
               </svg>
             </div>
 
             {/* Title */}
-            <div style={{ fontSize: 20, fontWeight: 600, color: '#fff', marginBottom: 8 }}>
+            <div style={{ fontSize: 22, fontWeight: 600, color: '#fff', marginBottom: 6, letterSpacing: '-0.02em' }}>
               Transaction Successful
             </div>
 
@@ -11506,51 +11579,60 @@ function IndexPopup() {
                 alignItems: 'center', 
                 gap: 6,
                 marginBottom: 32,
-                padding: '8px 16px',
+                padding: '6px 12px',
                 background: 'rgba(34, 197, 94, 0.1)',
                 borderRadius: 20,
                 border: '1px solid rgba(34, 197, 94, 0.2)'
               }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2">
                   <circle cx="12" cy="12" r="10"/>
                   <polyline points="12 6 12 12 16 14"/>
                 </svg>
-                <span style={{ fontSize: 13, color: '#22c55e', fontWeight: 600 }}>
+                <span style={{ fontSize: 12, color: '#22c55e' }}>
                   {lastTxTime.toFixed(2)}s
                 </span>
               </div>
             )}
 
-            {/* View Transaction Link */}
+            {/* View on Orbit Link */}
             {lastTxSignature && (
               <button
-                onClick={() => window.open(`https://orb.helius.dev/tx/${lastTxSignature}`, '_blank')}
+                onClick={() => window.open(`https://orb.helius.dev/tx/${lastTxSignature}?tab=summary`, '_blank')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
+                  justifyContent: 'center',
                   gap: 8,
-                  padding: '12px 20px',
-                  background: 'rgba(255, 255, 255, 0.05)',
-                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                  borderRadius: 12,
-                  color: 'rgba(255, 255, 255, 0.7)',
-                  fontSize: 14,
-                  fontWeight: 500,
-                  cursor: 'pointer'
+                  padding: '10px 16px',
+                  background: 'transparent',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: 10,
+                  color: 'rgba(255, 255, 255, 0.5)',
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+                  e.currentTarget.style.color = 'rgba(255, 255, 255, 0.7)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
+                  e.currentTarget.style.color = 'rgba(255, 255, 255, 0.5)';
                 }}
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                   <polyline points="15 3 21 3 21 9"/>
                   <line x1="10" y1="14" x2="21" y2="3"/>
                 </svg>
-                View on Solscan
+                View on Orb
               </button>
             )}
           </div>
 
           {/* Done Button */}
-          <div style={{ padding: '16px 20px 24px' }}>
+          <div style={{ padding: '20px 24px' }}>
             <button
               onClick={() => { 
                 setView("main"); 
@@ -11563,14 +11645,21 @@ function IndexPopup() {
               }}
               style={{
                 width: '100%',
-                padding: '16px',
-                background: 'rgba(255, 255, 255, 0.9)',
-                border: 'none',
-                borderRadius: 14,
-                color: '#000',
-                fontSize: 16,
-                fontWeight: 600,
-                cursor: 'pointer'
+                padding: '14px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: 12,
+                color: '#fff',
+                fontSize: 15,
+                fontWeight: 500,
+                cursor: 'pointer',
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)';
               }}
             >
               Done
@@ -11786,7 +11875,16 @@ function IndexPopup() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>{selectedToken?.symbol || 'SOL'}</span>
                 <button
-                  onClick={() => setAmount(String(selectedToken?.amount || 0))}
+                  onClick={() => {
+                    // For SOL on master wallet, reserve some for gas fees
+                    // Vault doesn't need reserve - master wallet pays gas
+                    const isSOL = selectedToken?.mint === "So11111111111111111111111111111111111111112" || selectedToken?.symbol === "SOL"
+                    const needsReserve = isSOL && activeWallet === "master"
+                    const maxAmount = needsReserve
+                      ? Math.max(0, (selectedToken?.amount || 0) - MIN_SOL_RESERVE_FOR_FEES)
+                      : (selectedToken?.amount || 0)
+                    setAmount(String(maxAmount))
+                  }}
                   style={{
                     padding: '4px 10px',
                     background: 'rgba(255, 255, 255, 0.08)',
@@ -11826,6 +11924,18 @@ function IndexPopup() {
               </span>
             </div>
           </div>
+
+          {/* Vault gas fee notice */}
+          {activeWallet === "vault" && (
+            <div style={{ 
+              textAlign: 'center',
+              marginBottom: 12,
+              fontSize: 11, 
+              color: 'rgba(255, 255, 255, 0.35)'
+            }}>
+              Ensure your MasterKey has enough SOL to cover gas fees
+            </div>
+          )}
 
           {status && (
             <div style={{ marginBottom: 12, fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', textAlign: 'center', padding: '10px 14px', background: 'rgba(255, 255, 255, 0.05)', borderRadius: 12 }}>
@@ -12803,9 +12913,10 @@ function IndexPopup() {
         return
       }
       
-      // Transak URL with parameters - much easier approval process than MoonPay
+      // Transak URL with parameters - production integration
+      const transakApiKey = process.env.PLASMO_PUBLIC_TRANSAK_API_KEY || ''
       const transakParams = new URLSearchParams({
-        apiKey: '5c846b39-6783-4dff-9433-182545fd76d0', // Transak staging key - get production key from dashboard.transak.com
+        apiKey: transakApiKey,
         network: 'solana',
         defaultCryptoCurrency: buySelectedToken.symbol,
         cryptoCurrencyList: 'SOL,USDC',
@@ -13166,11 +13277,13 @@ function IndexPopup() {
     }
     const allSwapTokens = [solTokenForSwap, ...tokens].filter(t => t.amount > 0)
     
-    // Helper: Check if swapping SOL leaves enough for fees
+    // Helper: Check if swapping SOL leaves enough for fees (only for master wallet)
     const isSwappingSOL = swapFromToken?.mint === "So11111111111111111111111111111111111111112"
     const swapAmountNum = parseFloat(swapAmount) || 0
-    const maxSwappableSOL = isSwappingSOL ? Math.max(0, (swapFromToken?.amount || 0) - MIN_SOL_RESERVE_FOR_FEES) : Infinity
-    const insufficientForFees = isSwappingSOL && swapAmountNum > maxSwappableSOL && swapAmountNum <= (swapFromToken?.amount || 0)
+    // Vault doesn't need SOL reserve - master wallet pays gas
+    const needsSolReserve = isSwappingSOL && activeWallet === "master"
+    const maxSwappableSOL = needsSolReserve ? Math.max(0, (swapFromToken?.amount || 0) - MIN_SOL_RESERVE_FOR_FEES) : Infinity
+    const insufficientForFees = needsSolReserve && swapAmountNum > maxSwappableSOL && swapAmountNum <= (swapFromToken?.amount || 0)
 
     // Fetch Jupiter quote when amount changes - using enhanced swap module
     const fetchSwapQuote = async (amount?: string) => {
@@ -13250,6 +13363,7 @@ function IndexPopup() {
             onConfirm: async () => {
               console.log("[Swap] onConfirm called - starting swap with fallback")
               setSimpleTxModal(prev => ({ ...prev, status: 'processing' }))
+              const startTime = Date.now()
               
               try {
                 // Calculate amount in smallest unit
@@ -13274,11 +13388,17 @@ function IndexPopup() {
                   connection
                 )
                 
+                const executionTime = (Date.now() - startTime) / 1000
                 console.log("[Swap] Final swap result:", result)
                 setSwapResult(result)
                 
                 if (result.success) {
-                  setSimpleTxModal(prev => ({ ...prev, status: 'success' }))
+                  setSimpleTxModal(prev => ({ 
+                    ...prev, 
+                    status: 'success',
+                    signature: result.signature,
+                    executionTime
+                  }))
                   
                   // Refresh balances after successful swap
                   setTimeout(async () => {
@@ -13902,153 +14022,118 @@ function IndexPopup() {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: 24,
+              padding: 32,
               textAlign: 'center'
             }}>
-              {/* Success Icon with Animated Glow */}
+              {/* Success Icon - Elegant minimal design */}
               <div style={{
-                width: 100,
-                height: 100,
+                width: 80,
+                height: 80,
                 borderRadius: '50%',
-                background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.2) 0%, rgba(16, 185, 129, 0.1) 100%)',
-                boxShadow: '0 0 60px rgba(34, 197, 94, 0.2), 0 0 100px rgba(34, 197, 94, 0.1)',
+                background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.15) 0%, rgba(16, 185, 129, 0.08) 100%)',
+                border: '1px solid rgba(34, 197, 94, 0.2)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                marginBottom: 28,
+                marginBottom: 24,
                 position: 'relative'
               }}>
-                <div style={{
-                  position: 'absolute',
-                  inset: -3,
-                  borderRadius: '50%',
-                  background: 'conic-gradient(from 0deg, rgba(34, 197, 94, 0.4), rgba(16, 185, 129, 0.1), rgba(34, 197, 94, 0.4))',
-                  opacity: 0.6,
-                  filter: 'blur(10px)',
-                  animation: 'spin 3s linear infinite'
-                }} />
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ position: 'relative', zIndex: 1 }}>
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="20 6 9 17 4 12"/>
                 </svg>
               </div>
               
               <h2 style={{ 
-                margin: '0 0 8px', 
-                fontSize: 26, 
-                fontWeight: 700, 
-                background: 'linear-gradient(135deg, #22c55e, #10b981)',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
+                margin: '0 0 6px', 
+                fontSize: 22, 
+                fontWeight: 600, 
+                color: '#fff',
                 letterSpacing: '-0.02em'
               }}>
-                Swap Successful!
+                Swap Complete
               </h2>
               
               {swapFromToken && swapToToken && (
                 <>
                   <p style={{ 
-                    margin: '0 0 24px', 
-                    fontSize: 15, 
-                    color: 'rgba(255, 255, 255, 0.5)'
+                    margin: '0 0 28px', 
+                    fontSize: 14, 
+                    color: 'rgba(255, 255, 255, 0.4)'
                   }}>
-                    Your tokens have been swapped
+                    Transaction confirmed
                   </p>
                   
-                  {/* Swap Summary Card */}
+                  {/* Minimal Swap Summary */}
                   <div style={{
                     width: '100%',
-                    maxWidth: 300,
-                    background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.06) 0%, rgba(16, 185, 129, 0.02) 100%)',
-                    border: '1px solid rgba(34, 197, 94, 0.15)',
-                    borderRadius: 20,
-                    padding: 20,
-                    marginBottom: 24
+                    maxWidth: 280,
+                    marginBottom: 28
                   }}>
-                    {/* From */}
+                    {/* From Token */}
                     <div style={{ 
                       display: 'flex', 
                       alignItems: 'center', 
-                      gap: 12,
-                      marginBottom: 16
+                      justifyContent: 'space-between',
+                      padding: '14px 0',
+                      borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
                     }}>
-                      <div style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: '50%',
-                        background: 'rgba(255, 255, 255, 0.05)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        overflow: 'hidden'
-                      }}>
-                        {swapFromToken.logoURI ? (
-                          <img src={swapFromToken.logoURI} alt="" style={{ width: 32, height: 32, borderRadius: '50%' }} />
-                        ) : (
-                          <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255, 255, 255, 0.6)' }}>
-                            {swapFromToken.symbol.charAt(0)}
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ flex: 1, textAlign: 'left' }}>
-                        <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 2 }}>From</div>
-                        <div style={{ fontSize: 18, fontWeight: 600, color: '#fff' }}>
-                          {swapAmount} {swapFromToken.symbol}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: '50%',
+                          background: 'rgba(255, 255, 255, 0.05)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          overflow: 'hidden'
+                        }}>
+                          {swapFromToken.logoURI ? (
+                            <img src={swapFromToken.logoURI} alt="" style={{ width: 28, height: 28, borderRadius: '50%' }} />
+                          ) : (
+                            <span style={{ fontSize: 14, fontWeight: 600, color: 'rgba(255, 255, 255, 0.5)' }}>
+                              {swapFromToken.symbol.charAt(0)}
+                            </span>
+                          )}
                         </div>
+                        <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>Sent</span>
                       </div>
+                      <span style={{ fontSize: 16, fontWeight: 600, color: '#fff' }}>
+                        -{swapAmount} {swapFromToken.symbol}
+                      </span>
                     </div>
                     
-                    {/* Arrow */}
-                    <div style={{ 
-                      display: 'flex', 
-                      justifyContent: 'center',
-                      marginBottom: 16
-                    }}>
-                      <div style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: '50%',
-                        background: 'rgba(34, 197, 94, 0.15)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }}>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5">
-                          <path d="M12 5v14"/>
-                          <path d="M19 12l-7 7-7-7"/>
-                        </svg>
-                      </div>
-                    </div>
-                    
-                    {/* To */}
+                    {/* To Token */}
                     <div style={{ 
                       display: 'flex', 
                       alignItems: 'center', 
-                      gap: 12
+                      justifyContent: 'space-between',
+                      padding: '14px 0'
                     }}>
-                      <div style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: '50%',
-                        background: 'rgba(255, 255, 255, 0.05)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        overflow: 'hidden'
-                      }}>
-                        {swapToToken.logoURI ? (
-                          <img src={swapToToken.logoURI} alt="" style={{ width: 32, height: 32, borderRadius: '50%' }} />
-                        ) : (
-                          <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255, 255, 255, 0.6)' }}>
-                            {swapToToken.symbol.charAt(0)}
-                          </span>
-                        )}
-                      </div>
-                      <div style={{ flex: 1, textAlign: 'left' }}>
-                        <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 2 }}>To</div>
-                        <div style={{ fontSize: 18, fontWeight: 600, color: '#22c55e' }}>
-                          ~{getOutputAmount()} {swapToToken.symbol}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: '50%',
+                          background: 'rgba(34, 197, 94, 0.1)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          overflow: 'hidden'
+                        }}>
+                          {swapToToken.logoURI ? (
+                            <img src={swapToToken.logoURI} alt="" style={{ width: 28, height: 28, borderRadius: '50%' }} />
+                          ) : (
+                            <span style={{ fontSize: 14, fontWeight: 600, color: 'rgba(34, 197, 94, 0.7)' }}>
+                              {swapToToken.symbol.charAt(0)}
+                            </span>
+                          )}
                         </div>
+                        <span style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>Received</span>
                       </div>
+                      <span style={{ fontSize: 16, fontWeight: 600, color: '#22c55e' }}>
+                        +{getOutputAmount()} {swapToToken.symbol}
+                      </span>
                     </div>
                   </div>
                 </>
@@ -14056,45 +14141,60 @@ function IndexPopup() {
               
               {swapResult.signature && (
                 <button
-                  onClick={() => window.open(`https://solscan.io/tx/${swapResult.signature}`, '_blank')}
+                  onClick={() => window.open(`https://orb.helius.dev/tx/${swapResult.signature}?tab=summary`, '_blank')}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                     gap: 8,
-                    padding: '12px 20px',
-                    background: 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                    borderRadius: 12,
-                    color: 'rgba(255, 255, 255, 0.7)',
-                    fontSize: 14,
+                    padding: '10px 16px',
+                    background: 'transparent',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    borderRadius: 10,
+                    color: 'rgba(255, 255, 255, 0.5)',
+                    fontSize: 13,
                     cursor: 'pointer',
                     transition: 'all 0.2s ease'
                   }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+                    e.currentTarget.style.color = 'rgba(255, 255, 255, 0.7)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
+                    e.currentTarget.style.color = 'rgba(255, 255, 255, 0.5)';
+                  }}
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                     <polyline points="15 3 21 3 21 9"/>
                     <line x1="10" y1="14" x2="21" y2="3"/>
                   </svg>
-                  View on Solscan
+                  View on Orb
                 </button>
               )}
             </div>
             
-            <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+            <div style={{ padding: '20px 24px' }}>
               <button
                 onClick={() => { resetSwap(); setView("main"); }}
                 style={{
                   width: '100%',
-                  padding: '16px',
-                  background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.9), rgba(16, 185, 129, 0.9))',
-                  border: 'none',
-                  borderRadius: 14,
+                  padding: '14px',
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: 12,
                   color: '#fff',
-                  fontSize: 16,
-                  fontWeight: 600,
+                  fontSize: 15,
+                  fontWeight: 500,
                   cursor: 'pointer',
-                  boxShadow: '0 4px 20px rgba(34, 197, 94, 0.3)'
+                  transition: 'all 0.2s ease'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)';
                 }}
               >
                 Done
@@ -14243,7 +14343,7 @@ function IndexPopup() {
                 <div>
                   <div style={{ fontSize: 14, fontWeight: 600, color: '#fff', marginBottom: 2 }}>Slippage Tolerance</div>
                   <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)' }}>
-                    Maximum price change you're willing to accept
+                    Jupiter Ultra auto-optimizes for best execution
                   </div>
                 </div>
               </div>
@@ -14344,7 +14444,7 @@ function IndexPopup() {
               <div style={{ marginBottom: 12 }}>
                 <div style={{ fontSize: 14, fontWeight: 600, color: '#fff', marginBottom: 2 }}>Transaction Speed</div>
                 <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)' }}>
-                  Higher priority = faster confirmation
+                  Ultra uses optimized landing for sub-second execution
                 </div>
               </div>
               
@@ -14392,7 +14492,8 @@ function IndexPopup() {
               </div>
             </div>
 
-            {/* Degen Tools Divider */}
+            {/* Degen Tools Divider - Only show if either feature is enabled */}
+            {(FEATURES.DEGEN_MODE || FEATURES.SNIPER_CONTEXT_MENU) && (
             <div style={{ 
               display: 'flex', 
               alignItems: 'center', 
@@ -14417,8 +14518,10 @@ function IndexPopup() {
               </div>
               <div style={{ flex: 1, height: 1, background: 'rgba(255, 255, 255, 0.06)' }} />
             </div>
+            )}
 
             {/* Degen Mode Toggle */}
+            {FEATURES.DEGEN_MODE ? (
             <div style={{ marginBottom: 16 }}>
               <div style={{
                 display: 'flex',
@@ -14504,8 +14607,10 @@ function IndexPopup() {
                 </div>
               )}
             </div>
+            ) : null}
 
             {/* Sniper Shortcuts Toggle */}
+            {FEATURES.SNIPER_CONTEXT_MENU ? (
             <div>
               <div style={{
                 display: 'flex',
@@ -14650,6 +14755,7 @@ function IndexPopup() {
                 </div>
               )}
             </div>
+            ) : null}
           </div>
 
           {/* Save Button */}
@@ -14742,7 +14848,7 @@ function IndexPopup() {
             <div style={{ position: 'relative', zIndex: 1 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
               <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>You pay</span>
-              {swapFromToken && parseFloat(swapAmount) > swapFromToken.amount ? (
+              {swapFromToken && swapFromToken.amount !== undefined && parseFloat(swapAmount) > swapFromToken.amount ? (
                 <span style={{ fontSize: 12, color: '#ef4444' }}>Insufficient balance</span>
               ) : insufficientForFees ? (
                 <span style={{ fontSize: 12, color: '#ef4444' }}>Keep ~{MIN_SOL_RESERVE_FOR_FEES} SOL for fees</span>
@@ -14776,7 +14882,7 @@ function IndexPopup() {
                   flex: 1,
                   background: 'none',
                   border: 'none',
-                  color: swapFromToken && parseFloat(swapAmount) > swapFromToken.amount ? '#ef4444' : '#fff',
+                  color: swapFromToken && swapFromToken.amount !== undefined && parseFloat(swapAmount) > swapFromToken.amount ? '#ef4444' : '#fff',
                   fontSize: 28,
                   fontWeight: 600,
                   outline: 'none',
@@ -14830,15 +14936,17 @@ function IndexPopup() {
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 {/* Balance display */}
-                {swapFromToken && (
+                {swapFromToken && swapFromToken.amount !== undefined && (
                   <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)' }}>
-                    {swapFromToken.amount.toFixed(swapFromToken.amount < 0.01 ? 6 : swapFromToken.amount < 1 ? 4 : 2)}
+                    {(swapFromToken.amount || 0).toFixed((swapFromToken.amount || 0) < 0.01 ? 6 : (swapFromToken.amount || 0) < 1 ? 4 : 2)}
                   </span>
                 )}
-                {swapFromToken && ['50%', 'MAX'].map(pct => {
-                  // For SOL, MAX should leave reserve for fees
+                {swapFromToken && swapFromToken.amount !== undefined && ['50%', 'MAX'].map(pct => {
+                  // For SOL on master wallet, MAX should leave reserve for fees
+                  // Vault doesn't need reserve - master wallet pays gas
                   const isSOL = swapFromToken.mint === "So11111111111111111111111111111111111111112"
-                  const maxAmount = isSOL 
+                  const needsReserve = isSOL && activeWallet === "master"
+                  const maxAmount = needsReserve 
                     ? Math.max(0, swapFromToken.amount - MIN_SOL_RESERVE_FOR_FEES)
                     : swapFromToken.amount
                   const amt = pct === '50%' 
@@ -15299,22 +15407,22 @@ function IndexPopup() {
         {/* Swap Button */}
         <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
           <button
-            disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && parseFloat(swapAmount) > swapFromToken.amount) || insufficientForFees || swapExecuting}
+            disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && swapFromToken.amount !== undefined && parseFloat(swapAmount) > swapFromToken.amount) || insufficientForFees || swapExecuting}
             onClick={handleExecuteSwap}
             style={{
               width: '100%',
               padding: '16px',
-              background: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !insufficientForFees && !swapExecuting) 
+              background: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && (swapFromToken.amount === undefined || parseFloat(swapAmount) <= swapFromToken.amount) && !insufficientForFees && !swapExecuting) 
                 ? 'rgba(255, 255, 255, 0.9)' 
                 : 'rgba(255, 255, 255, 0.1)',
               border: 'none',
               borderRadius: 14,
-              color: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !insufficientForFees && !swapExecuting) 
+              color: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && (swapFromToken.amount === undefined || parseFloat(swapAmount) <= swapFromToken.amount) && !insufficientForFees && !swapExecuting) 
                 ? '#000' 
                 : 'rgba(255, 255, 255, 0.3)',
               fontSize: 16,
               fontWeight: 600,
-              cursor: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && parseFloat(swapAmount) <= swapFromToken.amount && !insufficientForFees && !swapExecuting) 
+              cursor: (swapFromToken && swapToToken && swapAmount && parseFloat(swapAmount) > 0 && swapQuote && (swapFromToken.amount === undefined || parseFloat(swapAmount) <= swapFromToken.amount) && !insufficientForFees && !swapExecuting) 
                 ? 'pointer' 
                 : 'not-allowed'
             }}
@@ -15323,7 +15431,7 @@ function IndexPopup() {
               ? 'Select tokens' 
               : !swapAmount || parseFloat(swapAmount) <= 0 
               ? 'Enter amount' 
-              : swapFromToken && parseFloat(swapAmount) > swapFromToken.amount
+              : swapFromToken && swapFromToken.amount !== undefined && parseFloat(swapAmount) > swapFromToken.amount
               ? 'Insufficient balance'
               : insufficientForFees
               ? `Keep ${MIN_SOL_RESERVE_FOR_FEES} SOL for fees`
@@ -16638,7 +16746,7 @@ function IndexPopup() {
                   {/* Action Buttons */}
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
-                      onClick={() => window.open(`https://orb.helius.dev/tx/${selectedTrade.signature}`, '_blank')}
+                      onClick={() => window.open(`https://orb.helius.dev/tx/${selectedTrade.signature}?tab=summary`, '_blank')}
                       style={{
                         flex: 1,
                         padding: '10px',
@@ -19631,32 +19739,75 @@ function IndexPopup() {
             <div style={styles.actionIcon}>↑</div>
             <span style={styles.actionLabel}>{t('send', lang)}</span>
           </button>
-          <button style={styles.actionButton} onClick={async () => {
-            // Set default tokens: SOL -> ARGUS
-            const solToken = {
-              mint: "So11111111111111111111111111111111111111112",
-              symbol: "SOL",
-              name: "Solana",
-              amount: activeWallet === "master" ? balance : vaultBalance,
-              decimals: 9,
-              price: solPrice,
-              value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
-              logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png"
-            }
-            setSwapFromToken(solToken)
-            setSwapToToken(ARGUS_TOKEN)
-            setSwapFromTokenDetail(null)
-            setSwapToTokenDetail(null)
-            setView("swap")
-            // Fetch ARGUS detail data in background
-            try {
-              const argusDetail = await fetchTokenDetailData(ARGUS_TOKEN.mint)
-              if (argusDetail) setSwapToTokenDetail(argusDetail)
-            } catch (e) { console.log('Failed to fetch ARGUS detail') }
-          }}>
-            <div style={styles.actionIcon}>⇄</div>
-            <span style={styles.actionLabel}>{t('swap', lang)}</span>
-          </button>
+          <div style={{ position: 'relative' }}>
+            <button 
+              style={{
+                ...styles.actionButton,
+                ...(activeWallet === "vault" ? { opacity: 0.5, cursor: 'not-allowed' } : {})
+              }} 
+              onClick={activeWallet === "vault" ? undefined : async () => {
+                // Set default tokens: SOL -> ARGUS
+                const solToken = {
+                  mint: "So11111111111111111111111111111111111111112",
+                  symbol: "SOL",
+                  name: "Solana",
+                  amount: activeWallet === "master" ? balance : vaultBalance,
+                  decimals: 9,
+                  price: solPrice,
+                  value: (activeWallet === "master" ? balance : vaultBalance) * solPrice,
+                  logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png"
+                }
+                setSwapFromToken(solToken)
+                setSwapToToken(ARGUS_TOKEN)
+                setSwapFromTokenDetail(null)
+                setSwapToTokenDetail(null)
+                setView("swap")
+                // Fetch ARGUS detail data in background
+                try {
+                  const argusDetail = await fetchTokenDetailData(ARGUS_TOKEN.mint)
+                  if (argusDetail) setSwapToTokenDetail(argusDetail)
+                } catch (e) { console.log('Failed to fetch ARGUS detail') }
+              }}
+              onMouseEnter={(e) => {
+                if (activeWallet === "vault") {
+                  const tooltip = e.currentTarget.parentElement?.querySelector('.vault-swap-tooltip') as HTMLElement;
+                  if (tooltip) tooltip.style.opacity = '1';
+                }
+              }}
+              onMouseLeave={(e) => {
+                const tooltip = e.currentTarget.parentElement?.querySelector('.vault-swap-tooltip') as HTMLElement;
+                if (tooltip) tooltip.style.opacity = '0';
+              }}
+            >
+              <div style={styles.actionIcon}>⇄</div>
+              <span style={styles.actionLabel}>{t('swap', lang)}</span>
+            </button>
+            {activeWallet === "vault" && (
+              <div 
+                className="vault-swap-tooltip"
+                style={{
+                  position: 'absolute',
+                  bottom: '100%',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  marginBottom: 8,
+                  padding: '8px 12px',
+                  background: 'rgba(0, 0, 0, 0.9)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: 8,
+                  fontSize: 11,
+                  color: 'rgba(255, 255, 255, 0.8)',
+                  whiteSpace: 'nowrap',
+                  opacity: 0,
+                  transition: 'opacity 0.2s ease',
+                  pointerEvents: 'none',
+                  zIndex: 100
+                }}
+              >
+                Vault Swap Coming Soon
+              </div>
+            )}
+          </div>
           <button style={styles.actionButton} onClick={() => {
             // Navigate to buy view with Phantom-like selection UI
             setBuySelectedToken(buyableTokens[0]) // Default to SOL
@@ -19667,54 +19818,6 @@ function IndexPopup() {
             <div style={styles.actionIcon}>$</div>
             <span style={styles.actionLabel}>{t('buy', lang)}</span>
           </button>
-        </div>
-      )}
-
-      {/* Quick Trade Quick Access */}
-      {degenMode && !walletAccounts[activeAccountIndex]?.isWatchOnly && (
-        <div 
-          onClick={() => setView("degen")}
-          style={{
-            margin: '0 16px 8px',
-            padding: '12px 14px',
-            background: 'rgba(255, 255, 255, 0.03)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 12,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            transition: 'all 0.2s ease'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: 'rgba(16, 185, 129, 0.1)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
-                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-              </svg>
-            </div>
-            <div>
-              <div style={{ 
-                fontSize: 13, 
-                fontWeight: 600,
-                color: '#fff'
-              }}>Quick Trade</div>
-              <div style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.4)' }}>
-                {detectedToken ? `${detectedToken.symbol} detected` : 'Open DexScreener to trade'}
-              </div>
-            </div>
-          </div>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255, 255, 255, 0.4)" strokeWidth="2">
-            <polyline points="9 18 15 12 9 6"/>
-          </svg>
         </div>
       )}
 
@@ -19877,24 +19980,31 @@ function IndexPopup() {
                         width: 40,
                         height: 40,
                         borderRadius: 12,
-                        background: tx.type === 'receive' ? 'rgba(16, 185, 129, 0.15)' : tx.type === 'send' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 255, 255, 0.1)',
+                        background: tx.type === 'vault-proposal' || tx.type === 'vault-execute' ? 'rgba(255, 255, 255, 0.08)' : tx.type === 'swap' ? 'rgba(255, 255, 255, 0.08)' : tx.type === 'receive' ? 'rgba(16, 185, 129, 0.15)' : tx.type === 'send' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 255, 255, 0.1)',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'center'
+                        justifyContent: 'center',
+                        overflow: 'hidden'
                       }}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={tx.type === 'receive' ? '#10b981' : tx.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
-                          {tx.type === 'receive' ? (
-                            <><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></>
-                          ) : tx.type === 'send' ? (
-                            <><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></>
-                          ) : (
-                            <><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></>
-                          )}
-                        </svg>
+                        {tx.type === 'vault-proposal' || tx.type === 'vault-execute' ? (
+                          <img src={chrome.runtime.getURL('assets/squads-logo.png')} alt="Squads" style={{ width: 24, height: 24, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+                        ) : (
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={tx.type === 'swap' ? 'rgba(255, 255, 255, 0.7)' : tx.type === 'receive' ? '#10b981' : tx.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
+                            {tx.type === 'swap' ? (
+                              <><path d="M7 16V4M7 4L3 8M7 4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></>
+                            ) : tx.type === 'receive' ? (
+                              <><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></>
+                            ) : tx.type === 'send' ? (
+                              <><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></>
+                            ) : (
+                              <><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></>
+                            )}
+                          </svg>
+                        )}
                       </div>
                       <div>
                         <div style={{ fontSize: '14px', fontWeight: '500', marginBottom: '4px' }}>
-                          {tx.type === 'receive' ? 'Received' : tx.type === 'send' ? 'Sent' : 'Transaction'}
+                          {tx.type === 'vault-proposal' ? 'Vault Proposal' : tx.type === 'vault-execute' ? 'Vault Execution' : tx.type === 'swap' ? 'Swap' : tx.type === 'receive' ? 'Received' : tx.type === 'send' ? 'Sent' : 'Transaction'}
                         </div>
                         <div style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.4)' }}>
                           {new Date(tx.timestamp).toLocaleDateString()} {new Date(tx.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -19905,10 +20015,10 @@ function IndexPopup() {
                       <div style={{
                         fontSize: '14px',
                         fontWeight: '600',
-                        color: tx.type === 'receive' ? '#10b981' : tx.type === 'send' ? '#ef4444' : '#fff',
+                        color: tx.type === 'vault-proposal' || tx.type === 'vault-execute' ? 'rgba(255, 255, 255, 0.7)' : tx.type === 'swap' ? '#fff' : tx.type === 'receive' ? '#10b981' : tx.type === 'send' ? '#ef4444' : '#fff',
                         marginBottom: '4px'
                       }}>
-                        {tx.type === 'receive' ? '+' : tx.type === 'send' ? '-' : ''}{tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })} SOL
+                        {tx.type === 'swap' ? '' : tx.type === 'receive' ? '+' : tx.type === 'send' || tx.type === 'vault-proposal' || tx.type === 'vault-execute' ? '-' : ''}{tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })} SOL
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
                         {/* Show shield icon if vault transaction */}
@@ -19939,28 +20049,22 @@ function IndexPopup() {
         <div style={{
           position: 'fixed',
           inset: 0,
-          background: 'rgba(0, 0, 0, 0.85)',
-          backdropFilter: 'blur(12px)',
+          backgroundColor: '#121216',
           zIndex: 10000,
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 16,
-          animation: 'fadeIn 0.2s ease-out'
-        }} onClick={() => setSelectedTransaction(null)}>
+          flexDirection: 'column'
+        }}>
           <div style={{
-            background: 'linear-gradient(180deg, rgba(20, 20, 25, 0.98) 0%, rgba(12, 12, 16, 0.98) 100%)',
-            borderRadius: 24,
-            padding: 24,
-            maxWidth: 360,
+            padding: '16px 20px',
             width: '100%',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)',
-            animation: 'slideUp 0.3s ease-out'
-          }} onClick={(e) => e.stopPropagation()}>
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden'
+          }}>
             {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-              <h2 style={{ fontSize: 18, fontWeight: 600, margin: 0 }}>Transaction Details</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h2 style={{ fontSize: 17, fontWeight: 600, margin: 0 }}>Transaction Details</h2>
               <button onClick={() => setSelectedTransaction(null)} style={{
                 background: 'rgba(255, 255, 255, 0.1)',
                 border: 'none',
@@ -19980,42 +20084,48 @@ function IndexPopup() {
             </div>
 
             {/* Transaction Icon & Amount */}
-            <div style={{ textAlign: 'center', marginBottom: 24 }}>
+            <div style={{ textAlign: 'center', marginBottom: 16 }}>
               <div style={{
-                width: 64,
-                height: 64,
-                borderRadius: 20,
-                background: selectedTransaction.type === 'receive' ? 'rgba(16, 185, 129, 0.15)' : selectedTransaction.type === 'send' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 255, 255, 0.1)',
+                width: 56,
+                height: 56,
+                borderRadius: 16,
+                background: selectedTransaction.type === 'vault-proposal' || selectedTransaction.type === 'vault-execute' ? 'rgba(255, 255, 255, 0.08)' : selectedTransaction.type === 'swap' ? 'rgba(255, 255, 255, 0.08)' : selectedTransaction.type === 'receive' ? 'rgba(16, 185, 129, 0.15)' : selectedTransaction.type === 'send' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 255, 255, 0.1)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                margin: '0 auto 16px'
+                margin: '0 auto 12px'
               }}>
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={selectedTransaction.type === 'receive' ? '#10b981' : selectedTransaction.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
-                  {selectedTransaction.type === 'receive' ? (
-                    <><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></>
-                  ) : selectedTransaction.type === 'send' ? (
-                    <><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></>
-                  ) : (
-                    <><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></>
-                  )}
-                </svg>
+                {selectedTransaction.type === 'vault-proposal' || selectedTransaction.type === 'vault-execute' ? (
+                  <img src={chrome.runtime.getURL('assets/squads-logo.png')} alt="Squads" style={{ width: 32, height: 32, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+                ) : (
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={selectedTransaction.type === 'swap' ? 'rgba(255, 255, 255, 0.7)' : selectedTransaction.type === 'receive' ? '#10b981' : selectedTransaction.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
+                    {selectedTransaction.type === 'swap' ? (
+                      <><path d="M7 16V4M7 4L3 8M7 4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></>
+                    ) : selectedTransaction.type === 'receive' ? (
+                      <><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></>
+                    ) : selectedTransaction.type === 'send' ? (
+                      <><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></>
+                    ) : (
+                      <><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></>
+                    )}
+                  </svg>
+                )}
               </div>
               <div style={{
-                fontSize: 28,
+                fontSize: 24,
                 fontWeight: 700,
-                color: selectedTransaction.type === 'receive' ? '#10b981' : selectedTransaction.type === 'send' ? '#ef4444' : '#fff',
-                marginBottom: 4
+                color: selectedTransaction.type === 'vault-proposal' || selectedTransaction.type === 'vault-execute' ? 'rgba(255, 255, 255, 0.7)' : selectedTransaction.type === 'swap' ? '#fff' : selectedTransaction.type === 'receive' ? '#10b981' : selectedTransaction.type === 'send' ? '#ef4444' : '#fff',
+                marginBottom: 2
               }}>
-                {selectedTransaction.type === 'receive' ? '+' : selectedTransaction.type === 'send' ? '-' : ''}{selectedTransaction.amount.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 6 })} SOL
+                {selectedTransaction.type === 'vault-proposal' || selectedTransaction.type === 'vault-execute' ? '-' : selectedTransaction.type === 'swap' ? '' : selectedTransaction.type === 'receive' ? '+' : selectedTransaction.type === 'send' ? '-' : ''}{selectedTransaction.amount.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 6 })} SOL
               </div>
-              <div style={{ fontSize: 14, color: 'rgba(255, 255, 255, 0.5)' }}>
+              <div style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>
                 ≈ {formatCurrency(selectedTransaction.amount * (solPrice || 0))}
               </div>
             </div>
 
             {/* Status Badge */}
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 20 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
               <div style={{
                 padding: '6px 14px',
                 borderRadius: 20,
@@ -20038,28 +20148,28 @@ function IndexPopup() {
             </div>
 
             {/* Details */}
-            <div style={{ background: 'rgba(255, 255, 255, 0.03)', borderRadius: 16, padding: 16, marginBottom: 20 }}>
+            <div style={{ background: 'rgba(255, 255, 255, 0.03)', borderRadius: 12, padding: 14, marginBottom: 12 }}>
               {/* Type */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Type</span>
-                <span style={{ fontSize: 13, fontWeight: 500 }}>
-                  {selectedTransaction.type === 'receive' ? 'Received' : selectedTransaction.type === 'send' ? 'Sent' : 'Transaction'}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Type</span>
+                <span style={{ fontSize: 12, fontWeight: 500 }}>
+                  {selectedTransaction.type === 'vault-proposal' ? 'Vault Proposal' : selectedTransaction.type === 'vault-execute' ? 'Vault Execution' : selectedTransaction.type === 'swap' ? 'Swap' : selectedTransaction.type === 'receive' ? 'Received' : selectedTransaction.type === 'send' ? 'Sent' : 'Transaction'}
                 </span>
               </div>
               
               {/* Date */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Date</span>
-                <span style={{ fontSize: 13, fontWeight: 500 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Date</span>
+                <span style={{ fontSize: 12, fontWeight: 500 }}>
                   {new Date(selectedTransaction.timestamp).toLocaleDateString()} {new Date(selectedTransaction.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </span>
               </div>
 
               {/* From Address */}
               {selectedTransaction.from && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>From</span>
-                  <span style={{ fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                  <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>From</span>
+                  <span style={{ fontSize: 12, fontWeight: 500, fontFamily: 'monospace' }}>
                     {selectedTransaction.from.slice(0, 4)}...{selectedTransaction.from.slice(-4)}
                   </span>
                 </div>
@@ -20067,9 +20177,9 @@ function IndexPopup() {
 
               {/* To Address */}
               {selectedTransaction.to && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
-                  <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>To</span>
-                  <span style={{ fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                  <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>To</span>
+                  <span style={{ fontSize: 12, fontWeight: 500, fontFamily: 'monospace' }}>
                     {selectedTransaction.to.slice(0, 4)}...{selectedTransaction.to.slice(-4)}
                   </span>
                 </div>
@@ -20077,20 +20187,41 @@ function IndexPopup() {
 
               {/* Signature */}
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)' }}>Signature</span>
+                <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>Signature</span>
                 <span 
-                  style={{ fontSize: 13, fontWeight: 500, fontFamily: 'monospace', color: '#3b82f6', cursor: 'pointer' }}
+                  style={{ fontSize: 12, fontWeight: 500, fontFamily: 'monospace', color: '#3b82f6', cursor: 'pointer' }}
                   onClick={() => {
                     navigator.clipboard.writeText(selectedTransaction.signature);
                   }}
                 >
                   {selectedTransaction.signature.slice(0, 4)}...{selectedTransaction.signature.slice(-4)}
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: 4, verticalAlign: 'middle' }}>
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: 4, verticalAlign: 'middle' }}>
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                   </svg>
                 </span>
               </div>
             </div>
+
+            {/* Squads Info - Only for vault transactions */}
+            {(selectedTransaction.type === 'vault-proposal' || selectedTransaction.type === 'vault-execute') && (
+              <div style={{ 
+                background: 'rgba(255, 255, 255, 0.03)', 
+                borderRadius: 12, 
+                padding: 12, 
+                marginBottom: 12,
+                border: '1px solid rgba(255, 255, 255, 0.05)'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <img src={chrome.runtime.getURL('assets/squads-logo.png')} alt="Squads" style={{ width: 16, height: 16, filter: 'brightness(0) invert(1)', opacity: 0.7 }} />
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255, 255, 255, 0.7)' }}>Powered by Squads</span>
+                </div>
+                <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', lineHeight: 1.4 }}>
+                  {selectedTransaction.type === 'vault-proposal' 
+                    ? 'This transaction created a vault proposal and requested approval from the Argus security server. The proposal was verified against your geo-fence settings.'
+                    : 'This transaction executed the approved vault proposal, transferring funds from your protected vault after security verification was complete.'}
+                </div>
+              </div>
+            )}
 
             {/* Security Layers - Only show for vault outgoing transactions */}
             {activeWallet === 'vault' && selectedTransaction.type === 'send' && (
@@ -20169,29 +20300,35 @@ function IndexPopup() {
               </div>
             )}
 
-            {/* View on Solscan Button */}
+            {/* Spacer to push button to bottom */}
+            <div style={{ flex: 1 }} />
+
+            {/* View on Orb Button */}
             <button
-              onClick={() => window.open(`https://orb.helius.dev/tx/${selectedTransaction.signature}`, '_blank')}
+              onClick={() => window.open(`https://orb.helius.dev/tx/${selectedTransaction.signature}?tab=summary`, '_blank')}
               style={{
                 width: '100%',
-                padding: '14px 20px',
-                background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                border: 'none',
-                borderRadius: 14,
-                color: 'white',
-                fontSize: 14,
-                fontWeight: 600,
+                padding: '12px 16px',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: 12,
+                color: 'rgba(255, 255, 255, 0.8)',
+                fontSize: 13,
+                fontWeight: 500,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 8
+                gap: 8,
+                transition: 'all 0.2s ease'
               }}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                <polyline points="15 3 21 3 21 9"/>
+                <line x1="10" y1="14" x2="21" y2="3"/>
               </svg>
-              View on Solscan
+              View on Orb
             </button>
           </div>
         </div>

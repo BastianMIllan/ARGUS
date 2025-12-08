@@ -351,8 +351,7 @@ app.post('/approve-transfer', async (req, res) => {
             });
         }
 
-        console.log(`[APPROVE] Request for Multisig: ${multisigPda}, TxIndex: ${transactionIndex}`);
-        console.log(`[APPROVE] Location: ${location.latitude}, ${location.longitude}, accuracy: ${location.accuracy || 'unknown'}m`);
+        console.log(`[APPROVE] Processing request for wallet: ${walletPublicKey.slice(0, 8)}...`);
         
         // 1. Retrieve Home Location and Geo Range
         const homeLocation = await prisma.user.findUnique({
@@ -363,15 +362,11 @@ app.post('/approve-transfer', async (req, res) => {
             return res.status(404).json({ error: "User not activated. Please set home location first." });
         }
 
-        console.log(`[APPROVE] Home location: ${homeLocation.latitude}, ${homeLocation.longitude}`);
-
         // 2. Calculate Distance (Haversine Formula)
         const distance = getDistanceFromLatLonInKm(
             homeLocation.latitude, homeLocation.longitude,
             location.latitude, location.longitude
         );
-
-        console.log(`[VERIFY] Distance from Home: ${distance.toFixed(3)} km`);
 
         // 3. Enforce Geo-Fence using ADAPTIVE range based on accuracy
         // If accuracy is poor (IP-based geolocation), allow larger radius
@@ -382,16 +377,14 @@ app.post('/approve-transfer', async (req, res) => {
         // This prevents locking users out when browser returns low-accuracy location
         const effectiveGeoRange = Math.max(userGeoRange, locationAccuracyKm);
         
-        console.log(`[VERIFY] User geoRange: ${userGeoRange}km, Location accuracy: ${locationAccuracyKm.toFixed(2)}km, Effective range: ${effectiveGeoRange.toFixed(2)}km`);
-        
         if (distance > effectiveGeoRange) {
-            console.log(`[DENY] User is ${distance.toFixed(3)}km away (Max: ${effectiveGeoRange.toFixed(2)}km)`);
+            console.log(`[DENY] Geo-fence verification failed for ${walletPublicKey.slice(0, 8)}...`);
             return res.status(403).json({ 
-                error: `Access Denied. You are ${distance.toFixed(2)}km from home. Move within ${effectiveGeoRange < 1 ? `${(effectiveGeoRange * 1000).toFixed(0)}m` : `${effectiveGeoRange.toFixed(1)}km`} to approve.` 
+                error: "Access Denied. You are not at the authorized location."
             });
         }
 
-        console.log(`[APPROVE] Location verified! Distance ${distance.toFixed(3)}km within ${effectiveGeoRange.toFixed(2)}km range`);
+        console.log(`[APPROVE] Geo-fence verified for ${walletPublicKey.slice(0, 8)}...`);
 
         // 4. Approve the Transaction on-chain
         const multisigKey = new PublicKey(multisigPda);

@@ -101,7 +101,6 @@ export const requestServerApproval = async (
     transactionIndex: string,
     location: { latitude: number; longitude: number; accuracy?: number }
 ) => {
-    console.log("[API] requestServerApproval - sending location with accuracy:", location);
     const res = await fetch(`${API_URL}/approve-transfer`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
