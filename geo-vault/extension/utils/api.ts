@@ -95,6 +95,20 @@ export const updateHomeLocation = async (
     return data;
 };
 
+// Custom error class for geo-fence errors
+export class GeoFenceError extends Error {
+    geoError: boolean = true;
+    distance: number;
+    requiredRange: number;
+    
+    constructor(message: string, distance: number, requiredRange: number) {
+        super(message);
+        this.name = 'GeoFenceError';
+        this.distance = distance;
+        this.requiredRange = requiredRange;
+    }
+}
+
 export const requestServerApproval = async (
     multisigPda: string,
     walletPublicKey: string,
@@ -113,7 +127,13 @@ export const requestServerApproval = async (
     });
 
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Server approval failed");
+    if (!res.ok) {
+        // Check if this is a geo-fence error with distance data
+        if (data.geoError && data.distance !== undefined) {
+            throw new GeoFenceError(data.error || "Geo-fence verification failed", data.distance, data.requiredRange || 0.5);
+        }
+        throw new Error(data.error || "Server approval failed");
+    }
     return data;
 };
 

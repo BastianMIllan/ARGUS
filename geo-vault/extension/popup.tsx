@@ -4,7 +4,7 @@ import { Keypair, PublicKey } from "@solana/web3.js"
 import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
 import { createSquad, createTransferProposal, createSwapProposal, approveProposal, executeProposal, executeSwapProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
-import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation, verifyServerPassword, setServerPassword, checkServerPassword } from "./utils/api"
+import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation, verifyServerPassword, setServerPassword, checkServerPassword, GeoFenceError } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "@plasmohq/storage/hook"
 import bs58 from "bs58"
@@ -880,6 +880,7 @@ function IndexPopup() {
   const [successModal, setSuccessModal] = useState<{ show: boolean; deviceName: string; type: 'enabled' | 'disabled'; deviceType?: 'usb' | 'bluetooth' | 'mobile' | 'biometric' | 'voice' }>({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' })
   const [usbErrorModal, setUsbErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
   const [bluetoothErrorModal, setBluetoothErrorModal] = useState<{ show: boolean; deviceName: string }>({ show: false, deviceName: '' })
+  const [geoErrorModal, setGeoErrorModal] = useState<{ show: boolean; distance: number; requiredRange: number }>({ show: false, distance: 0, requiredRange: 0 })
   // 2FA Mobile QR Modal (supports wifi and biometric)
   const [mobileQRModal, setMobileQRModal] = useState<{
     show: boolean
@@ -3435,6 +3436,18 @@ function IndexPopup() {
       return true
     } catch (error: any) {
       console.error('[runSecurityVerification] ERROR:', error)
+      
+      // Check if this is a geo-fence error with distance data
+      if (error instanceof GeoFenceError || error.name === 'GeoFenceError') {
+        setTxVerificationModal(prev => ({ ...prev, show: false }))
+        setGeoErrorModal({ 
+          show: true, 
+          distance: error.distance, 
+          requiredRange: error.requiredRange 
+        })
+        return false
+      }
+      
       setTxVerificationModal(prev => ({
         ...prev,
         error: error.message || 'Verification failed',
@@ -11768,6 +11781,182 @@ function IndexPopup() {
                   <button onClick={() => setBluetoothErrorModal({ show: false, deviceName: '' })} style={{ flex: 1, padding: '12px 16px', background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: 12, color: 'rgba(255, 255, 255, 0.7)', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>Cancel</button>
                   <button onClick={() => { setBluetoothErrorModal({ show: false, deviceName: '' }); handleTransfer(); }} style={{ flex: 1, padding: '12px 16px', background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)', border: 'none', borderRadius: 12, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Retry</button>
                 </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Geo-Fence Error Modal */}
+        {geoErrorModal.show && (
+          <>
+            <style>{`
+              @keyframes geoErrorFadeIn { from { opacity: 0; } to { opacity: 1; } }
+              @keyframes geoErrorScaleIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+              @keyframes geoPing { 
+                0% { transform: scale(1); opacity: 1; } 
+                50% { transform: scale(1.5); opacity: 0.5; } 
+                100% { transform: scale(2); opacity: 0; } 
+              }
+              @keyframes geoRingPulse {
+                0%, 100% { transform: scale(1); opacity: 0.3; }
+                50% { transform: scale(1.1); opacity: 0.6; }
+              }
+            `}</style>
+            <div style={{ 
+              position: 'fixed', 
+              top: 0, 
+              left: 0, 
+              right: 0, 
+              bottom: 0, 
+              background: 'rgba(0, 0, 0, 0.9)', 
+              backdropFilter: 'blur(16px)', 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center', 
+              zIndex: 9999, 
+              animation: 'geoErrorFadeIn 0.2s ease-out forwards' 
+            }}>
+              <div style={{ 
+                background: 'linear-gradient(180deg, #0a0f0a 0%, #0d1210 100%)', 
+                borderRadius: 24, 
+                padding: '36px 28px 28px', 
+                width: '88%', 
+                maxWidth: 320, 
+                textAlign: 'center', 
+                border: '1px solid rgba(239, 68, 68, 0.15)',
+                boxShadow: '0 24px 48px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(239, 68, 68, 0.1)',
+                animation: 'geoErrorScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards' 
+              }}>
+                {/* Location icon with animated rings */}
+                <div style={{ position: 'relative', width: 80, height: 80, margin: '0 auto 24px' }}>
+                  {/* Outer ring */}
+                  <div style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    borderRadius: '50%',
+                    border: '2px solid rgba(239, 68, 68, 0.2)',
+                    animation: 'geoRingPulse 2s ease-in-out infinite'
+                  }} />
+                  {/* Middle ring */}
+                  <div style={{
+                    position: 'absolute',
+                    top: 10,
+                    left: 10,
+                    right: 10,
+                    bottom: 10,
+                    borderRadius: '50%',
+                    border: '2px solid rgba(239, 68, 68, 0.3)',
+                    animation: 'geoRingPulse 2s ease-in-out infinite 0.3s'
+                  }} />
+                  {/* Center icon */}
+                  <div style={{
+                    position: 'absolute',
+                    top: 20,
+                    left: 20,
+                    right: 20,
+                    bottom: 20,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    background: 'rgba(239, 68, 68, 0.15)',
+                    borderRadius: '50%',
+                    border: '2px solid rgba(239, 68, 68, 0.4)'
+                  }}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+                      <circle cx="12" cy="10" r="3"/>
+                    </svg>
+                  </div>
+                  {/* Ping effect */}
+                  <div style={{
+                    position: 'absolute',
+                    top: 20,
+                    left: 20,
+                    right: 20,
+                    bottom: 20,
+                    borderRadius: '50%',
+                    border: '2px solid rgba(239, 68, 68, 0.6)',
+                    animation: 'geoPing 2s ease-out infinite'
+                  }} />
+                </div>
+
+                <h3 style={{ 
+                  fontSize: 18, 
+                  fontWeight: 700, 
+                  color: '#fff', 
+                  margin: '0 0 8px 0',
+                  letterSpacing: '-0.02em'
+                }}>
+                  Location Verification Failed
+                </h3>
+                
+                <p style={{ 
+                  fontSize: 13, 
+                  color: 'rgba(255, 255, 255, 0.5)', 
+                  margin: '0 0 20px 0', 
+                  lineHeight: 1.5 
+                }}>
+                  You are too far from your authorized location
+                </p>
+
+                {/* Distance display */}
+                <div style={{
+                  background: 'rgba(239, 68, 68, 0.08)',
+                  border: '1px solid rgba(239, 68, 68, 0.15)',
+                  borderRadius: 16,
+                  padding: '16px 20px',
+                  marginBottom: 24
+                }}>
+                  <div style={{ 
+                    fontSize: 11, 
+                    color: 'rgba(255, 255, 255, 0.4)', 
+                    textTransform: 'uppercase', 
+                    letterSpacing: '0.05em',
+                    marginBottom: 6
+                  }}>
+                    Current Distance
+                  </div>
+                  <div style={{ 
+                    fontSize: 28, 
+                    fontWeight: 700, 
+                    color: '#ef4444',
+                    letterSpacing: '-0.02em'
+                  }}>
+                    {geoErrorModal.distance < 1 
+                      ? `${Math.round(geoErrorModal.distance * 1000)} meters` 
+                      : `${geoErrorModal.distance.toFixed(1)} km`}
+                  </div>
+                  <div style={{ 
+                    fontSize: 12, 
+                    color: 'rgba(255, 255, 255, 0.4)', 
+                    marginTop: 4
+                  }}>
+                    away from approval zone
+                  </div>
+                </div>
+
+                <button 
+                  onClick={() => setGeoErrorModal({ show: false, distance: 0, requiredRange: 0 })} 
+                  style={{ 
+                    width: '100%',
+                    padding: '14px 20px', 
+                    background: 'rgba(255, 255, 255, 0.05)', 
+                    border: '1px solid rgba(255, 255, 255, 0.1)', 
+                    borderRadius: 14, 
+                    color: '#fff', 
+                    fontSize: 14, 
+                    fontWeight: 600, 
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease'
+                  }}
+                  onMouseOver={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)'}
+                  onMouseOut={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)'}
+                >
+                  Dismiss
+                </button>
               </div>
             </div>
           </>

@@ -380,7 +380,10 @@ app.post('/approve-transfer', async (req, res) => {
         if (distance > effectiveGeoRange) {
             console.log(`[DENY] Geo-fence verification failed for ${walletPublicKey.slice(0, 8)}...`);
             return res.status(403).json({ 
-                error: "Access Denied. You are not at the authorized location."
+                error: "Access Denied. You are not at the authorized location.",
+                geoError: true,
+                distance: parseFloat(distance.toFixed(2)),
+                requiredRange: parseFloat(effectiveGeoRange.toFixed(2))
             });
         }
 
