@@ -47,6 +47,9 @@ model User {
   // Password hash for server-side verification (prevents attackers from bypassing layers)
   passwordHash        String?   // bcrypt hash of wallet password
   
+  // Demo vault flag - when true, security layers cannot be modified (for marketing demo vaults)
+  isLockedDemo        Boolean @default(false)
+  
   multisigPda String?
   vaultPda    String?
   createdAt   DateTime @default(now())

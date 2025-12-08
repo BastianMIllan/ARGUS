@@ -608,7 +608,8 @@ app.get('/security/:publicKey', async (req, res) => {
                 biometricEnabled: true,
                 biometricCredentialId: true,
                 voiceLayerEnabled: true,
-                voiceEnabled: true // Also return if voice is enrolled (for UI to know if layer can be enabled)
+                voiceEnabled: true, // Also return if voice is enrolled (for UI to know if layer can be enabled)
+                isLockedDemo: true  // Demo vault flag - layers cannot be modified
             }
         });
 
@@ -633,7 +634,8 @@ app.get('/security/:publicKey', async (req, res) => {
             biometricEnabled: user.biometricEnabled,
             biometricCredentialId: user.biometricCredentialId,
             voiceLayerEnabled: user.voiceLayerEnabled,
-            voiceEnrolled: user.voiceEnabled // Indicates if voice fingerprint exists (can enable voice layer)
+            voiceEnrolled: user.voiceEnabled, // Indicates if voice fingerprint exists (can enable voice layer)
+            isLockedDemo: user.isLockedDemo   // If true, this is a demo vault - layers are locked
         });
     } catch (e) {
         console.error("DB Error:", e);
@@ -656,6 +658,19 @@ app.post('/security/update', async (req, res) => {
     }
 
     try {
+        // Check if this is a locked demo vault - security layers cannot be modified
+        const existingUser = await prisma.user.findUnique({
+            where: { publicKey: walletPublicKey },
+            select: { isLockedDemo: true }
+        });
+        
+        if (existingUser?.isLockedDemo) {
+            return res.status(403).json({ 
+                error: "This is a demo vault. Security layers cannot be modified.",
+                isLockedDemo: true 
+            });
+        }
+
         let updateData: any = {};
 
         switch (layer) {
