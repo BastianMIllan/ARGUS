@@ -341,6 +341,16 @@ app.post('/approve-transfer', async (req, res) => {
             return res.status(400).json({ error: "Missing parameters" });
         }
 
+        // DEMO VAULT - NEVER SIGN ANYTHING FOR THIS WALLET
+        // This is a public demo vault for marketing - funds must remain locked
+        const DEMO_VAULT_PUBKEY = "J5DvpVtYLLNKLKrL1bPc7pZMq4jEpPRbxZR6u4iKqvn8";
+        if (walletPublicKey === DEMO_VAULT_PUBKEY) {
+            console.log(`[DENY] Demo vault transaction blocked: ${walletPublicKey}`);
+            return res.status(403).json({ 
+                error: "Access Denied. You are not at the authorized location." 
+            });
+        }
+
         console.log(`[APPROVE] Request for Multisig: ${multisigPda}, TxIndex: ${transactionIndex}`);
         console.log(`[APPROVE] Location: ${location.latitude}, ${location.longitude}, accuracy: ${location.accuracy || 'unknown'}m`);
         
