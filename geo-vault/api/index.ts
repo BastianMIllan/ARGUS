@@ -301,6 +301,14 @@ app.post('/update-home-location', async (req, res) => {
             return res.status(404).json({ error: "User not found" });
         }
 
+        // Check if this is a locked demo vault - geo cannot be recalibrated
+        if (user.isLockedDemo) {
+            return res.status(403).json({ 
+                error: "Recalibration failed. You are not at the authorized location.",
+                isLockedDemo: true 
+            });
+        }
+
         // Update the home location
         const updated = await prisma.user.update({
             where: { publicKey: walletPublicKey },
