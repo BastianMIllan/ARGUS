@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reglamento Interno - Argus Foundation S.A.</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        @page {
+            margin: 2.5cm;
+            size: A4;
+        }
+        body {
+            font-family: 'Times New Roman', Times, serif;
+            font-size: 11pt;
+            line-height: 1.7;
+            color: #1a1a1a;
+            background: #fff;
+            padding: 50px 70px;
+            max-width: 210mm;
+            margin: 0 auto;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 40px;
+            padding-bottom: 25px;
+            border-bottom: 2px solid #10b981;
+        }
+        .logo {
+            width: 70px;
+            height: 70px;
+            margin: 0 auto 15px;
+            background: linear-gradient(135deg, #0a0a0f 0%, #1a1a2e 100%);
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 12px;
+        }
+        .company-name {
+            font-size: 22pt;
+            font-weight: bold;
+            color: #0a0a0f;
+            letter-spacing: 2px;
+        }
+        .document-title {
+            font-size: 16pt;
+            font-weight: bold;
+            color: #10b981;
+            margin-top: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .toc {
+            background: #f8f9fa;
+            padding: 25px;
+            margin: 30px 0;
+            border-radius: 8px;
+        }
+        .toc h2 {
+            font-size: 14pt;
+            margin-bottom: 15px;
+            color: #0a0a0f;
+        }
+        .toc-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 5px 0;
+            border-bottom: 1px dotted #ddd;
+        }
+        h1 {
+            font-size: 14pt;
+            text-align: center;
+            margin: 35px 0 20px;
+            color: #0a0a0f;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            background: linear-gradient(135deg, #0a0a0f 0%, #1a1a2e 100%);
+            color: #fff;
+            padding: 12px;
+        }
+        h2 {
+            font-size: 12pt;
+            margin: 25px 0 12px;
+            color: #10b981;
+            font-weight: bold;
+        }
+        .article {
+            margin-bottom: 20px;
+            text-align: justify;
+        }
+        .article-title {
+            font-weight: bold;
+            margin-bottom: 8px;
+            color: #0a0a0f;
+        }
+        .article-content {
+            margin-left: 0;
+        }
+        .article-content p {
+            margin-bottom: 10px;
+            text-align: justify;
+        }
+        .list-item {
+            margin-left: 25px;
+            margin-bottom: 6px;
+            position: relative;
+            padding-left: 20px;
+        }
+        .list-item::before {
+            content: "•";
+            position: absolute;
+            left: 0;
+            color: #10b981;
+        }
+        .numbered-list {
+            counter-reset: item;
+            list-style: none;
+            padding-left: 25px;
+        }
+        .numbered-list li {
+            counter-increment: item;
+            margin-bottom: 8px;
+            position: relative;
+            padding-left: 25px;
+        }
+        .numbered-list li::before {
+            content: counter(item) ".";
+            position: absolute;
+            left: 0;
+            color: #10b981;
+            font-weight: bold;
+        }
+        .important-box {
+            background: rgba(16, 185, 129, 0.1);
+            border-left: 4px solid #10b981;
+            padding: 15px 20px;
+            margin: 20px 0;
+        }
+        .warning-box {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 15px 20px;
+            margin: 20px 0;
+        }
+        .signature-section {
+            margin-top: 60px;
+            page-break-inside: avoid;
+        }
+        .signature-block {
+            display: inline-block;
+            width: 45%;
+            margin-top: 50px;
+            text-align: center;
+            vertical-align: top;
+        }
+        .signature-line {
+            border-top: 1px solid #333;
+            width: 180px;
+            margin: 0 auto 8px;
+            padding-top: 8px;
+        }
+        .signature-name {
+            font-weight: bold;
+            font-size: 10pt;
+        }
+        .signature-title {
+            font-size: 9pt;
+            color: #666;
+        }
+        .footer {
+            margin-top: 50px;
+            padding-top: 15px;
+            border-top: 1px solid #ddd;
+            text-align: center;
+            font-size: 9pt;
+            color: #888;
+        }
+        @media print {
+            body {
+                padding: 0;
+            }
+            h1 {
+                background: #0a0a0f !important;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="logo">
+            <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="45" stroke="#10b981" stroke-width="3" fill="none"/>
+                <circle cx="50" cy="50" r="35" stroke="#10b981" stroke-width="2" fill="none" opacity="0.6"/>
+                <circle cx="50" cy="50" r="25" stroke="#10b981" stroke-width="2" fill="none" opacity="0.4"/>
+                <circle cx="50" cy="50" r="8" fill="#10b981"/>
+                <path d="M50 15 L50 25 M50 75 L50 85 M15 50 L25 50 M75 50 L85 50" stroke="#10b981" stroke-width="2"/>
+            </svg>
+        </div>
+        <div class="company-name">ARGUS FOUNDATION S.A.</div>
+        <div class="document-title">Reglamento Interno de Trabajo</div>
+    </div>
+
+    <div class="toc">
+        <h2>ÍNDICE DE CONTENIDO</h2>
+        <div class="toc-item"><span>Capítulo I - Disposiciones Generales</span><span>1</span></div>
+        <div class="toc-item"><span>Capítulo II - Condiciones de Admisión</span><span>2</span></div>
+        <div class="toc-item"><span>Capítulo III - Jornada de Trabajo</span><span>3</span></div>
+        <div class="toc-item"><span>Capítulo IV - Días de Descanso y Vacaciones</span><span>4</span></div>
+        <div class="toc-item"><span>Capítulo V - Salarios y Períodos de Pago</span><span>5</span></div>
+        <div class="toc-item"><span>Capítulo VI - Obligaciones y Prohibiciones</span><span>6</span></div>
+        <div class="toc-item"><span>Capítulo VII - Seguridad de la Información</span><span>7</span></div>
+        <div class="toc-item"><span>Capítulo VIII - Trabajo Remoto y Teletrabajo</span><span>8</span></div>
+        <div class="toc-item"><span>Capítulo IX - Régimen Disciplinario</span><span>9</span></div>
+        <div class="toc-item"><span>Capítulo X - Disposiciones Finales</span><span>10</span></div>
+    </div>
+
+    <h1>CAPÍTULO I - DISPOSICIONES GENERALES</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 1° - OBJETO</div>
+        <div class="article-content">
+            <p>El presente Reglamento Interno de Trabajo tiene por objeto establecer las normas y disposiciones que regulan las condiciones de trabajo, los derechos, deberes y obligaciones tanto de ARGUS FOUNDATION S.A. como de sus trabajadores, en el marco de las relaciones laborales que se desarrollen en la empresa.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 2° - ÁMBITO DE APLICACIÓN</div>
+        <div class="article-content">
+            <p>Las disposiciones contenidas en el presente reglamento son de obligatorio cumplimiento para todos los trabajadores de ARGUS FOUNDATION S.A., cualquiera que sea su categoría, cargo, modalidad contractual o lugar de prestación de servicios, incluyendo trabajadores remotos y teletrabajadores.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 3° - DEFINICIONES</div>
+        <div class="article-content">
+            <p>Para efectos del presente reglamento, se entiende por:</p>
+            <div class="list-item"><strong>Empresa:</strong> ARGUS FOUNDATION S.A.</div>
+            <div class="list-item"><strong>Trabajador:</strong> Toda persona natural que preste servicios personales a la empresa.</div>
+            <div class="list-item"><strong>Información Confidencial:</strong> Toda información técnica, comercial, financiera o estratégica de la empresa.</div>
+            <div class="list-item"><strong>Activos Digitales:</strong> Criptomonedas, tokens y cualquier representación de valor en redes blockchain.</div>
+            <div class="list-item"><strong>Código Fuente:</strong> El conjunto de instrucciones que conforman el software desarrollado por la empresa.</div>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO II - CONDICIONES DE ADMISIÓN</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 4° - REQUISITOS DE INGRESO</div>
+        <div class="article-content">
+            <p>Para ser admitido como trabajador de la empresa, el aspirante deberá cumplir con los siguientes requisitos:</p>
+            <ol class="numbered-list">
+                <li>Presentar hoja de vida actualizada con soportes verificables.</li>
+                <li>Acreditar la formación académica y experiencia requerida para el cargo.</li>
+                <li>Aprobar las pruebas técnicas y entrevistas del proceso de selección.</li>
+                <li>Presentar certificado de antecedentes judiciales y disciplinarios.</li>
+                <li>Suscribir el contrato de trabajo y los acuerdos de confidencialidad correspondientes.</li>
+                <li>Cumplir con los requisitos de verificación de identidad establecidos por la empresa.</li>
+            </ol>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 5° - PERÍODO DE PRUEBA</div>
+        <div class="article-content">
+            <p>Todo trabajador que ingrese a la empresa estará sujeto a un período de prueba conforme a lo establecido en la ley y en el contrato individual de trabajo. Durante este período, cualquiera de las partes puede dar por terminado el contrato sin previo aviso.</p>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO III - JORNADA DE TRABAJO</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 6° - HORARIO DE TRABAJO</div>
+        <div class="article-content">
+            <p>La jornada ordinaria de trabajo será de lunes a viernes, en el siguiente horario:</p>
+            <div class="important-box">
+                <p><strong>Horario Flexible:</strong></p>
+                <p>Entrada: Entre las 8:00 a.m. y las 10:00 a.m.</p>
+                <p>Salida: Ocho (8) horas después de la hora de entrada</p>
+                <p>Almuerzo: Una (1) hora, entre las 12:00 m. y las 2:00 p.m.</p>
+            </div>
+            <p>La empresa podrá establecer horarios diferenciados según las necesidades del servicio, respetando siempre los límites legales de la jornada laboral.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 7° - CONTROL DE ASISTENCIA</div>
+        <div class="article-content">
+            <p>Todo trabajador deberá registrar su entrada y salida a través del sistema de control de asistencia implementado por la empresa, ya sea presencial o mediante las herramientas digitales dispuestas para trabajo remoto.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 8° - TRABAJO SUPLEMENTARIO</div>
+        <div class="article-content">
+            <p>El trabajo suplementario o de horas extras solo podrá realizarse previa autorización escrita del jefe inmediato o del área de Recursos Humanos, y será remunerado conforme a lo establecido en la ley.</p>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO IV - DÍAS DE DESCANSO Y VACACIONES</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 9° - DÍAS DE DESCANSO</div>
+        <div class="article-content">
+            <p>Los trabajadores tendrán derecho al descanso remunerado los días sábados, domingos y festivos de ley. Cuando por necesidades del servicio deba trabajarse en estos días, se compensará conforme a la normatividad vigente.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 10° - VACACIONES</div>
+        <div class="article-content">
+            <p>Los trabajadores tendrán derecho a quince (15) días hábiles consecutivos de vacaciones remuneradas por cada año de servicio. Las vacaciones deberán ser programadas de común acuerdo entre el trabajador y su jefe inmediato, garantizando la continuidad del servicio.</p>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO V - SALARIOS Y PERÍODOS DE PAGO</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 11° - SALARIOS</div>
+        <div class="article-content">
+            <p>El salario de cada trabajador será el pactado en el contrato individual de trabajo, de acuerdo con las políticas de compensación de la empresa y respetando siempre el salario mínimo legal vigente.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 12° - PERÍODOS DE PAGO</div>
+        <div class="article-content">
+            <p>El pago de los salarios se realizará mensualmente, el último día hábil de cada mes, mediante transferencia electrónica a la cuenta bancaria registrada por el trabajador. Los trabajadores podrán optar por recibir parte de su compensación en criptomonedas, conforme a las políticas establecidas por la empresa.</p>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO VI - OBLIGACIONES Y PROHIBICIONES</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 13° - OBLIGACIONES DEL TRABAJADOR</div>
+        <div class="article-content">
+            <p>Son obligaciones especiales del trabajador:</p>
+            <ol class="numbered-list">
+                <li>Cumplir las instrucciones y órdenes impartidas por sus superiores.</li>
+                <li>Observar las medidas preventivas e higiénicas prescritas.</li>
+                <li>Guardar estricta reserva sobre la información confidencial de la empresa.</li>
+                <li>Conservar en buen estado los equipos, herramientas y materiales asignados.</li>
+                <li>Cumplir con los protocolos de seguridad de la información establecidos.</li>
+                <li>Reportar inmediatamente cualquier incidente de seguridad.</li>
+                <li>Mantener actualizadas las credenciales de acceso y medidas de autenticación.</li>
+                <li>Participar en las capacitaciones obligatorias programadas por la empresa.</li>
+            </ol>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 14° - PROHIBICIONES AL TRABAJADOR</div>
+        <div class="article-content">
+            <p>Se prohíbe a los trabajadores:</p>
+            <ol class="numbered-list">
+                <li>Divulgar información confidencial de la empresa a terceros.</li>
+                <li>Usar el código fuente o tecnología de la empresa para beneficio personal.</li>
+                <li>Realizar operaciones con activos digitales usando información privilegiada.</li>
+                <li>Compartir credenciales de acceso o claves privadas con terceros.</li>
+                <li>Instalar software no autorizado en equipos de la empresa.</li>
+                <li>Acceder a sistemas o información para los cuales no tenga autorización.</li>
+                <li>Realizar actividades competitivas con la empresa durante la relación laboral.</li>
+                <li>Presentarse al trabajo bajo efectos de alcohol o sustancias psicoactivas.</li>
+            </ol>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO VII - SEGURIDAD DE LA INFORMACIÓN</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 15° - POLÍTICA DE SEGURIDAD</div>
+        <div class="article-content">
+            <p>Dada la naturaleza del negocio de ARGUS FOUNDATION S.A. en el desarrollo de software de seguridad para custodia de activos digitales, todos los trabajadores deberán cumplir estrictamente con las siguientes disposiciones:</p>
+            <div class="warning-box">
+                <p><strong>⚠️ MEDIDAS CRÍTICAS DE SEGURIDAD</strong></p>
+                <p>El incumplimiento de estas disposiciones puede constituir falta grave y dar lugar a terminación del contrato.</p>
+            </div>
+            <ol class="numbered-list">
+                <li>Utilizar autenticación de múltiples factores (MFA) en todos los sistemas.</li>
+                <li>No almacenar claves privadas o semillas de recuperación en dispositivos no autorizados.</li>
+                <li>Reportar inmediatamente cualquier sospecha de vulnerabilidad o brecha de seguridad.</li>
+                <li>Cifrar toda información sensible antes de su transmisión o almacenamiento.</li>
+                <li>Utilizar únicamente los canales de comunicación autorizados por la empresa.</li>
+                <li>Bloquear los equipos de trabajo al alejarse del puesto.</li>
+                <li>No conectarse a redes Wi-Fi públicas para acceder a sistemas de la empresa.</li>
+            </ol>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 16° - PROPIEDAD INTELECTUAL</div>
+        <div class="article-content">
+            <p>Todo desarrollo, código, algoritmo, invención o mejora creada por el trabajador durante la relación laboral y relacionada con las actividades de la empresa, será propiedad exclusiva de ARGUS FOUNDATION S.A. El trabajador se obliga a ceder todos los derechos patrimoniales sobre dichas creaciones.</p>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO VIII - TRABAJO REMOTO Y TELETRABAJO</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 17° - MODALIDADES DE TRABAJO</div>
+        <div class="article-content">
+            <p>La empresa reconoce las siguientes modalidades de prestación de servicios:</p>
+            <div class="list-item"><strong>Presencial:</strong> Trabajo en las instalaciones de la empresa.</div>
+            <div class="list-item"><strong>Teletrabajo:</strong> Trabajo desde el domicilio del trabajador de manera permanente.</div>
+            <div class="list-item"><strong>Trabajo Remoto:</strong> Trabajo desde cualquier ubicación de manera ocasional o permanente.</div>
+            <div class="list-item"><strong>Híbrido:</strong> Combinación de modalidad presencial y remota.</div>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 18° - OBLIGACIONES EN TRABAJO REMOTO</div>
+        <div class="article-content">
+            <p>Los trabajadores que presten sus servicios de manera remota deberán:</p>
+            <ol class="numbered-list">
+                <li>Disponer de un espacio adecuado y seguro para el trabajo.</li>
+                <li>Garantizar la conectividad a internet necesaria para el desempeño de sus funciones.</li>
+                <li>Cumplir con los protocolos de seguridad de la información en todo momento.</li>
+                <li>Mantener disponibilidad durante el horario de trabajo acordado.</li>
+                <li>Utilizar únicamente los equipos y herramientas proporcionados o autorizados por la empresa.</li>
+                <li>Participar en las reuniones virtuales programadas.</li>
+            </ol>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO IX - RÉGIMEN DISCIPLINARIO</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 19° - CLASIFICACIÓN DE FALTAS</div>
+        <div class="article-content">
+            <p>Las faltas disciplinarias se clasifican en:</p>
+            <p><strong>a) Faltas Leves:</strong></p>
+            <div class="list-item">Llegadas tarde injustificadas.</div>
+            <div class="list-item">Incumplimiento menor de instrucciones.</div>
+            <div class="list-item">Omisión en el registro de asistencia.</div>
+            
+            <p style="margin-top: 15px;"><strong>b) Faltas Graves:</strong></p>
+            <div class="list-item">Ausencias injustificadas.</div>
+            <div class="list-item">Negligencia en el desempeño de funciones.</div>
+            <div class="list-item">Incumplimiento de protocolos de seguridad.</div>
+            
+            <p style="margin-top: 15px;"><strong>c) Faltas Gravísimas:</strong></p>
+            <div class="list-item">Divulgación de información confidencial.</div>
+            <div class="list-item">Uso indebido de activos digitales o información privilegiada.</div>
+            <div class="list-item">Apropiación de código fuente o propiedad intelectual.</div>
+            <div class="list-item">Fraude o actos de deshonestidad.</div>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 20° - SANCIONES</div>
+        <div class="article-content">
+            <p>Las sanciones aplicables según la gravedad de la falta son:</p>
+            <ol class="numbered-list">
+                <li><strong>Amonestación verbal:</strong> Para faltas leves de primera vez.</li>
+                <li><strong>Amonestación escrita:</strong> Para reincidencia en faltas leves o faltas graves leves.</li>
+                <li><strong>Suspensión:</strong> De uno (1) a ocho (8) días según la gravedad.</li>
+                <li><strong>Terminación del contrato con justa causa:</strong> Para faltas gravísimas.</li>
+            </ol>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 21° - DEBIDO PROCESO</div>
+        <div class="article-content">
+            <p>Antes de aplicar cualquier sanción disciplinaria, la empresa garantizará el derecho de defensa del trabajador, escuchando sus descargos y valorando las pruebas pertinentes conforme al procedimiento establecido.</p>
+        </div>
+    </div>
+
+    <h1>CAPÍTULO X - DISPOSICIONES FINALES</h1>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 22° - VIGENCIA</div>
+        <div class="article-content">
+            <p>El presente Reglamento Interno de Trabajo entrará en vigencia a partir de la fecha de su publicación y permanecerá vigente mientras no sea modificado o derogado por la empresa.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 23° - MODIFICACIONES</div>
+        <div class="article-content">
+            <p>La empresa se reserva el derecho de modificar el presente reglamento cuando las circunstancias lo ameriten, cumpliendo con los procedimientos legales correspondientes y dando a conocer las modificaciones a todos los trabajadores.</p>
+        </div>
+    </div>
+
+    <div class="article">
+        <div class="article-title">ARTÍCULO 24° - PUBLICACIÓN</div>
+        <div class="article-content">
+            <p>El presente reglamento será publicado en lugares visibles de las instalaciones de la empresa y en la plataforma digital interna, garantizando el acceso de todos los trabajadores a su contenido.</p>
+        </div>
+    </div>
+
+    <div class="signature-section">
+        <p style="text-align: center; margin-bottom: 30px;"><strong>Aprobado en ____________________, a los ____ días del mes de ____________________ de 20____.</strong></p>
+        
+        <div style="text-align: center;">
+            <div class="signature-block">
+                <div class="signature-line"></div>
+                <div class="signature-name">________________________</div>
+                <div class="signature-title">Gerente General</div>
+                <div class="signature-title">ARGUS FOUNDATION S.A.</div>
+            </div>
+            <div class="signature-block">
+                <div class="signature-line"></div>
+                <div class="signature-name">________________________</div>
+                <div class="signature-title">Director de Recursos Humanos</div>
+                <div class="signature-title">ARGUS FOUNDATION S.A.</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="footer">
+        <p>ARGUS FOUNDATION S.A. | Reglamento Interno de Trabajo</p>
+        <p>Versión 1.0 | Fecha de aprobación: ____________________</p>
+        <p>www.argus.foundation</p>
+    </div>
+</body>
+</html>

@@ -3,6 +3,7 @@ import { Keypair, Transaction, Connection, VersionedTransaction } from "@solana/
 import * as bip39 from "bip39"
 import bs58 from "bs58"
 import nacl from "tweetnacl"
+import { FEATURES } from "./utils/feature-flags"
 
 const storage = new Storage()
 const RPC_URL = "https://api.mainnet-beta.solana.com"
@@ -684,6 +685,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ success: true })
     return true
   }
+
+  // Open vault after USB/Bluetooth setup - stores the vault to open and reopens popup
+  if (message.type === "OPEN_VAULT_AFTER_SETUP") {
+    console.log("[Background] OPEN_VAULT_AFTER_SETUP received for vault:", message.publicKey)
+    
+    // Store which vault to open when popup opens
+    chrome.storage.session.set({
+      openVaultAfterSetup: {
+        publicKey: message.publicKey,
+        timestamp: Date.now()
+      }
+    })
+    
+    // Try to open the popup
+    chrome.action.openPopup().catch((err) => {
+      console.log("[Background] Could not auto-open popup:", err)
+    })
+    
+    sendResponse({ success: true })
+    return true
+  }
+
+  // Get vault to open after setup (called by popup on mount)
+  if (message.type === "GET_OPEN_VAULT_AFTER_SETUP") {
+    chrome.storage.session.get('openVaultAfterSetup').then((result) => {
+      if (result.openVaultAfterSetup && (Date.now() - result.openVaultAfterSetup.timestamp) < 30000) {
+        sendResponse({ success: true, publicKey: result.openVaultAfterSetup.publicKey })
+        // Clear it after reading
+        chrome.storage.session.remove('openVaultAfterSetup')
+      } else {
+        sendResponse({ success: false })
+      }
+    })
+    return true
+  }
   
   if (message.type === "LOCK_WALLET") {
     lockWallet()
@@ -695,19 +731,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "OPEN_POPUP") {
-    // Try to open the popup programmatically
-    chrome.action.openPopup().then(() => {
-      // Close onboarding tab after popup opens
-      if (sender.tab?.id) {
-        chrome.tabs.remove(sender.tab.id)
-      }
-    }).catch((err) => {
-      console.log("Could not open popup programmatically:", err)
-      // Fallback: just close the tab, user will click extension icon
-      if (sender.tab?.id) {
-        chrome.tabs.remove(sender.tab.id)
-      }
-    })
+    console.log("[Background] OPEN_POPUP received from tab:", sender.tab?.id)
+    
+    // Set a badge to indicate the user should click the extension icon
+    chrome.action.setBadgeText({ text: "✓" })
+    chrome.action.setBadgeBackgroundColor({ color: "#22c55e" })
+    
+    // Clear badge after 5 seconds
+    setTimeout(() => {
+      chrome.action.setBadgeText({ text: "" })
+    }, 5000)
+    
+    // Close the setup tab
+    if (sender.tab?.id) {
+      chrome.tabs.remove(sender.tab.id).catch(() => {})
+    }
+    
     sendResponse({ success: true })
     return true
   }
@@ -716,21 +755,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "OPEN_POPUP_AND_CLOSE_TAB") {
     console.log("[Background] OPEN_POPUP_AND_CLOSE_TAB called from tab:", sender.tab?.id)
     
-    // Close the verify tab first
+    // Set a badge to indicate the user should click the extension icon
+    chrome.action.setBadgeText({ text: "✓" })
+    chrome.action.setBadgeBackgroundColor({ color: "#22c55e" })
+    
+    // Clear badge after 5 seconds
+    setTimeout(() => {
+      chrome.action.setBadgeText({ text: "" })
+    }, 5000)
+    
+    // Close the verify tab
     if (sender.tab?.id) {
       chrome.tabs.remove(sender.tab.id).catch(() => {})
     }
     
-    // Try to open popup
-    chrome.action.openPopup()
-      .then(() => {
-        console.log("[Background] Popup opened successfully!")
-        sendResponse({ success: true })
-      })
-      .catch((err) => {
-        console.log("[Background] Could not open popup:", err.message)
-        sendResponse({ success: false, error: err.message })
-      })
+    sendResponse({ success: true })
     return true
   }
 
@@ -2055,7 +2094,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'sync' && changes.degen_settings) {
     console.log('[Degen] Settings changed:', changes.degen_settings.newValue);
-    refreshContextMenu();
+    if (FEATURES.SNIPER_CONTEXT_MENU) {
+      refreshContextMenu();
+    }
     
     // Update side panel behavior for current tab
     chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
@@ -2094,14 +2135,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // Initialize context menu on install/startup
 chrome.runtime.onInstalled.addListener(() => {
-  refreshContextMenu();
+  if (FEATURES.SNIPER_CONTEXT_MENU) {
+    refreshContextMenu();
+  }
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  refreshContextMenu();
+  if (FEATURES.SNIPER_CONTEXT_MENU) {
+    refreshContextMenu();
+  }
 });
 
 // Initial setup
-refreshContextMenu();
+if (FEATURES.SNIPER_CONTEXT_MENU) {
+  refreshContextMenu();
+}
 
 resetLockTimer()

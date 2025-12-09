@@ -559,6 +559,7 @@ export const executeProposal = async (
     multisigPda: PublicKey,
     transactionIndex: bigint
 ): Promise<string | null> => {
+    console.log('[executeProposal] Starting execution...');
     const result = await vaultTransactionExecute({
         connection,
         feePayer: member,
@@ -568,8 +569,11 @@ export const executeProposal = async (
         signers: [member],
         programId: SQUADS_PROGRAM_ID
     });
+    console.log('[executeProposal] Result:', result);
     // Return the signature if available
-    return result?.signature || null;
+    const signature = result?.signature || null;
+    console.log('[executeProposal] Returning signature:', signature);
+    return signature;
 };
 
 /**

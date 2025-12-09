@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoArgus Interactive Tutorial</title>
+    <link rel="stylesheet" href="css/tutorial.css">
+    <link rel="stylesheet" href="css/extension-mock.css">
+    <link rel="stylesheet" href="css/animations.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="tutorial-container">
+        <!-- Left Panel: Tutorial Content -->
+        <div class="tutorial-panel">
+            <div class="tutorial-header">
+                <div class="logo-container">
+                    <img src="assets/logo.svg" alt="GeoArgus" class="logo">
+                    <span class="logo-text">GeoArgus</span>
+                </div>
+                <div class="tutorial-badge">Interactive Tutorial</div>
+            </div>
+            
+            <div class="tutorial-progress">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <span class="progress-text" id="progressText">Step 1 of 10</span>
+            </div>
+
+            <div class="tutorial-content" id="tutorialContent">
+                <!-- Content will be injected by JavaScript -->
+            </div>
+
+            <div class="tutorial-navigation">
+                <button class="nav-btn btn-back" id="btnBack" disabled>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M19 12H5M12 19l-7-7 7-7"/>
+                    </svg>
+                    Back
+                </button>
+                <button class="nav-btn btn-next" id="btnNext">
+                    Next
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M5 12h14M12 5l7 7-7 7"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- Right Panel: Extension Simulation -->
+        <div class="extension-panel">
+            <div class="browser-mockup">
+                <div class="browser-header">
+                    <div class="browser-dots">
+                        <span class="dot red"></span>
+                        <span class="dot yellow"></span>
+                        <span class="dot green"></span>
+                    </div>
+                    <div class="browser-title">GeoArgus Extension</div>
+                </div>
+                <div class="extension-wrapper" id="extensionWrapper">
+                    <!-- Extension UI will be rendered here -->
+                    <div class="extension-container" id="extensionContainer">
+                        <!-- Dynamic extension content -->
+                    </div>
+                    
+                    <!-- Tutorial Overlays -->
+                    <div class="highlight-overlay" id="highlightOverlay"></div>
+                    <div class="arrow-indicator" id="arrowIndicator">
+                        <div class="arrow-pulse"></div>
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none">
+                            <path d="M12 5v14M5 12l7 7 7-7" stroke="#10b981" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <div class="click-indicator" id="clickIndicator">
+                        <div class="click-ripple"></div>
+                        <span>Click here</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Confetti Container -->
+    <div class="confetti-container" id="confettiContainer"></div>
+
+    <!-- Tooltip -->
+    <div class="tutorial-tooltip" id="tooltip"></div>
+
+    <script src="js/tutorial-steps.js"></script>
+    <script src="js/extension-states.js"></script>
+    <script src="js/animations.js"></script>
+    <script src="js/tutorial.js"></script>
+</body>
+</html>

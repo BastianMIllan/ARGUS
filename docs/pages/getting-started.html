@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Getting Started - ARGUS Documentation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/main.css">
+  <link rel="stylesheet" href="../css/animations.css">
+  <link rel="stylesheet" href="../css/components.css">
+</head>
+<body>
+  <!-- Navigation -->
+  <nav class="navbar" id="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="nav-logo">
+        <img src="../../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" class="logo-image" style="height: 32px;">
+        <span class="logo-text">ARGUS</span>
+        <span class="logo-badge">Docs</span>
+      </a>
+      
+      <div class="nav-links" id="navLinks">
+        <a href="getting-started.html" class="nav-link active">Getting Started</a>
+        <a href="architecture.html" class="nav-link">Architecture</a>
+        <a href="security.html" class="nav-link">Security</a>
+        <a href="features.html" class="nav-link">Features</a>
+        <a href="faq.html" class="nav-link">FAQ</a>
+      </div>
+      
+      <div class="nav-actions">
+        <a href="https://github.com/RickEth137/ARGUS" target="_blank" class="nav-btn nav-btn-ghost">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+          GitHub
+        </a>
+        <a href="https://argus.foundation" target="_blank" class="nav-btn nav-btn-primary">
+          Launch App
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <div class="docs-layout">
+    <!-- Sidebar -->
+    <aside class="docs-sidebar">
+      <div class="sidebar-section">
+        <h4 class="sidebar-title">Getting Started</h4>
+        <div class="sidebar-links">
+          <a href="#introduction" class="sidebar-link active">Introduction</a>
+          <a href="#installation" class="sidebar-link">Installation</a>
+          <a href="#create-wallet" class="sidebar-link">Create Wallet</a>
+          <a href="#fund-wallet" class="sidebar-link">Fund Your Wallet</a>
+          <a href="#activate-vault" class="sidebar-link">Activate Vault</a>
+          <a href="#setup-security" class="sidebar-link">Setup Security Layers</a>
+        </div>
+      </div>
+      
+      <div class="sidebar-section">
+        <h4 class="sidebar-title">Quick Links</h4>
+        <div class="sidebar-links">
+          <a href="architecture.html" class="sidebar-link">Architecture →</a>
+          <a href="security.html" class="sidebar-link">Security Layers →</a>
+          <a href="features.html" class="sidebar-link">Wallet Features →</a>
+        </div>
+      </div>
+    </aside>
+    
+    <!-- Content -->
+    <main class="docs-content">
+      <h1>Getting Started with ARGUS</h1>
+      
+      <p class="lead">
+        Welcome to ARGUS, the next-generation cryptocurrency wallet with multi-layered security. 
+        This guide will walk you through installation, wallet creation, and setting up your secure vault.
+      </p>
+      
+      <!-- Introduction -->
+      <section id="introduction">
+        <h2>Introduction</h2>
+        <p>
+          ARGUS is a Chrome extension wallet built for the Solana blockchain. Unlike traditional wallets, 
+          ARGUS introduces a revolutionary dual-wallet architecture that gives you both convenience AND 
+          maximum security.
+        </p>
+        
+        <div class="callout callout-info">
+          <div class="callout-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="16" x2="12" y2="12"/>
+              <line x1="12" y1="8" x2="12.01" y2="8"/>
+            </svg>
+          </div>
+          <div class="callout-content">
+            <h4>What You'll Need</h4>
+            <p>A Chrome-based browser (Chrome, Brave, Edge) and some SOL for transaction fees.</p>
+          </div>
+        </div>
+        
+        <!-- VIDEO PLACEHOLDER: Introduction Video -->
+        <div class="media-placeholder">
+          <div class="media-placeholder-icon">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+          </div>
+          <p class="media-placeholder-text">Introduction Video - Overview of ARGUS</p>
+          <span class="media-placeholder-label">VIDEO NEEDED: 60-90 second intro</span>
+        </div>
+      </section>
+      
+      <!-- Installation -->
+      <section id="installation">
+        <h2>Installation</h2>
+        
+        <div class="steps">
+          <div class="step completed">
+            <div class="step-indicator">1</div>
+            <span class="step-label">Download Extension</span>
+          </div>
+          <div class="step">
+            <div class="step-indicator">2</div>
+            <span class="step-label">Enable Developer Mode</span>
+          </div>
+          <div class="step">
+            <div class="step-indicator">3</div>
+            <span class="step-label">Load Extension</span>
+          </div>
+          <div class="step">
+            <div class="step-indicator">4</div>
+            <span class="step-label">Pin to Toolbar</span>
+          </div>
+        </div>
+        
+        <h3>Step 1: Download the Extension</h3>
+        <p>
+          Download the latest ARGUS release from our GitHub repository or Chrome Web Store (coming soon).
+        </p>
+        
+        <div class="code-block">
+          <div class="code-header">
+            <div class="code-header-dots">
+              <span></span><span></span><span></span>
+            </div>
+            <span class="code-header-title">Terminal</span>
+            <button class="code-copy">Copy</button>
+          </div>
+          <div class="code-content">
+            <pre><code>git clone https://github.com/RickEth137/ARGUS.git
+cd ARGUS/geo-vault/extension
+npm install
+npm run build</code></pre>
+          </div>
+        </div>
+        
+        <h3>Step 2: Enable Developer Mode</h3>
+        <p>Open Chrome and navigate to <code>chrome://extensions</code>. Enable "Developer mode" in the top right corner.</p>
+        
+        <!-- SCREENSHOT PLACEHOLDER -->
+        <div class="media-placeholder">
+          <div class="media-placeholder-icon">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+          </div>
+          <p class="media-placeholder-text">Chrome Extensions Page with Developer Mode Toggle</p>
+          <span class="media-placeholder-label">SCREENSHOT NEEDED</span>
+        </div>
+        
+        <h3>Step 3: Load the Extension</h3>
+        <p>Click "Load unpacked" and select the <code>build/chrome-mv3-prod</code> folder from the ARGUS extension directory.</p>
+        
+        <h3>Step 4: Pin to Toolbar</h3>
+        <p>Click the puzzle piece icon in Chrome's toolbar and pin ARGUS for easy access.</p>
+        
+        <!-- SCREENSHOT PLACEHOLDER -->
+        <div class="media-placeholder">
+          <div class="media-placeholder-icon">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+          </div>
+          <p class="media-placeholder-text">Pinning ARGUS to Chrome Toolbar</p>
+          <span class="media-placeholder-label">SCREENSHOT NEEDED</span>
+        </div>
+      </section>
+      
+      <!-- Create Wallet -->
+      <section id="create-wallet">
+        <h2>Create Your Wallet</h2>
+        <p>
+          When you first open ARGUS, you'll be guided through the wallet creation process. 
+          This creates your Master Key (hot wallet) which you'll use for everyday transactions.
+        </p>
+        
+        <div class="callout callout-warning">
+          <div class="callout-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+              <line x1="12" y1="9" x2="12" y2="13"/>
+              <line x1="12" y1="17" x2="12.01" y2="17"/>
+            </svg>
+          </div>
+          <div class="callout-content">
+            <h4>Important: Save Your Recovery Phrase</h4>
+            <p>Your 12-word recovery phrase is the only way to recover your wallet. Write it down and store it securely offline. Never share it with anyone.</p>
+          </div>
+        </div>
+        
+        <!-- SCREENSHOT PLACEHOLDER -->
+        <div class="media-placeholder">
+          <div class="media-placeholder-icon">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+          </div>
+          <p class="media-placeholder-text">Wallet Creation Screen with Recovery Phrase</p>
+          <span class="media-placeholder-label">SCREENSHOT NEEDED: Blur recovery phrase!</span>
+        </div>
+        
+        <h3>Wallet Types</h3>
+        
+        <div class="card" style="margin-bottom: 16px;">
+          <div class="card-header">
+            <div class="card-icon" style="background: rgba(59, 130, 246, 0.1); color: #3b82f6;">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+              </svg>
+            </div>
+            <h3 class="card-title">Master Key (Hot Wallet)</h3>
+          </div>
+          <div class="card-body">
+            <p>Your everyday wallet for quick transactions. Use it for:</p>
+            <ul>
+              <li>Token swaps and DeFi interactions</li>
+              <li>Small, frequent transactions</li>
+              <li>Airdrops and NFT minting</li>
+              <li>Testing and development</li>
+            </ul>
+          </div>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <div class="card-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+            </div>
+            <h3 class="card-title">ARGUS Vault (Cold Storage)</h3>
+          </div>
+          <div class="card-body">
+            <p>Enterprise-grade security for high-value assets. Protected by:</p>
+            <ul>
+              <li>Voice biometric authentication</li>
+              <li>Geographic location verification</li>
+              <li>Hardware key support (USB/Bluetooth)</li>
+              <li>2/2 Multisig via Squads Protocol</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Fund Wallet -->
+      <section id="fund-wallet">
+        <h2>Fund Your Wallet</h2>
+        <p>
+          Before activating your Vault, you'll need some SOL in your Master Key wallet to pay for 
+          transaction fees and account rent.
+        </p>
+        
+        <h3>Minimum Requirements</h3>
+        <ul>
+          <li><strong>0.05 SOL</strong> - Minimum recommended to activate Vault</li>
+          <li><strong>0.01 SOL</strong> - Per transaction for fees</li>
+          <li><strong>0.002 SOL</strong> - Per new token account rent</li>
+        </ul>
+        
+        <h3>Ways to Fund</h3>
+        
+        <div class="tabs">
+          <div class="tabs-header">
+            <button class="tab-btn active" data-tab="receive">Receive SOL</button>
+            <button class="tab-btn" data-tab="buy">Buy with Card</button>
+            <button class="tab-btn" data-tab="transfer">Transfer from Exchange</button>
+          </div>
+          
+          <div class="tab-content active" data-tab="receive">
+            <p>Click the "Receive" button in ARGUS to display your wallet address and QR code. Share this with anyone sending you SOL.</p>
+            <!-- SCREENSHOT PLACEHOLDER -->
+            <div class="media-placeholder">
+              <div class="media-placeholder-icon">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                </svg>
+              </div>
+              <p class="media-placeholder-text">Receive Screen with QR Code</p>
+              <span class="media-placeholder-label">SCREENSHOT NEEDED</span>
+            </div>
+          </div>
+          
+          <div class="tab-content" data-tab="buy">
+            <p>ARGUS integrates with MoonPay for fiat on-ramp. Buy SOL directly with credit card, Apple Pay, or Google Pay.</p>
+          </div>
+          
+          <div class="tab-content" data-tab="transfer">
+            <p>Copy your wallet address and withdraw from any exchange (Coinbase, Binance, Kraken, etc.) to your ARGUS wallet.</p>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Activate Vault -->
+      <section id="activate-vault">
+        <h2>Activate Your Vault</h2>
+        <p>
+          Once your wallet is funded, you can activate the ARGUS Vault for maximum security protection.
+        </p>
+        
+        <div class="callout callout-success">
+          <div class="callout-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+          </div>
+          <div class="callout-content">
+            <h4>What Happens When You Activate</h4>
+            <p>ARGUS creates a Squads Protocol V4 multisig account with your wallet and our security server as co-signers. This enables multi-layer verification for every vault transaction.</p>
+          </div>
+        </div>
+        
+        <h3>Activation Steps</h3>
+        <ol>
+          <li>Click the "Shield" icon in ARGUS to open security settings</li>
+          <li>Click "Activate ARGUS Vault"</li>
+          <li>Allow location access when prompted (this sets your home zone)</li>
+          <li>Sign the transaction to create your multisig vault</li>
+          <li>Wait for confirmation (~30 seconds)</li>
+        </ol>
+        
+        <!-- VIDEO PLACEHOLDER -->
+        <div class="media-placeholder">
+          <div class="media-placeholder-icon">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+          </div>
+          <p class="media-placeholder-text">Vault Activation Process Video</p>
+          <span class="media-placeholder-label">VIDEO NEEDED: Show full activation flow</span>
+        </div>
+      </section>
+      
+      <!-- Setup Security -->
+      <section id="setup-security">
+        <h2>Setup Security Layers</h2>
+        <p>
+          After vault activation, configure your security layers. Each layer adds another authentication 
+          factor that must be verified before vault transactions are approved.
+        </p>
+        
+        <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span style="display: flex; align-items: center; gap: 12px;">
+                <span class="layer-icon voice" style="width: 32px; height: 32px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                    <line x1="12" y1="19" x2="12" y2="23"/>
+                  </svg>
+                </span>
+                Voice Biometrics
+                <span class="zk-tag" style="font-size: 0.65rem;">ZK Encrypted</span>
+              </span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Record 3 voice samples to create your unique voiceprint. You don't need to remember any phrase — just speak naturally. Your voice pattern is extracted and stored securely.</p>
+                <ol>
+                  <li>Go to Security Settings → Voice Authentication</li>
+                  <li>Click "Setup Voice"</li>
+                  <li>Record 3 samples of at least 2 seconds each</li>
+                  <li>Your voiceprint is created automatically</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span style="display: flex; align-items: center; gap: 12px;">
+                <span class="layer-icon geo" style="width: 32px; height: 32px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="10" r="3"/>
+                    <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 7 8 11.7z"/>
+                  </svg>
+                </span>
+                Geographic Verification
+                <span class="zk-tag" style="font-size: 0.65rem;">ZK Encrypted</span>
+              </span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Your location is captured during vault activation and becomes your "home zone." Transactions can only be approved when you're within this zone. This is enabled by default.</p>
+                <p><strong>To update your home zone:</strong> Go to Security Settings → Update Home Location</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span style="display: flex; align-items: center; gap: 12px;">
+                <span class="layer-icon usb" style="width: 32px; height: 32px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M7 21h10v-3a2 2 0 0 0-2-2H9a2 2 0 0 0-2 2v3z"/>
+                    <path d="M9 16V8a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v8"/>
+                    <rect x="10" y="3" width="4" height="3"/>
+                  </svg>
+                </span>
+                USB Hardware Key
+                <span class="zk-tag" style="font-size: 0.65rem;">ZK Encrypted</span>
+              </span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Connect a YubiKey, Ledger, or any USB device as a physical authentication factor.</p>
+                <ol>
+                  <li>Go to Security Settings → USB Authentication</li>
+                  <li>Click "Setup USB Device"</li>
+                  <li>Connect your USB device when prompted</li>
+                  <li>Select the device from the browser dialog</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span style="display: flex; align-items: center; gap: 12px;">
+                <span class="layer-icon bluetooth" style="width: 32px; height: 32px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
+                  </svg>
+                </span>
+                Bluetooth Device
+                <span class="zk-tag" style="font-size: 0.65rem;">ZK Encrypted</span>
+              </span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Pair your phone, smartwatch, or any Bluetooth device for proximity-based authentication.</p>
+                <ol>
+                  <li>Go to Security Settings → Bluetooth Authentication</li>
+                  <li>Click "Setup Bluetooth"</li>
+                  <li>Put your device in pairing mode</li>
+                  <li>Select the device from the browser dialog</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span style="display: flex; align-items: center; gap: 12px;">
+                <span class="layer-icon biometric" style="width: 32px; height: 32px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 0 0 8 11a4 4 0 1 1 8 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0 0 15.171 17"/>
+                    <circle cx="12" cy="11" r="1"/>
+                  </svg>
+                </span>
+                Platform Biometrics
+                <span class="zk-tag" style="font-size: 0.65rem;">ZK Encrypted</span>
+              </span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Use your device's built-in biometrics: Windows Hello, Touch ID, Face ID, or any FIDO2 authenticator.</p>
+                <ol>
+                  <li>Go to Security Settings → Biometric Authentication</li>
+                  <li>Click "Setup Biometric"</li>
+                  <li>Authenticate using your device's biometric prompt</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+        
+        <!-- VIDEO PLACEHOLDER -->
+        <div class="media-placeholder">
+          <div class="media-placeholder-icon">
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+          </div>
+          <p class="media-placeholder-text">Security Layer Setup Walkthrough</p>
+          <span class="media-placeholder-label">VIDEO NEEDED: Show each layer setup</span>
+        </div>
+      </section>
+      
+      <!-- Next Steps -->
+      <div class="callout callout-success">
+        <div class="callout-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+            <polyline points="22 4 12 14.01 9 11.01"/>
+          </svg>
+        </div>
+        <div class="callout-content">
+          <h4>You're All Set!</h4>
+          <p>Your ARGUS wallet is now configured with multi-layered security. Next, learn about the architecture behind ARGUS or explore all available features.</p>
+        </div>
+      </div>
+      
+      <!-- Page Navigation -->
+      <div class="page-nav">
+        <a href="../index.html" class="page-nav-link prev">
+          <span class="page-nav-label">← Previous</span>
+          <span class="page-nav-title">Home</span>
+        </a>
+        <a href="architecture.html" class="page-nav-link next">
+          <span class="page-nav-label">Next →</span>
+          <span class="page-nav-title">Architecture</span>
+        </a>
+      </div>
+    </main>
+  </div>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <p>&copy; 2025 ARGUS Foundation. Open source under MIT License.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FAQ - ARGUS Documentation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/main.css">
+  <link rel="stylesheet" href="../css/animations.css">
+  <link rel="stylesheet" href="../css/components.css">
+</head>
+<body>
+  <!-- Navigation -->
+  <nav class="navbar" id="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="nav-logo">
+        <img src="../../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" class="logo-image" style="height: 32px;">
+        <span class="logo-text">ARGUS</span>
+        <span class="logo-badge">Docs</span>
+      </a>
+      
+      <div class="nav-links" id="navLinks">
+        <a href="getting-started.html" class="nav-link">Getting Started</a>
+        <a href="architecture.html" class="nav-link">Architecture</a>
+        <a href="security.html" class="nav-link">Security</a>
+        <a href="features.html" class="nav-link">Features</a>
+        <a href="faq.html" class="nav-link active">FAQ</a>
+      </div>
+      
+      <div class="nav-actions">
+        <a href="https://github.com/RickEth137/ARGUS" target="_blank" class="nav-btn nav-btn-ghost">GitHub</a>
+        <a href="https://argus.foundation" target="_blank" class="nav-btn nav-btn-primary">Launch App</a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <div class="docs-layout">
+    <!-- Sidebar -->
+    <aside class="docs-sidebar">
+      <div class="sidebar-section">
+        <h4 class="sidebar-title">FAQ Categories</h4>
+        <div class="sidebar-links">
+          <a href="#general" class="sidebar-link active">General</a>
+          <a href="#security" class="sidebar-link">Security</a>
+          <a href="#argus-vault" class="sidebar-link">ARGUS Vault</a>
+          <a href="#technical" class="sidebar-link">Technical</a>
+          <a href="#recovery" class="sidebar-link">Recovery</a>
+          <a href="#troubleshooting" class="sidebar-link">Troubleshooting</a>
+        </div>
+      </div>
+    </aside>
+    
+    <!-- Content -->
+    <main class="docs-content">
+      <h1>Frequently Asked Questions</h1>
+      
+      <p class="lead">
+        Find answers to common questions about ARGUS, security, and wallet management.
+      </p>
+      
+      <!-- General -->
+      <section id="general">
+        <h2>General Questions</h2>
+        
+        <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What is ARGUS?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>ARGUS is a Solana wallet with multi-layered security verification. Unlike traditional wallets that rely solely on a private key, ARGUS requires multiple independent verification factors (voice, location, hardware keys, etc.) to approve high-value transactions.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Is ARGUS free to use?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Yes! ARGUS is completely free to use. You only pay standard Solana network fees for transactions. There are no subscription fees or hidden charges.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What blockchains does ARGUS support?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Currently, ARGUS supports <strong>Solana</strong> only. We chose Solana for its speed, low fees, and robust program infrastructure (Squads Protocol). Support for other chains may be considered in the future.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Who should use ARGUS?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>ARGUS is ideal for:</p>
+                <ul>
+                  <li>High-net-worth crypto holders seeking maximum security</li>
+                  <li>Users who have been hacked before and want better protection</li>
+                  <li>Anyone who wants hardware wallet security without the hassle</li>
+                  <li>Teams/DAOs that need secure shared treasury management</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Is ARGUS open source?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Yes, the ARGUS extension is open source under the MIT license. You can review the code, contribute, or even run your own instance. The smart contracts (Squads Protocol) are also open source and audited.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Security -->
+      <section id="security">
+        <h2>Security Questions</h2>
+        
+        <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>How is ARGUS different from a hardware wallet?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Hardware wallets protect your key on a secure chip. ARGUS goes further:</p>
+                <ul>
+                  <li><strong>Multi-factor:</strong> 5 verification layers vs. single device</li>
+                  <li><strong>Geographic binding:</strong> Must be at specific location</li>
+                  <li><strong>Biometric identity:</strong> Voice verification can't be stolen</li>
+                  <li><strong>No device to lose:</strong> Security factors are distributed</li>
+                </ul>
+                <p>Think of it as software-defined hardware wallet security.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What if someone steals my private key?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>For your ARGUS Vault funds, they're still safe! The attacker would also need:</p>
+                <ul>
+                  <li>To replicate your unique voice</li>
+                  <li>Be physically at your registered location</li>
+                  <li>Have your USB/Bluetooth devices</li>
+                  <li>Access to your biometrics</li>
+                </ul>
+                <p>This is what makes ARGUS different. Key theft alone is not sufficient.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Can the ARGUS server steal my funds?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p><strong>No.</strong> The 2/2 multisig architecture means:</p>
+                <ul>
+                  <li>Server cannot initiate transactions (only respond to your proposals)</li>
+                  <li>Server cannot approve without your signature first</li>
+                  <li>Both parties must agree for any transaction</li>
+                </ul>
+                <p>Even if our server was compromised, funds remain safe without your participation.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Is my voice data stored securely?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Yes. Voice samples are processed immediately and discarded. Only the voiceprint (a mathematical representation) is stored. The actual audio cannot be reconstructed from this data.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What if I'm traveling and not at home?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>You have options:</p>
+                <ul>
+                  <li><strong>Master Key:</strong> Use your regular wallet for daily transactions</li>
+                  <li><strong>Temporarily update location:</strong> Move your geo-fence before traveling (requires current verification)</li>
+                  <li><strong>Plan ahead:</strong> Transfer needed funds to Master Key before trip</li>
+                </ul>
+                <p>The location requirement is a feature, not a bug — it protects you from remote attackers.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- ARGUS Vault -->
+      <section id="argus-vault">
+        <h2>ARGUS Vault Questions</h2>
+        
+        <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What is the ARGUS Vault?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>The ARGUS Vault is your secure cold storage wallet within ARGUS. It's a Squads Protocol 2/2 multisig that requires multi-layer verification for all transactions. Think of it as your vault for long-term holdings.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>How do I transfer to my ARGUS Vault?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Deposits to ARGUS Vault are unrestricted — just send to your ARGUS Vault address like any normal transfer. No verification needed for incoming funds. Only outgoing transactions require verification.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What is Squads Protocol?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Squads is the leading multisig infrastructure on Solana. Over $10B in assets are secured by Squads. We use their V4 program to create the 2/2 multisig that powers your ARGUS Vault. It's battle-tested and audited.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>How fast are ARGUS Vault transactions?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Once you complete verification (typically 30-60 seconds for all layers), the transaction executes in seconds like any normal Solana transaction. The verification is the "slow" part, which is intentional security friction.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Technical -->
+      <section id="technical">
+        <h2>Technical Questions</h2>
+        
+        <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What browsers are supported?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>ARGUS is a Chrome extension that works on:</p>
+                <ul>
+                  <li>Google Chrome</li>
+                  <li>Brave</li>
+                  <li>Microsoft Edge</li>
+                  <li>Any Chromium-based browser</li>
+                </ul>
+                <p>Firefox support is not currently available due to WebExtensions API differences.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Does ARGUS work on mobile?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Currently, ARGUS is desktop-only (Chrome extension). Mobile apps for iOS and Android are on our roadmap but require significant additional security considerations.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Where is my data stored?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Data storage is split for security:</p>
+                <ul>
+                  <li><strong>Local (Chrome):</strong> Private keys, wallet addresses, settings</li>
+                  <li><strong>Server:</strong> Voice fingerprints, geo-fence data, verification server keys</li>
+                </ul>
+                <p>Neither location alone has enough data to access your funds.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What APIs does ARGUS use?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <ul>
+                  <li><strong>Solana RPC:</strong> Blockchain interaction (Helius)</li>
+                  <li><strong>Jupiter:</strong> Token swaps and price data</li>
+                  <li><strong>MoonPay:</strong> Fiat on-ramp</li>
+                  <li><strong>WebUSB/WebBluetooth:</strong> Hardware device authentication</li>
+                  <li><strong>WebAuthn:</strong> Platform biometrics</li>
+                  <li><strong>Geolocation API:</strong> Location verification</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Recovery -->
+      <section id="recovery">
+        <h2>Recovery Questions</h2>
+        
+        <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What if I lose my recovery phrase?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>If you lose your 12-word recovery phrase, <strong>funds in your Master Key wallet cannot be recovered by anyone</strong>. This is why we stress backing it up securely during setup.</p>
+                <p>However, ARGUS Vault funds may be recoverable through our emergency recovery process (contact support).</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Can I import an existing wallet?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Yes! During setup you can import an existing wallet using your 12-word seed phrase. Your imported wallet becomes your Master Key, and you can then create a new ARGUS Vault for secure storage.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What if ARGUS shuts down?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Your Master Key wallet is a standard Solana wallet — you can access it from any wallet app using your seed phrase.</p>
+                <p>For ARGUS Vault: Since it's a Squads multisig, we would provide instructions for self-recovery using the Squads SDK. The code is open source for exactly this reason.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>What if I can't pass voice verification?</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Tips for voice verification issues:</p>
+                <ul>
+                  <li>Speak in a quiet environment</li>
+                  <li>Use the same microphone as during setup</li>
+                  <li>Speak naturally at similar volume</li>
+                </ul>
+                <p>If you consistently fail, you can re-record your voice samples in Security Settings (requires passing at least one other security layer first).</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Troubleshooting -->
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        
+        <div class="accordion">
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Location verification fails</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <p>Possible causes:</p>
+                <ul>
+                  <li><strong>VPN active:</strong> Disable VPN, use actual location</li>
+                  <li><strong>GPS disabled:</strong> Enable location services in browser</li>
+                  <li><strong>Different location:</strong> Must be at registered home zone</li>
+                  <li><strong>GPS drift:</strong> Wait a moment and retry</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>USB device not detected</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <ul>
+                  <li>Ensure device is properly connected</li>
+                  <li>Try a different USB port</li>
+                  <li>Chrome must have USB permissions (check chrome://settings/content/usbDevices)</li>
+                  <li>Some devices need drivers installed</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Transaction stuck pending</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <ul>
+                  <li>Check Solana network status (explorer.solana.com)</li>
+                  <li>Ensure sufficient SOL for gas fees</li>
+                  <li>Refresh the extension and check transaction history</li>
+                  <li>Contact support with transaction signature if persists</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          
+          <div class="accordion-item">
+            <button class="accordion-header">
+              <span>Extension not connecting to dApps</span>
+              <svg class="accordion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            <div class="accordion-content">
+              <div class="accordion-body">
+                <ul>
+                  <li>Refresh the dApp page</li>
+                  <li>Check that ARGUS extension is enabled</li>
+                  <li>Try disconnecting and reconnecting</li>
+                  <li>Clear browser cache and retry</li>
+                  <li>Some older dApps may not support wallet standard</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Still Need Help -->
+      <section id="contact" style="margin-top: 48px;">
+        <div class="callout callout-info">
+          <div class="callout-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+          </div>
+          <div class="callout-content">
+            <h4>Still Need Help?</h4>
+            <p>Can't find what you're looking for? Reach out to us:</p>
+            <ul style="margin-top: 12px;">
+              <li>Discord: <a href="#">Join our community</a></li>
+              <li>Twitter: <a href="#">@ARGUSFoundation</a></li>
+              <li>Email: support@argus.foundation</li>
+              <li>GitHub Issues: <a href="#">Report a bug</a></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Page Navigation -->
+      <div class="page-nav">
+        <a href="features.html" class="page-nav-link prev">
+          <span class="page-nav-label">← Previous</span>
+          <span class="page-nav-title">Features</span>
+        </a>
+        <a href="../index.html" class="page-nav-link next">
+          <span class="page-nav-label">Back to →</span>
+          <span class="page-nav-title">Home</span>
+        </a>
+      </div>
+    </main>
+  </div>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <p>&copy; 2025 ARGUS Foundation. Open source under MIT License.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../js/main.js"></script>
+</body>
+</html>

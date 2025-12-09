@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Certificado de Existencia - Argus Foundation S.A.</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        @page {
+            margin: 2cm;
+            size: A4;
+        }
+        body {
+            font-family: 'Times New Roman', Times, serif;
+            font-size: 12pt;
+            line-height: 1.6;
+            color: #1a1a1a;
+            background: #fff;
+            padding: 40px 60px;
+            max-width: 210mm;
+            margin: 0 auto;
+        }
+        .certificate-border {
+            border: 3px double #10b981;
+            padding: 40px;
+            min-height: calc(297mm - 80px);
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+        .logo {
+            width: 100px;
+            height: 100px;
+            margin: 0 auto 20px;
+            background: linear-gradient(135deg, #0a0a0f 0%, #1a1a2e 100%);
+            border-radius: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .company-name {
+            font-size: 28pt;
+            font-weight: bold;
+            color: #0a0a0f;
+            margin-bottom: 5px;
+            letter-spacing: 3px;
+        }
+        .document-title {
+            font-size: 20pt;
+            font-weight: bold;
+            color: #10b981;
+            margin-top: 20px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            border-bottom: 2px solid #10b981;
+            padding-bottom: 15px;
+            display: inline-block;
+        }
+        .certificate-number {
+            font-size: 10pt;
+            color: #666;
+            margin-top: 15px;
+        }
+        .content {
+            text-align: justify;
+            margin: 40px 0;
+        }
+        .content p {
+            margin-bottom: 20px;
+        }
+        .highlight {
+            font-weight: bold;
+            color: #10b981;
+        }
+        .data-section {
+            background: #f8f9fa;
+            padding: 25px;
+            margin: 30px 0;
+            border-radius: 8px;
+        }
+        .data-row {
+            display: flex;
+            margin-bottom: 12px;
+            border-bottom: 1px dotted #ddd;
+            padding-bottom: 8px;
+        }
+        .data-label {
+            font-weight: bold;
+            width: 200px;
+            color: #333;
+        }
+        .data-value {
+            flex: 1;
+        }
+        .purpose-list {
+            margin: 20px 0 20px 30px;
+        }
+        .purpose-list li {
+            margin-bottom: 8px;
+        }
+        .validity-box {
+            border: 2px solid #10b981;
+            padding: 20px;
+            text-align: center;
+            margin: 30px 0;
+            background: rgba(16, 185, 129, 0.05);
+        }
+        .signature-section {
+            margin-top: 60px;
+            text-align: center;
+        }
+        .seal-container {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 60px;
+            margin-top: 40px;
+        }
+        .seal-placeholder {
+            width: 100px;
+            height: 100px;
+            border: 2px dashed #ccc;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #999;
+            font-size: 9pt;
+            text-align: center;
+        }
+        .signature-block {
+            text-align: center;
+        }
+        .signature-line {
+            border-top: 1px solid #333;
+            width: 200px;
+            margin: 0 auto 10px;
+            padding-top: 10px;
+        }
+        .signature-title {
+            font-size: 10pt;
+            color: #666;
+        }
+        .qr-placeholder {
+            width: 80px;
+            height: 80px;
+            border: 1px solid #ddd;
+            margin: 20px auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 8pt;
+            color: #999;
+        }
+        .footer {
+            margin-top: 40px;
+            padding-top: 20px;
+            border-top: 1px solid #ddd;
+            text-align: center;
+            font-size: 9pt;
+            color: #888;
+        }
+        .watermark {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) rotate(-45deg);
+            font-size: 80pt;
+            color: rgba(16, 185, 129, 0.05);
+            font-weight: bold;
+            pointer-events: none;
+            z-index: -1;
+        }
+        @media print {
+            body {
+                padding: 0;
+            }
+            .certificate-border {
+                border-color: #10b981 !important;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="watermark">ARGUS</div>
+    
+    <div class="certificate-border">
+        <div class="header">
+            <div class="logo">
+                <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <circle cx="50" cy="50" r="45" stroke="#10b981" stroke-width="3" fill="none"/>
+                    <circle cx="50" cy="50" r="35" stroke="#10b981" stroke-width="2" fill="none" opacity="0.6"/>
+                    <circle cx="50" cy="50" r="25" stroke="#10b981" stroke-width="2" fill="none" opacity="0.4"/>
+                    <circle cx="50" cy="50" r="8" fill="#10b981"/>
+                    <path d="M50 15 L50 25 M50 75 L50 85 M15 50 L25 50 M75 50 L85 50" stroke="#10b981" stroke-width="2"/>
+                </svg>
+            </div>
+            <div class="company-name">ARGUS FOUNDATION S.A.</div>
+            <div class="document-title">Certificado de Existencia y Representación Legal</div>
+            <div class="certificate-number">Certificado No. ______________ | Fecha de expedición: __________________</div>
+        </div>
+
+        <div class="content">
+            <p>El suscrito <strong>Secretario del Registro Mercantil / Cámara de Comercio de ____________________</strong>, en uso de sus facultades legales,</p>
+
+            <p style="text-align: center; font-size: 16pt; font-weight: bold; margin: 30px 0;">CERTIFICA:</p>
+
+            <p>Que revisados los libros del Registro Mercantil de esta Cámara de Comercio, se encontró que la sociedad denominada <span class="highlight">ARGUS FOUNDATION S.A.</span>, identificada con NIT <strong>____________________</strong>, se encuentra inscrita bajo el número <strong>____________________</strong> del libro respectivo.</p>
+        </div>
+
+        <div class="data-section">
+            <div class="data-row">
+                <span class="data-label">Razón Social:</span>
+                <span class="data-value">ARGUS FOUNDATION S.A.</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">NIT:</span>
+                <span class="data-value">____________________</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">Matrícula Mercantil:</span>
+                <span class="data-value">____________________</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">Fecha de Constitución:</span>
+                <span class="data-value">____________________</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">Domicilio Principal:</span>
+                <span class="data-value">____________________</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">Duración:</span>
+                <span class="data-value">Indefinida</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">Capital Autorizado:</span>
+                <span class="data-value">$____________________</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">Capital Suscrito:</span>
+                <span class="data-value">$____________________</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">Capital Pagado:</span>
+                <span class="data-value">$____________________</span>
+            </div>
+        </div>
+
+        <div class="content">
+            <p><strong>OBJETO SOCIAL:</strong> Desarrollo de software de seguridad informática para custodia de activos digitales y criptomonedas; creación y operación de billeteras digitales (wallets) para gestión segura de criptomonedas en redes blockchain; desarrollo e implementación de tecnologías de pruebas de conocimiento cero (Zero-Knowledge Proofs); desarrollo de protocolos de seguridad basados en geolocalización; servicios de consultoría en seguridad blockchain y tecnologías descentralizadas; y demás actividades conexas.</p>
+
+            <p><strong>REPRESENTACIÓN LEGAL:</strong></p>
+            <p>La representación legal de la sociedad está a cargo del Gerente General, quien actúa como representante legal principal.</p>
+
+            <div class="data-section">
+                <div class="data-row">
+                    <span class="data-label">Representante Legal:</span>
+                    <span class="data-value">____________________</span>
+                </div>
+                <div class="data-row">
+                    <span class="data-label">Documento de Identidad:</span>
+                    <span class="data-value">____________________</span>
+                </div>
+                <div class="data-row">
+                    <span class="data-label">Cargo:</span>
+                    <span class="data-value">Gerente General</span>
+                </div>
+                <div class="data-row">
+                    <span class="data-label">Fecha de Nombramiento:</span>
+                    <span class="data-value">____________________</span>
+                </div>
+            </div>
+
+            <p><strong>FACULTADES DEL REPRESENTANTE LEGAL:</strong></p>
+            <p>El representante legal tiene facultades para:</p>
+            <ul class="purpose-list">
+                <li>Representar a la sociedad judicial y extrajudicialmente.</li>
+                <li>Celebrar contratos y negocios relacionados con el objeto social.</li>
+                <li>Constituir apoderados para representar a la sociedad.</li>
+                <li>Ejecutar los actos y contratos comprendidos en el objeto social.</li>
+                <li>Abrir y manejar cuentas bancarias en nombre de la sociedad.</li>
+            </ul>
+
+            <p><strong>ESTADO ACTUAL:</strong> La sociedad se encuentra <span class="highlight">ACTIVA</span> y al día en sus obligaciones registrales.</p>
+        </div>
+
+        <div class="validity-box">
+            <p><strong>VIGENCIA DEL CERTIFICADO</strong></p>
+            <p>Este certificado tiene validez por un período de <strong>treinta (30) días</strong> calendario contados a partir de la fecha de expedición.</p>
+        </div>
+
+        <div class="signature-section">
+            <p>Se expide el presente certificado a solicitud de la parte interesada en ____________________, a los ____ días del mes de ____________________ de 20____.</p>
+            
+            <div class="seal-container">
+                <div class="seal-placeholder">
+                    SELLO<br>CÁMARA DE<br>COMERCIO
+                </div>
+                <div class="signature-block">
+                    <div class="signature-line"></div>
+                    <div class="signature-title">Secretario del Registro Mercantil</div>
+                    <div class="signature-title">Cámara de Comercio de ____________________</div>
+                </div>
+                <div class="qr-placeholder">
+                    Código QR<br>Verificación
+                </div>
+            </div>
+        </div>
+
+        <div class="footer">
+            <p>ARGUS FOUNDATION S.A. | NIT: ____________________ | www.argus.foundation</p>
+            <p>Este documento puede ser verificado en línea mediante el código QR o en el portal de la Cámara de Comercio</p>
+        </div>
+    </div>
+</body>
+</html>

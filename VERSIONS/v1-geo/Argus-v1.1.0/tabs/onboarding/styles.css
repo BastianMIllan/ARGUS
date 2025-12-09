@@ -1,0 +1,835 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: #000000;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    position: relative;
+    overflow: hidden;
+}
+
+.dotted-background {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+}
+
+.dotted-background::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 255, 255, 0.3) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(ellipse 60% 60% at 50% 50%, black 20%, transparent 70%);
+    -webkit-mask-image: radial-gradient(ellipse 60% 60% at 50% 50%, black 20%, transparent 70%);
+    animation: dotGlow 3s ease-in-out infinite;
+}
+
+@keyframes dotGlow {
+    0%, 100% { opacity: 0.2; }
+    50% { opacity: 0.8; }
+}
+
+.container {
+    width: 100%;
+    max-width: 480px;
+    padding: 20px;
+    position: relative;
+    z-index: 1;
+}
+
+.step {
+    background: rgba(15, 15, 15, 0.9);
+    backdrop-filter: blur(20px);
+    border-radius: 24px;
+    padding: 30px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    animation: fadeIn 0.3s ease;
+}
+
+.hidden { display: none; }
+
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* Logo and Orbiting System */
+.logo {
+    position: relative;
+    width: 220px;
+    height: 220px;
+    margin: 0 auto 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.logo-img {
+    width: 80px;
+    height: 80px;
+    border-radius: 20px;
+    object-fit: contain;
+    z-index: 10;
+    position: relative;
+}
+
+/* Orbit Rings - visible circle paths */
+.orbit-ring {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.orbit-ring-inner {
+    width: 140px;
+    height: 140px;
+    margin-left: -70px;
+    margin-top: -70px;
+}
+
+.orbit-ring-outer {
+    width: 200px;
+    height: 200px;
+    margin-left: -100px;
+    margin-top: -100px;
+}
+
+/* Orbiting containers */
+.orbit {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    border-radius: 50%;
+}
+
+.orbit-inner {
+    width: 140px;
+    height: 140px;
+    margin-left: -70px;
+    margin-top: -70px;
+    animation: orbitRotate 35s linear infinite;
+}
+
+.orbit-outer {
+    width: 200px;
+    height: 200px;
+    margin-left: -100px;
+    margin-top: -100px;
+    animation: orbitRotate 50s linear infinite reverse;
+}
+
+/* Icons positioned at exact center of orbit line */
+.orbit-icon {
+    position: absolute;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(20, 20, 20, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+/* SVG orbit icons */
+.orbit-icon-svg {
+    position: absolute;
+    width: 32px;
+    height: 32px;
+    padding: 7px;
+    background: rgba(20, 20, 20, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    stroke: rgba(255, 255, 255, 0.8);
+}
+
+/* Inner orbit - 4 SVG icons */
+.orbit-inner .orbit-icon-svg:nth-child(1) {
+    top: 0;
+    left: 50%;
+    margin-left: -16px;
+    margin-top: -16px;
+    animation: counterRotate 35s linear infinite;
+}
+
+.orbit-inner .orbit-icon-svg:nth-child(2) {
+    top: 50%;
+    right: 0;
+    margin-right: -16px;
+    margin-top: -16px;
+    animation: counterRotate 35s linear infinite;
+}
+
+.orbit-inner .orbit-icon-svg:nth-child(3) {
+    bottom: 0;
+    left: 50%;
+    margin-left: -16px;
+    margin-bottom: -16px;
+    animation: counterRotate 35s linear infinite;
+}
+
+.orbit-inner .orbit-icon-svg:nth-child(4) {
+    top: 50%;
+    left: 0;
+    margin-left: -16px;
+    margin-top: -16px;
+    animation: counterRotate 35s linear infinite;
+}
+
+/* Outer orbit - 4 SVG icons */
+.orbit-outer .orbit-icon-svg:nth-child(1) {
+    top: 0;
+    left: 50%;
+    margin-left: -16px;
+    margin-top: -16px;
+    animation: counterRotateReverse 50s linear infinite;
+}
+
+.orbit-outer .orbit-icon-svg:nth-child(2) {
+    top: 50%;
+    right: 0;
+    margin-right: -16px;
+    margin-top: -16px;
+    animation: counterRotateReverse 50s linear infinite;
+}
+
+.orbit-outer .orbit-icon-svg:nth-child(3) {
+    bottom: 0;
+    left: 50%;
+    margin-left: -16px;
+    margin-bottom: -16px;
+    animation: counterRotateReverse 50s linear infinite;
+}
+
+.orbit-outer .orbit-icon-svg:nth-child(4) {
+    top: 50%;
+    left: 0;
+    margin-left: -16px;
+    margin-top: -16px;
+    animation: counterRotateReverse 50s linear infinite;
+}
+
+@keyframes orbitRotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+@keyframes counterRotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(-360deg); }
+}
+
+@keyframes counterRotateReverse {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+h1 {
+    text-align: center;
+    font-size: 26px;
+    margin-bottom: 6px;
+    font-weight: 600;
+}
+
+.subtitle {
+    text-align: center;
+    color: rgba(255, 255, 255, 0.5);
+    margin-bottom: 20px;
+    font-size: 13px;
+}
+
+.features { margin-bottom: 20px; }
+
+.feature {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 12px;
+    margin-bottom: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    transition: all 0.2s ease;
+}
+
+.feature:hover {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+
+.feature:first-child {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+.feature .icon { font-size: 20px; }
+
+.feature-icon-wrapper {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 8px;
+    flex-shrink: 0;
+}
+
+.feature-icon {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    stroke: rgba(255, 255, 255, 0.7);
+}
+
+.feature-content {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+}
+
+.feature-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.95);
+    letter-spacing: -0.01em;
+}
+
+.feature-desc {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.5);
+    line-height: 1.35;
+}
+
+.feature-layers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+    justify-content: flex-start;
+}
+
+.layer {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 5px;
+    font-size: 9px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.75);
+    letter-spacing: 0.03em;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    transition: all 0.2s ease;
+}
+
+.layer:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.12);
+}
+
+.btn-primary, .btn-secondary {
+    width: 100%;
+    padding: 14px;
+    border: none;
+    border-radius: 14px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    margin-top: 8px;
+}
+
+.btn-primary {
+    background: linear-gradient(90deg, #ffffff 0%, #e0e0e0 100%);
+    color: #000000;
+    box-shadow: 0 4px 20px rgba(255, 255, 255, 0.2);
+}
+
+.btn-primary:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 25px rgba(255, 255, 255, 0.3);
+}
+
+.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+.btn-secondary {
+    background: rgba(255, 255, 255, 0.05);
+    color: white;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.1);
+    transform: translateY(-2px);
+}
+
+.input-group { margin-bottom: 20px; }
+.input-group label { display: block; margin-bottom: 8px; color: rgba(255, 255, 255, 0.7); font-size: 14px; }
+.input-group input {
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    color: white;
+    font-size: 16px;
+    transition: all 0.3s;
+}
+.input-group input:focus {
+    outline: none;
+    border-color: rgba(255, 255, 255, 0.3);
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.1);
+}
+
+/* Password input with toggle */
+.password-input-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.password-input-wrapper input {
+    width: 100%;
+    padding-right: 48px;
+}
+
+.password-toggle {
+    position: absolute;
+    right: 12px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.password-toggle svg {
+    width: 20px;
+    height: 20px;
+    stroke: rgba(255, 255, 255, 0.4);
+    transition: stroke 0.2s;
+}
+
+.password-toggle:hover svg {
+    stroke: rgba(255, 255, 255, 0.7);
+}
+
+.password-toggle .hidden {
+    display: none;
+}
+
+.password-strength { margin-top: 10px; }
+.strength-bar { height: 4px; background: rgba(255, 255, 255, 0.1); border-radius: 2px; overflow: hidden; }
+.strength-fill { height: 100%; width: 0%; transition: all 0.3s; border-radius: 2px; }
+.strength-fill.weak { width: 33%; background: #ef4444; }
+.strength-fill.medium { width: 66%; background: #f59e0b; }
+.strength-fill.strong { width: 100%; background: #10b981; }
+.strength-text { font-size: 12px; margin-top: 5px; color: rgba(255, 255, 255, 0.4); }
+
+.seed-phrase-container {
+    background: rgba(0, 0, 0, 0.5);
+    border-radius: 16px;
+    padding: 20px;
+    margin: 20px 0;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.seed-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+
+.seed-word {
+    background: rgba(255, 255, 255, 0.05);
+    padding: 10px;
+    border-radius: 8px;
+    text-align: center;
+    font-family: monospace;
+    font-size: 13px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+}
+.seed-word span { color: rgba(255, 255, 255, 0.3); margin-right: 6px; font-size: 11px; }
+
+.warning-box {
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.2);
+    border-radius: 12px;
+    padding: 16px;
+    margin: 20px 0;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+}
+.warning-box .icon { font-size: 20px; }
+.warning-box p { font-size: 13px; color: rgba(255, 255, 255, 0.7); line-height: 1.5; }
+
+.verification-container { margin: 20px 0; }
+.verify-prompt { text-align: center; margin-bottom: 15px; color: rgba(255, 255, 255, 0.7); }
+.verify-prompt strong { color: #ffffff; font-size: 18px; }
+
+.word-options { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.word-chip {
+    padding: 10px 20px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px;
+    cursor: pointer;
+    transition: all 0.3s;
+    color: white;
+    font-size: 14px;
+}
+.word-chip:hover { background: rgba(255, 255, 255, 0.15); border-color: rgba(255, 255, 255, 0.3); }
+.word-chip.selected { background: #ffffff; color: #000000; border-color: transparent; }
+
+.success-icon { font-size: 72px; text-align: center; margin-bottom: 20px; }
+.step-icon { font-size: 64px; text-align: center; margin-bottom: 20px; }
+
+.checkbox-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin: 20px 0;
+    padding: 16px;
+    background: rgba(255, 255, 255, 0.02);
+    border-radius: 12px;
+}
+.checkbox-group input[type="checkbox"] { width: 20px; height: 20px; accent-color: #ffffff; cursor: pointer; }
+.checkbox-group label { font-size: 14px; color: rgba(255, 255, 255, 0.7); cursor: pointer; line-height: 1.4; }
+
+/* Back button */
+.back-btn {
+    position: absolute;
+    top: 20px;
+    left: 20px;
+    background: transparent;
+    border: none;
+    color: rgba(255, 255, 255, 0.7);
+    cursor: pointer;
+    padding: 8px;
+    border-radius: 8px;
+    transition: all 0.2s;
+}
+.back-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: white;
+}
+.back-btn svg {
+    width: 24px;
+    height: 24px;
+}
+
+/* Step description */
+.step-description {
+    text-align: center;
+    color: rgba(255, 255, 255, 0.5);
+    margin-bottom: 30px;
+    font-size: 14px;
+}
+
+/* H2 styling */
+h2 {
+    text-align: center;
+    font-size: 24px;
+    margin-bottom: 10px;
+    font-weight: 600;
+    margin-top: 30px;
+}
+
+/* Seed phrase container */
+.seed-phrase-container {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin: 20px 0;
+    min-height: 180px;
+}
+
+/* Loading spinner */
+.loading-spinner {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 180px;
+}
+.loading-spinner::after {
+    content: '';
+    width: 32px;
+    height: 32px;
+    border: 3px solid rgba(255, 255, 255, 0.1);
+    border-top-color: white;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+/* Warning box with SVG */
+.warning-box svg {
+    width: 20px;
+    height: 20px;
+    stroke: #ef4444;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+/* Checkbox label */
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 20px 0;
+    cursor: pointer;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.7);
+}
+.checkbox-label input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    accent-color: #ffffff;
+    cursor: pointer;
+}
+
+/* Selected words container */
+.selected-words {
+    background: rgba(255, 255, 255, 0.03);
+    border: 2px dashed rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 20px;
+    min-height: 100px;
+    margin-bottom: 20px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-content: flex-start;
+}
+
+/* Word options container */
+.word-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin-bottom: 20px;
+}
+
+/* Import textarea */
+#import-seed {
+    width: 100%;
+    padding: 16px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    color: white;
+    font-size: 14px;
+    resize: none;
+    font-family: monospace;
+}
+#import-seed:focus {
+    outline: none;
+    border-color: rgba(255, 255, 255, 0.3);
+}
+#import-seed::placeholder {
+    color: rgba(255, 255, 255, 0.3);
+}
+
+/* Success icon */
+.success-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 20px auto 30px;
+}
+.success-icon svg {
+    width: 80px;
+    height: 80px;
+    stroke: #4caf50;
+}
+
+/* Wallet info */
+.wallet-info {
+    margin: 20px 0;
+}
+.wallet-info label {
+    display: block;
+    margin-bottom: 8px;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 14px;
+}
+.address-box {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 16px;
+    font-family: monospace;
+    font-size: 13px;
+    word-break: break-all;
+    color: rgba(255, 255, 255, 0.9);
+}
+
+/* Position step relative for back button */
+.step {
+    position: relative;
+}
+
+/* New Verification UI Styles */
+.verify-question {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 16px;
+    transition: all 0.3s ease;
+}
+
+.verify-label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.verify-label strong {
+    color: #f59e0b;
+}
+
+.verify-number {
+    width: 28px;
+    height: 28px;
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    font-size: 14px;
+    color: #000;
+    flex-shrink: 0;
+}
+
+.verify-options {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+}
+
+.verify-chip {
+    padding: 12px 16px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 2px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    color: white;
+    font-size: 14px;
+    text-align: center;
+    font-weight: 500;
+}
+
+.verify-chip:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.2);
+    transform: translateY(-2px);
+}
+
+.verify-chip.selected {
+    transform: scale(1.02);
+}
+
+.verify-chip.correct {
+    background: rgba(16, 185, 129, 0.2);
+    border-color: #10b981;
+    color: #10b981;
+}
+
+.verify-chip.incorrect {
+    background: rgba(239, 68, 68, 0.2);
+    border-color: #ef4444;
+    color: #ef4444;
+    animation: shake 0.5s ease;
+}
+
+@keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-5px); }
+    40%, 80% { transform: translateX(5px); }
+}
+
+.verify-status {
+    min-height: 50px;
+    margin: 16px 0;
+}
+
+.status-success,
+.status-error,
+.status-progress {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.status-success {
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.2);
+    color: #10b981;
+}
+
+.status-success svg {
+    width: 20px;
+    height: 20px;
+    stroke: #10b981;
+    flex-shrink: 0;
+}
+
+.status-error {
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.2);
+    color: #ef4444;
+}
+
+.status-error svg {
+    width: 20px;
+    height: 20px;
+    stroke: #ef4444;
+    flex-shrink: 0;
+}
+
+.status-progress {
+    background: rgba(245, 158, 11, 0.1);
+    border: 1px solid rgba(245, 158, 11, 0.2);
+    color: #f59e0b;
+}
+
+.status-progress svg {
+    width: 20px;
+    height: 20px;
+    stroke: #f59e0b;
+    flex-shrink: 0;
+}

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="google" content="notranslate">
+  <title>ARGUS PROTOCOL - Voice Unlock</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      color: #fff;
+      height: 100vh;
+      overflow: hidden;
+      background: #000;
+    }
+    
+    /* Video Background */
+    .video-bg {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      opacity: 0.6;
+    }
+    
+    /* Dark overlay */
+    .overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(180deg, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0.7) 100%);
+      z-index: 1;
+    }
+    
+    /* Main content */
+    .main-container {
+      position: relative;
+      z-index: 2;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px 20px;
+    }
+    
+    .container { 
+      max-width: 320px; 
+      width: 100%; 
+      text-align: center;
+    }
+    
+    .logo-img {
+      width: 60px;
+      height: 60px;
+      margin-bottom: 8px;
+      filter: drop-shadow(0 0 20px rgba(255,255,255,0.3));
+    }
+    
+    .logo-text { 
+      font-size: 18px; 
+      font-weight: 700; 
+      letter-spacing: 5px; 
+      margin-bottom: 2px;
+      text-shadow: 0 0 20px rgba(255,255,255,0.3);
+    }
+    .subtitle { 
+      font-size: 9px; 
+      color: rgba(255,255,255,0.5); 
+      margin-bottom: 20px;
+      text-transform: uppercase;
+      letter-spacing: 3px;
+    }
+    
+    .progress { 
+      display: flex; 
+      gap: 10px; 
+      margin-bottom: 18px; 
+      justify-content: center; 
+    }
+    .progress-dot { 
+      width: 10px; 
+      height: 10px; 
+      border-radius: 50%; 
+      background: rgba(255,255,255,0.15);
+      transition: all 0.3s ease;
+      box-shadow: 0 0 10px rgba(0,0,0,0.5);
+    }
+    .progress-dot.done { 
+      background: #22c55e; 
+      box-shadow: 0 0 15px rgba(34, 197, 94, 0.6);
+    }
+    .progress-dot.active { 
+      background: rgba(34, 197, 94, 0.5);
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.4);
+    }
+    
+    .instruction {
+      text-align: center;
+      margin-bottom: 18px;
+    }
+    .instruction-title {
+      font-size: 11px;
+      color: rgba(255,255,255,0.5);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .instruction-text {
+      font-size: 16px;
+      color: #fff;
+      font-weight: 300;
+      letter-spacing: 1px;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+    
+    .waveform { 
+      display: flex; 
+      align-items: center; 
+      justify-content: center; 
+      gap: 3px; 
+      height: 50px; 
+      margin-bottom: 18px;
+    }
+    .wave-bar { 
+      width: 4px; 
+      border-radius: 4px; 
+      background: rgba(255,255,255,0.15); 
+      height: 8px;
+      transition: height 0.06s ease-out, background 0.1s;
+    }
+    
+    .record-btn {
+      width: 80px;
+      height: 80px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.08);
+      border: 2px solid rgba(255,255,255,0.2);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 14px;
+      transition: all 0.2s;
+      backdrop-filter: blur(10px);
+    }
+    .record-btn:hover:not(:disabled) { 
+      background: rgba(255,255,255,0.12); 
+      border-color: rgba(255,255,255,0.3);
+      transform: scale(1.05);
+    }
+    .record-btn.recording { 
+      background: rgba(34, 197, 94, 0.2); 
+      border-color: rgba(34, 197, 94, 0.5);
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.4); }
+      50% { box-shadow: 0 0 0 20px rgba(34, 197, 94, 0); }
+    }
+    .record-btn:disabled { opacity: 0.3; cursor: default; }
+    
+    .status { 
+      font-size: 13px; 
+      color: rgba(255,255,255,0.6); 
+      min-height: 18px;
+      text-align: center;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.5);
+    }
+    .status.error { color: #ef4444; }
+    .status.success { color: #22c55e; }
+    
+    .footer {
+      font-size: 9px;
+      color: rgba(255,255,255,0.3);
+      text-align: center;
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+    }
+  </style>
+</head>
+<body>
+  <!-- Video Background -->
+  <video class="video-bg" autoplay muted loop playsinline>
+    <source src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeicmrwektqnpcgast66rua3czhzwx2aasfncb6zdzysmnsfosewfw4" type="video/mp4">
+  </video>
+  <div class="overlay"></div>
+  
+  <div class="main-container">
+    <div class="container">
+      <img class="logo-img" src="https://brown-traditional-sheep-998.mypinata.cloud/ipfs/bafybeig5u6fttg63dicccooqvz4ttwi2xkxi3z5sbjzosh7tgenatsyrii" alt="ARGUS" />
+      <div class="logo-text">ARGUS</div>
+      <div class="subtitle" id="subtitle">Voice Biometrics</div>
+      
+      <div class="progress" id="progress">
+        <div class="progress-dot active" id="dot0"></div>
+        <div class="progress-dot" id="dot1"></div>
+        <div class="progress-dot" id="dot2"></div>
+      </div>
+      
+      <div class="instruction" id="instruction">
+        <div class="instruction-title">Say any phrase you'll remember</div>
+        <div class="instruction-text">Your voice is your password</div>
+      </div>
+      
+      <div class="waveform" id="waveform">
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+      </div>
+      
+      <button class="record-btn" id="recordBtn">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="1.5">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" y1="19" x2="12" y2="23"/>
+          <line x1="8" y1="23" x2="16" y2="23"/>
+        </svg>
+      </button>
+      
+      <div class="status" id="status">Tap to record your voice</div>
+      
+      <div class="footer">
+        🔐 Your unique voice pattern will be captured
+      </div>
+    </div>
+  </div>
+  
+  <script src="voice-record.js"></script>
+</body>
+</html>

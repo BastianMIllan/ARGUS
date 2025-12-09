@@ -1,0 +1,547 @@
+/* GeoArgus Interactive Tutorial - Main Styles */
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+:root {
+    --bg-primary: #0a0a0c;
+    --bg-secondary: #121216;
+    --bg-tertiary: #1a1a1f;
+    --text-primary: #ffffff;
+    --text-secondary: rgba(255, 255, 255, 0.7);
+    --text-muted: rgba(255, 255, 255, 0.4);
+    --accent-green: #10b981;
+    --accent-green-dim: rgba(16, 185, 129, 0.2);
+    --accent-blue: #3b82f6;
+    --accent-purple: #8b5cf6;
+    --border-color: rgba(255, 255, 255, 0.1);
+    --border-subtle: rgba(255, 255, 255, 0.06);
+}
+
+body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    min-height: 100vh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* Starfield Background */
+body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: 
+        radial-gradient(2px 2px at 20px 30px, rgba(255, 255, 255, 0.8), transparent),
+        radial-gradient(2px 2px at 40px 70px, rgba(255, 255, 255, 0.5), transparent),
+        radial-gradient(1px 1px at 90px 40px, rgba(255, 255, 255, 0.6), transparent),
+        radial-gradient(2px 2px at 130px 80px, rgba(255, 255, 255, 0.4), transparent),
+        radial-gradient(1px 1px at 160px 120px, rgba(255, 255, 255, 0.7), transparent),
+        radial-gradient(2px 2px at 200px 50px, rgba(255, 255, 255, 0.5), transparent),
+        radial-gradient(1px 1px at 250px 150px, rgba(255, 255, 255, 0.6), transparent),
+        radial-gradient(2px 2px at 280px 90px, rgba(255, 255, 255, 0.4), transparent),
+        radial-gradient(1px 1px at 310px 200px, rgba(255, 255, 255, 0.8), transparent),
+        radial-gradient(2px 2px at 350px 250px, rgba(255, 255, 255, 0.5), transparent),
+        radial-gradient(1px 1px at 400px 100px, rgba(255, 255, 255, 0.6), transparent),
+        radial-gradient(2px 2px at 450px 180px, rgba(255, 255, 255, 0.4), transparent),
+        radial-gradient(1px 1px at 500px 60px, rgba(255, 255, 255, 0.7), transparent),
+        radial-gradient(2px 2px at 550px 220px, rgba(255, 255, 255, 0.5), transparent);
+    background-size: 600px 300px;
+    pointer-events: none;
+    z-index: 0;
+    animation: starsTwinkle 4s ease-in-out infinite alternate;
+}
+
+/* Green accent stars */
+body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: 
+        radial-gradient(1px 1px at 70px 60px, var(--accent-green), transparent),
+        radial-gradient(1px 1px at 180px 120px, var(--accent-green), transparent),
+        radial-gradient(1px 1px at 290px 180px, var(--accent-green), transparent),
+        radial-gradient(1px 1px at 410px 80px, var(--accent-green), transparent),
+        radial-gradient(1px 1px at 530px 160px, var(--accent-green), transparent);
+    background-size: 600px 300px;
+    pointer-events: none;
+    z-index: 0;
+    animation: starsTwinkle 3s ease-in-out infinite alternate-reverse;
+    opacity: 0.5;
+}
+
+@keyframes starsTwinkle {
+    0% { opacity: 0.4; }
+    50% { opacity: 0.8; }
+    100% { opacity: 0.5; }
+}
+
+/* Main Container */
+.tutorial-container {
+    display: flex;
+    min-height: 100vh;
+    position: relative;
+    z-index: 1;
+}
+
+/* Left Tutorial Panel */
+.tutorial-panel {
+    flex: 1;
+    max-width: 600px;
+    padding: 40px 60px;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border-subtle);
+    background: rgba(10, 10, 12, 0.8);
+    backdrop-filter: blur(20px);
+}
+
+.tutorial-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 32px;
+}
+
+.logo-container {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+}
+
+.logo-text {
+    font-size: 24px;
+    font-weight: 700;
+    background: linear-gradient(135deg, #fff 0%, rgba(255,255,255,0.7) 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+.tutorial-badge {
+    padding: 8px 16px;
+    background: var(--accent-green-dim);
+    border: 1px solid var(--accent-green);
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-green);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+/* Progress Bar */
+.tutorial-progress {
+    margin-bottom: 40px;
+}
+
+.progress-bar {
+    width: 100%;
+    height: 6px;
+    background: var(--bg-tertiary);
+    border-radius: 3px;
+    overflow: hidden;
+    margin-bottom: 12px;
+}
+
+.progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent-green), var(--accent-blue));
+    border-radius: 3px;
+    transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+    width: 10%;
+}
+
+.progress-text {
+    font-size: 13px;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+/* Tutorial Content */
+.tutorial-content {
+    flex: 1;
+    overflow-y: auto;
+}
+
+.step-title {
+    font-size: 32px;
+    font-weight: 700;
+    margin-bottom: 16px;
+    line-height: 1.2;
+}
+
+.step-title .highlight {
+    color: var(--accent-green);
+}
+
+.step-subtitle {
+    font-size: 16px;
+    color: var(--text-secondary);
+    margin-bottom: 32px;
+    line-height: 1.6;
+}
+
+.step-description {
+    font-size: 15px;
+    color: var(--text-secondary);
+    line-height: 1.8;
+    margin-bottom: 24px;
+}
+
+.step-list {
+    list-style: none;
+    margin-bottom: 24px;
+}
+
+.step-list li {
+    position: relative;
+    padding-left: 28px;
+    margin-bottom: 16px;
+    font-size: 15px;
+    color: var(--text-secondary);
+    line-height: 1.6;
+}
+
+.step-list li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 8px;
+    width: 8px;
+    height: 8px;
+    background: var(--accent-green);
+    border-radius: 50%;
+}
+
+.step-tip {
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.2);
+    border-radius: 12px;
+    padding: 16px 20px;
+    margin-top: 24px;
+}
+
+.step-tip-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent-green);
+    margin-bottom: 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.step-tip-text {
+    font-size: 14px;
+    color: var(--text-secondary);
+    line-height: 1.6;
+}
+
+/* Navigation Buttons */
+.tutorial-navigation {
+    display: flex;
+    gap: 16px;
+    padding-top: 32px;
+    border-top: 1px solid var(--border-subtle);
+    margin-top: auto;
+}
+
+.nav-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 16px 24px;
+    border-radius: 12px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    border: none;
+}
+
+.btn-back {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+}
+
+.btn-back:hover:not(:disabled) {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+
+.btn-back:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.btn-next {
+    background: linear-gradient(90deg, #ffffff 0%, #e0e0e0 100%);
+    color: #000;
+    box-shadow: 0 4px 20px rgba(255, 255, 255, 0.15);
+}
+
+.btn-next:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 25px rgba(255, 255, 255, 0.2);
+}
+
+.btn-next.complete {
+    background: linear-gradient(90deg, var(--accent-green), #059669);
+    color: #fff;
+}
+
+/* Right Extension Panel */
+.extension-panel {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    background: linear-gradient(135deg, rgba(20, 20, 25, 0.5) 0%, rgba(10, 10, 12, 0.8) 100%);
+}
+
+.browser-mockup {
+    background: var(--bg-secondary);
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 25px 80px rgba(0, 0, 0, 0.5), 0 0 1px rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border-color);
+}
+
+.browser-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 16px;
+    background: var(--bg-tertiary);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.browser-dots {
+    display: flex;
+    gap: 8px;
+}
+
+.dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+}
+
+.dot.red { background: #ff5f57; }
+.dot.yellow { background: #febc2e; }
+.dot.green { background: #28c840; }
+
+.browser-title {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.extension-wrapper {
+    position: relative;
+    width: 360px;
+    height: 600px;
+    overflow: hidden;
+}
+
+.extension-container {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+/* Hide scrollbar but keep functionality */
+.extension-container::-webkit-scrollbar {
+    display: none;
+}
+
+/* Highlight Overlay */
+.highlight-overlay {
+    position: absolute;
+    border: 2px solid var(--accent-green);
+    border-radius: 12px;
+    background: rgba(16, 185, 129, 0.1);
+    pointer-events: none;
+    opacity: 0;
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 100;
+    box-shadow: 0 0 20px rgba(16, 185, 129, 0.3), inset 0 0 20px rgba(16, 185, 129, 0.1);
+}
+
+.highlight-overlay.active {
+    opacity: 1;
+    animation: highlightPulse 2s ease-in-out infinite;
+}
+
+@keyframes highlightPulse {
+    0%, 100% { box-shadow: 0 0 20px rgba(16, 185, 129, 0.3), inset 0 0 20px rgba(16, 185, 129, 0.1); }
+    50% { box-shadow: 0 0 30px rgba(16, 185, 129, 0.5), inset 0 0 30px rgba(16, 185, 129, 0.15); }
+}
+
+/* Arrow Indicator */
+.arrow-indicator {
+    position: absolute;
+    pointer-events: none;
+    opacity: 0;
+    transition: all 0.4s ease;
+    z-index: 101;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.arrow-indicator.active {
+    opacity: 1;
+    animation: arrowBounce 1s ease-in-out infinite;
+}
+
+.arrow-pulse {
+    width: 20px;
+    height: 20px;
+    background: var(--accent-green);
+    border-radius: 50%;
+    margin-bottom: -10px;
+    animation: arrowPulseDot 1s ease-in-out infinite;
+}
+
+@keyframes arrowBounce {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-10px); }
+}
+
+@keyframes arrowPulseDot {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.3); opacity: 0.7; }
+}
+
+/* Click Indicator */
+.click-indicator {
+    position: absolute;
+    pointer-events: none;
+    opacity: 0;
+    transition: all 0.4s ease;
+    z-index: 101;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.click-indicator.active {
+    opacity: 1;
+}
+
+.click-indicator span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-green);
+    background: rgba(10, 10, 12, 0.9);
+    padding: 6px 12px;
+    border-radius: 16px;
+    border: 1px solid var(--accent-green);
+    white-space: nowrap;
+}
+
+.click-ripple {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: rgba(16, 185, 129, 0.3);
+    animation: clickRipple 1.5s ease-out infinite;
+}
+
+@keyframes clickRipple {
+    0% { transform: scale(0.5); opacity: 1; }
+    100% { transform: scale(2); opacity: 0; }
+}
+
+/* Tutorial Tooltip */
+.tutorial-tooltip {
+    position: fixed;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    padding: 12px 16px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    max-width: 250px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    z-index: 1000;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+
+.tutorial-tooltip.visible {
+    opacity: 1;
+}
+
+/* Confetti */
+.confetti-container {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 9999;
+    overflow: hidden;
+}
+
+.confetti {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    background: var(--accent-green);
+    opacity: 0;
+}
+
+/* Responsive */
+@media (max-width: 1100px) {
+    .tutorial-container {
+        flex-direction: column;
+    }
+    
+    .tutorial-panel {
+        max-width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border-subtle);
+        padding: 24px 32px;
+    }
+    
+    .extension-panel {
+        padding: 24px;
+    }
+}
+
+@media (max-width: 600px) {
+    .tutorial-panel {
+        padding: 20px;
+    }
+    
+    .step-title {
+        font-size: 24px;
+    }
+    
+    .tutorial-header {
+        flex-direction: column;
+        gap: 16px;
+        align-items: flex-start;
+    }
+}

@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Acta de Constitución - Argus Foundation S.A.</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        @page {
+            margin: 2.5cm;
+            size: A4;
+        }
+        body {
+            font-family: 'Times New Roman', Times, serif;
+            font-size: 12pt;
+            line-height: 1.8;
+            color: #1a1a1a;
+            background: #fff;
+            padding: 60px 80px;
+            max-width: 210mm;
+            margin: 0 auto;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 50px;
+            padding-bottom: 30px;
+            border-bottom: 2px solid #10b981;
+        }
+        .logo {
+            width: 80px;
+            height: 80px;
+            margin: 0 auto 20px;
+            background: linear-gradient(135deg, #0a0a0f 0%, #1a1a2e 100%);
+            border-radius: 16px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 15px;
+        }
+        .company-name {
+            font-size: 24pt;
+            font-weight: bold;
+            color: #0a0a0f;
+            margin-bottom: 5px;
+            letter-spacing: 2px;
+        }
+        .document-title {
+            font-size: 18pt;
+            font-weight: bold;
+            color: #10b981;
+            margin-top: 15px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .document-subtitle {
+            font-size: 11pt;
+            color: #666;
+            margin-top: 10px;
+        }
+        h1 {
+            font-size: 14pt;
+            text-align: center;
+            margin: 40px 0 25px;
+            color: #0a0a0f;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        h2 {
+            font-size: 12pt;
+            margin: 30px 0 15px;
+            color: #10b981;
+            font-weight: bold;
+        }
+        p {
+            margin-bottom: 15px;
+            text-align: justify;
+        }
+        .section {
+            margin-bottom: 30px;
+        }
+        .numbered-item {
+            margin-bottom: 15px;
+            padding-left: 30px;
+            position: relative;
+        }
+        .numbered-item::before {
+            position: absolute;
+            left: 0;
+            color: #10b981;
+            font-weight: bold;
+        }
+        .item-1::before { content: "1."; }
+        .item-2::before { content: "2."; }
+        .item-3::before { content: "3."; }
+        .item-4::before { content: "4."; }
+        .item-5::before { content: "5."; }
+        .item-6::before { content: "6."; }
+        .item-7::before { content: "7."; }
+        .item-8::before { content: "8."; }
+        .item-9::before { content: "9."; }
+        .item-10::before { content: "10."; }
+        .highlight-box {
+            background: #f8f9fa;
+            border-left: 4px solid #10b981;
+            padding: 20px;
+            margin: 25px 0;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        th, td {
+            border: 1px solid #ddd;
+            padding: 12px;
+            text-align: left;
+        }
+        th {
+            background: #0a0a0f;
+            color: #fff;
+        }
+        .signature-section {
+            margin-top: 80px;
+            page-break-inside: avoid;
+        }
+        .signature-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 40px;
+            margin-top: 60px;
+        }
+        .signature-block {
+            text-align: center;
+        }
+        .signature-line {
+            border-top: 1px solid #333;
+            width: 200px;
+            margin: 0 auto 10px;
+            padding-top: 10px;
+        }
+        .signature-name {
+            font-weight: bold;
+        }
+        .signature-title {
+            font-size: 10pt;
+            color: #666;
+        }
+        .footer {
+            margin-top: 60px;
+            padding-top: 20px;
+            border-top: 1px solid #ddd;
+            text-align: center;
+            font-size: 9pt;
+            color: #888;
+        }
+        .notary-section {
+            border: 2px solid #333;
+            padding: 30px;
+            margin: 40px 0;
+            text-align: center;
+        }
+        .seal-placeholder {
+            width: 120px;
+            height: 120px;
+            border: 2px dashed #ccc;
+            border-radius: 50%;
+            margin: 20px auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #999;
+            font-size: 10pt;
+        }
+        @media print {
+            body {
+                padding: 0;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="logo">
+            <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="45" stroke="#10b981" stroke-width="3" fill="none"/>
+                <circle cx="50" cy="50" r="35" stroke="#10b981" stroke-width="2" fill="none" opacity="0.6"/>
+                <circle cx="50" cy="50" r="25" stroke="#10b981" stroke-width="2" fill="none" opacity="0.4"/>
+                <circle cx="50" cy="50" r="8" fill="#10b981"/>
+                <path d="M50 15 L50 25 M50 75 L50 85 M15 50 L25 50 M75 50 L85 50" stroke="#10b981" stroke-width="2"/>
+            </svg>
+        </div>
+        <div class="company-name">ARGUS FOUNDATION S.A.</div>
+        <div class="document-title">Acta de Constitución</div>
+        <div class="document-subtitle">Escritura Pública de Constitución de Sociedad Anónima</div>
+    </div>
+
+    <div class="section">
+        <p>En la ciudad de ____________________, a los ____ días del mes de ____________________ de 20____, siendo las ____:____ horas, se reunieron las siguientes personas con el propósito de constituir una sociedad anónima que se regirá por las leyes comerciales vigentes y los estatutos que se aprueban en el presente acto:</p>
+    </div>
+
+    <h2>COMPARECIENTES</h2>
+    
+    <table>
+        <thead>
+            <tr>
+                <th>Nombre Completo</th>
+                <th>Documento de Identidad</th>
+                <th>Nacionalidad</th>
+                <th>Domicilio</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>________________________</td>
+                <td>________________________</td>
+                <td>________________________</td>
+                <td>________________________</td>
+            </tr>
+            <tr>
+                <td>________________________</td>
+                <td>________________________</td>
+                <td>________________________</td>
+                <td>________________________</td>
+            </tr>
+            <tr>
+                <td>________________________</td>
+                <td>________________________</td>
+                <td>________________________</td>
+                <td>________________________</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <p>Todos los comparecientes manifiestan ser mayores de edad, en pleno ejercicio de sus derechos civiles, y declaran su voluntad de constituir una sociedad anónima con las siguientes características:</p>
+
+    <h2>PRIMERO - CONSTITUCIÓN</h2>
+    <div class="section">
+        <p>Los comparecientes declaran que por medio del presente instrumento constituyen una sociedad anónima que se denominará <strong>"ARGUS FOUNDATION S.A."</strong>, la cual podrá identificarse también con la sigla <strong>"ARGUS"</strong> para todos los efectos legales y comerciales.</p>
+    </div>
+
+    <h2>SEGUNDO - DOMICILIO</h2>
+    <div class="section">
+        <p>La sociedad tendrá su domicilio principal en la ciudad de ____________________, pero podrá establecer sucursales, agencias o representaciones en cualquier lugar del territorio nacional o en el extranjero, por decisión de la Junta Directiva.</p>
+    </div>
+
+    <h2>TERCERO - OBJETO SOCIAL</h2>
+    <div class="section">
+        <p>La sociedad tendrá como objeto social principal las siguientes actividades:</p>
+        
+        <div class="highlight-box">
+            <p><strong>a)</strong> Desarrollo, diseño, programación y comercialización de software de seguridad informática para custodia de activos digitales y criptomonedas.</p>
+            <p><strong>b)</strong> Creación y operación de billeteras digitales (wallets) para gestión segura de criptomonedas en redes blockchain, especialmente Solana.</p>
+            <p><strong>c)</strong> Desarrollo e implementación de tecnologías de pruebas de conocimiento cero (Zero-Knowledge Proofs) para verificación de ubicación y autenticación.</p>
+            <p><strong>d)</strong> Desarrollo de protocolos de seguridad basados en geolocalización para protección de activos digitales.</p>
+            <p><strong>e)</strong> Servicios de consultoría en seguridad blockchain y tecnologías descentralizadas.</p>
+            <p><strong>f)</strong> Investigación y desarrollo de tecnologías de seguridad para ecosistemas Web3 y DeFi.</p>
+            <p><strong>g)</strong> Cualquier actividad lícita conexa o complementaria a las anteriores.</p>
+        </div>
+    </div>
+
+    <h2>CUARTO - DURACIÓN</h2>
+    <div class="section">
+        <p>La sociedad tendrá una duración indefinida, contada a partir de la fecha de inscripción del presente documento en el registro mercantil correspondiente, sin perjuicio de las causales de disolución anticipada establecidas en la ley y en los estatutos.</p>
+    </div>
+
+    <h2>QUINTO - CAPITAL SOCIAL</h2>
+    <div class="section">
+        <p>El capital autorizado de la sociedad es de ____________________ PESOS ($____________________), dividido en ____________________ (____) acciones ordinarias de valor nominal de ____________________ PESOS ($____________________) cada una.</p>
+        
+        <table>
+            <thead>
+                <tr>
+                    <th>Tipo de Capital</th>
+                    <th>Valor</th>
+                    <th>No. de Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Capital Autorizado</td>
+                    <td>$____________________</td>
+                    <td>____________________</td>
+                </tr>
+                <tr>
+                    <td>Capital Suscrito</td>
+                    <td>$____________________</td>
+                    <td>____________________</td>
+                </tr>
+                <tr>
+                    <td>Capital Pagado</td>
+                    <td>$____________________</td>
+                    <td>____________________</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <h2>SEXTO - DISTRIBUCIÓN DE ACCIONES</h2>
+    <div class="section">
+        <p>Las acciones suscritas se distribuyen entre los accionistas fundadores de la siguiente manera:</p>
+        
+        <table>
+            <thead>
+                <tr>
+                    <th>Accionista</th>
+                    <th>No. de Acciones</th>
+                    <th>Valor Total</th>
+                    <th>Porcentaje</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>________________________</td>
+                    <td>________</td>
+                    <td>$________________</td>
+                    <td>______%</td>
+                </tr>
+                <tr>
+                    <td>________________________</td>
+                    <td>________</td>
+                    <td>$________________</td>
+                    <td>______%</td>
+                </tr>
+                <tr>
+                    <td>________________________</td>
+                    <td>________</td>
+                    <td>$________________</td>
+                    <td>______%</td>
+                </tr>
+                <tr>
+                    <td><strong>TOTAL</strong></td>
+                    <td><strong>________</strong></td>
+                    <td><strong>$________________</strong></td>
+                    <td><strong>100%</strong></td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <h2>SÉPTIMO - ÓRGANOS DE ADMINISTRACIÓN</h2>
+    <div class="section">
+        <p>La sociedad será dirigida y administrada por los siguientes órganos:</p>
+        <div class="numbered-item item-1"><strong>Asamblea General de Accionistas:</strong> Órgano supremo de la sociedad.</div>
+        <div class="numbered-item item-2"><strong>Junta Directiva:</strong> Compuesta por tres (3) miembros principales y tres (3) suplentes.</div>
+        <div class="numbered-item item-3"><strong>Gerente General:</strong> Representante legal de la sociedad.</div>
+        <div class="numbered-item item-4"><strong>Revisor Fiscal:</strong> Cuando la ley lo requiera.</div>
+    </div>
+
+    <h2>OCTAVO - DESIGNACIÓN DE ÓRGANOS INICIALES</h2>
+    <div class="section">
+        <p>Los comparecientes, actuando como Asamblea Constitutiva, proceden a designar los siguientes órganos para el primer período:</p>
+        
+        <p><strong>JUNTA DIRECTIVA:</strong></p>
+        <table>
+            <thead>
+                <tr>
+                    <th>Cargo</th>
+                    <th>Principal</th>
+                    <th>Suplente</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Primer Renglón</td>
+                    <td>________________________</td>
+                    <td>________________________</td>
+                </tr>
+                <tr>
+                    <td>Segundo Renglón</td>
+                    <td>________________________</td>
+                    <td>________________________</td>
+                </tr>
+                <tr>
+                    <td>Tercer Renglón</td>
+                    <td>________________________</td>
+                    <td>________________________</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <p style="margin-top: 20px;"><strong>GERENTE GENERAL:</strong></p>
+        <p>Se designa como Gerente General y Representante Legal de la sociedad a ____________________, identificado(a) con ____________________ No. ____________________, quien ejercerá las funciones propias del cargo conforme a los estatutos y la ley.</p>
+    </div>
+
+    <h2>NOVENO - ESTATUTOS</h2>
+    <div class="section">
+        <p>Los comparecientes aprueban por unanimidad los estatutos que se anexan al presente documento y que forman parte integral del mismo, los cuales regirán el funcionamiento de la sociedad en todo lo no previsto en la ley.</p>
+    </div>
+
+    <h2>DÉCIMO - DECLARACIONES</h2>
+    <div class="section">
+        <p>Los comparecientes declaran bajo juramento que:</p>
+        <div class="numbered-item item-1">No se encuentran incursos en ninguna causal de inhabilidad o incompatibilidad para constituir sociedades comerciales.</div>
+        <div class="numbered-item item-2">Los recursos aportados provienen de actividades lícitas.</div>
+        <div class="numbered-item item-3">Actuarán con buena fe en el desarrollo del objeto social.</div>
+        <div class="numbered-item item-4">Cumplirán con todas las obligaciones legales y tributarias aplicables.</div>
+    </div>
+
+    <div class="notary-section">
+        <h2 style="margin-top: 0;">CONSTANCIA NOTARIAL</h2>
+        <p>El suscrito Notario hace constar que los comparecientes se identificaron con los documentos arriba relacionados, que el presente instrumento fue leído en su integridad a los otorgantes, quienes lo encontraron conforme y lo firman junto con el Notario.</p>
+        
+        <div class="seal-placeholder">
+            SELLO<br>NOTARIAL
+        </div>
+        
+        <p>Notaría ____ del Círculo de ____________________</p>
+        <p>Escritura Pública No. ____ de ____________________</p>
+    </div>
+
+    <div class="signature-section">
+        <p style="text-align: center; margin-bottom: 20px;"><strong>FIRMAS DE LOS OTORGANTES</strong></p>
+        
+        <div class="signature-grid">
+            <div class="signature-block">
+                <div class="signature-line"></div>
+                <div class="signature-name">________________________</div>
+                <div class="signature-title">Accionista Fundador</div>
+                <div class="signature-title">C.C. No. ________________</div>
+            </div>
+            <div class="signature-block">
+                <div class="signature-line"></div>
+                <div class="signature-name">________________________</div>
+                <div class="signature-title">Accionista Fundador</div>
+                <div class="signature-title">C.C. No. ________________</div>
+            </div>
+            <div class="signature-block">
+                <div class="signature-line"></div>
+                <div class="signature-name">________________________</div>
+                <div class="signature-title">Accionista Fundador</div>
+                <div class="signature-title">C.C. No. ________________</div>
+            </div>
+            <div class="signature-block">
+                <div class="signature-line"></div>
+                <div class="signature-name">________________________</div>
+                <div class="signature-title">Notario Público</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="footer">
+        <p>ARGUS FOUNDATION S.A. | Acta de Constitución</p>
+        <p>Documento protocolizado ante Notaría Pública</p>
+        <p>www.argus.foundation</p>
+    </div>
+</body>
+</html>

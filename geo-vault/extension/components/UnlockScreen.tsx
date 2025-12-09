@@ -112,7 +112,7 @@ export default function UnlockScreen({ onUnlock }) {
     <div className="unlock-container">
       {/* Top Header */}
       <div className="unlock-top-header">
-        <span>ARGUS PROTOCOL</span>
+        <span>ARGUS FOUNDATION</span>
       </div>
 
       {/* Globe Background */}

@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Architecture - ARGUS Documentation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/main.css">
+  <link rel="stylesheet" href="../css/animations.css">
+  <link rel="stylesheet" href="../css/components.css">
+</head>
+<body>
+  <!-- Navigation -->
+  <nav class="navbar" id="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="nav-logo">
+        <img src="../../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" class="logo-image" style="height: 32px;">
+        <span class="logo-text">ARGUS</span>
+        <span class="logo-badge">Docs</span>
+      </a>
+      
+      <div class="nav-links" id="navLinks">
+        <a href="getting-started.html" class="nav-link">Getting Started</a>
+        <a href="architecture.html" class="nav-link active">Architecture</a>
+        <a href="security.html" class="nav-link">Security</a>
+        <a href="features.html" class="nav-link">Features</a>
+        <a href="faq.html" class="nav-link">FAQ</a>
+      </div>
+      
+      <div class="nav-actions">
+        <a href="https://github.com/RickEth137/ARGUS" target="_blank" class="nav-btn nav-btn-ghost">GitHub</a>
+        <a href="https://argus.foundation" target="_blank" class="nav-btn nav-btn-primary">Launch App</a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <div class="docs-layout">
+    <!-- Sidebar -->
+    <aside class="docs-sidebar">
+      <div class="sidebar-section">
+        <h4 class="sidebar-title">Architecture</h4>
+        <div class="sidebar-links">
+          <a href="#overview" class="sidebar-link active">Overview</a>
+          <a href="#dual-wallet" class="sidebar-link">Dual Wallet System</a>
+          <a href="#squads-integration" class="sidebar-link">Squads Integration</a>
+          <a href="#transaction-flow" class="sidebar-link">Transaction Flow</a>
+          <a href="#tech-stack" class="sidebar-link">Technical Stack</a>
+          <a href="#data-storage" class="sidebar-link">Data Storage</a>
+        </div>
+      </div>
+    </aside>
+    
+    <!-- Content -->
+    <main class="docs-content">
+      <h1>System Architecture</h1>
+      
+      <p class="lead">
+        ARGUS combines a dual-wallet architecture with Squads Protocol V4 multisig infrastructure 
+        to deliver unprecedented security without sacrificing usability.
+      </p>
+      
+      <!-- Overview -->
+      <section id="overview">
+        <h2>Architecture Overview</h2>
+        <p>
+          ARGUS is built on three core pillars: a dual-wallet system for flexibility, 
+          Squads Protocol V4 for on-chain security, and a multi-layer verification server for authentication.
+        </p>
+        
+        <!-- Architecture Visual -->
+        <div class="architecture-flow">
+          <div class="arch-node">
+            <div class="arch-icon" style="background: rgba(139, 92, 246, 0.15); border-color: #8b5cf6;">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" stroke-width="2">
+                <rect x="2" y="3" width="20" height="14" rx="2"/>
+                <line x1="8" y1="21" x2="16" y2="21"/>
+                <line x1="12" y1="17" x2="12" y2="21"/>
+              </svg>
+            </div>
+            <span class="arch-label">Extension</span>
+          </div>
+          
+          <div class="arch-connector">
+            <div class="arch-line"></div>
+            <div class="arch-pulse"></div>
+          </div>
+          
+          <div class="arch-node">
+            <div class="arch-icon" style="background: rgba(16, 185, 129, 0.15); border-color: #10b981;">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+            </div>
+            <span class="arch-label">ZK Server</span>
+          </div>
+          
+          <div class="arch-connector">
+            <div class="arch-line"></div>
+            <div class="arch-pulse" style="animation-delay: 0.5s;"></div>
+          </div>
+          
+          <div class="arch-node">
+            <div class="arch-icon" style="background: rgba(59, 130, 246, 0.15); border-color: #3b82f6;">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2">
+                <rect x="4" y="4" width="16" height="16" rx="2"/>
+                <path d="M4 12h16"/>
+                <path d="M12 4v16"/>
+              </svg>
+            </div>
+            <span class="arch-label">Solana</span>
+          </div>
+        </div>
+        
+        <h3>Core Components</h3>
+        
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 24px 0;">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-icon" style="background: rgba(139, 92, 246, 0.1); color: #8b5cf6;">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+                  <line x1="8" y1="21" x2="16" y2="21"/>
+                  <line x1="12" y1="17" x2="12" y2="21"/>
+                </svg>
+              </div>
+              <h3 class="card-title">Chrome Extension</h3>
+            </div>
+            <div class="card-body">
+              <p>The user interface and wallet management layer. Built with Plasmo framework and React.</p>
+            </div>
+          </div>
+          
+          <div class="card">
+            <div class="card-header">
+              <div class="card-icon" style="background: rgba(59, 130, 246, 0.1); color: #3b82f6;">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
+                  <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
+                  <line x1="6" y1="6" x2="6.01" y2="6"/>
+                  <line x1="6" y1="18" x2="6.01" y2="18"/>
+                </svg>
+              </div>
+              <h3 class="card-title">Security Server</h3>
+            </div>
+            <div class="card-body">
+              <p>The co-signer and verification layer. Validates security checks and signs approved transactions.</p>
+            </div>
+          </div>
+          
+          <div class="card">
+            <div class="card-header">
+              <div class="card-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                </svg>
+              </div>
+              <h3 class="card-title">Solana Blockchain</h3>
+            </div>
+            <div class="card-body">
+              <p>On-chain execution via Squads Protocol V4 multisig. Immutable transaction records.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Dual Wallet System -->
+      <section id="dual-wallet">
+        <h2>Dual Wallet System</h2>
+        <p>
+          ARGUS operates on a unique dual-wallet architecture that separates everyday transactions 
+          from high-security fund management.
+        </p>
+        
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 24px 0;">
+          <div class="card" style="border-color: rgba(59, 130, 246, 0.3);">
+            <h3 style="color: #3b82f6; margin-bottom: 16px;">Master Key (Hot Wallet)</h3>
+            <p>A standard Solana keypair wallet for everyday use. No additional security verification required.</p>
+            <h4 style="margin-top: 16px; font-size: 14px; color: var(--color-text-muted);">Characteristics:</h4>
+            <ul style="margin-top: 8px; font-size: 14px;">
+              <li>Standard Solana keypair</li>
+              <li>Immediate transaction signing</li>
+              <li>Full DeFi compatibility</li>
+              <li>Encrypted in browser storage</li>
+            </ul>
+          </div>
+          
+          <div class="card" style="border-color: rgba(16, 185, 129, 0.3);">
+            <h3 style="color: var(--color-accent); margin-bottom: 16px;">ARGUS Vault (Cold Storage)</h3>
+            <p>A Squads Protocol V4 multisig account requiring multi-layer verification for all transactions.</p>
+            <h4 style="margin-top: 16px; font-size: 14px; color: var(--color-text-muted);">Characteristics:</h4>
+            <ul style="margin-top: 8px; font-size: 14px;">
+              <li>2/2 Multisig (User + Server)</li>
+              <li>5 security layer verification</li>
+              <li>On-chain approval workflow</li>
+              <li>Geographic restrictions</li>
+            </ul>
+          </div>
+        </div>
+        
+        <div class="callout callout-info">
+          <div class="callout-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M12 16v-4"/>
+              <path d="M12 8h.01"/>
+            </svg>
+          </div>
+          <div class="callout-content">
+            <h4>Why Two Wallets?</h4>
+            <p>Not every transaction needs maximum security. The dual system lets you use the Master Key for quick trades while keeping your main holdings ultra-secure in the Vault.</p>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Squads Integration -->
+      <section id="squads-integration">
+        <h2 style="display: flex; align-items: center; gap: 16px;">
+          <img src="../../geo-vault/extension/assets/squads-logo.png" alt="Squads Protocol" style="height: 36px; border-radius: 8px;">
+          Squads Protocol V4 Integration
+        </h2>
+        <p>
+          ARGUS leverages Squads Protocol V4, Solana's premier multisig infrastructure, 
+          to implement on-chain security guarantees.
+        </p>
+        
+        <h3>Multisig Structure</h3>
+        <p>Each ARGUS Vault is a Squads multisig account with the following configuration:</p>
+        
+        <div class="table-wrapper">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Role</th>
+                <th>Capabilities</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge badge-info">Member 1</span></td>
+                <td>User's Master Key</td>
+                <td>Create proposals, approve, execute</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-primary">Member 2</span></td>
+                <td>ARGUS Security Server</td>
+                <td>Approve (after security verification)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        
+        <h3>Threshold Configuration</h3>
+        <p>
+          The multisig uses a <strong>2-of-2 threshold</strong>, meaning BOTH members must sign 
+          for any transaction to execute. This ensures:
+        </p>
+        <ul>
+          <li>User cannot be locked out (they always have their key)</li>
+          <li>Server cannot move funds without user initiation</li>
+          <li>Both parties must agree for any transfer</li>
+        </ul>
+        
+        <h3>Program Addresses</h3>
+        <div class="code-block">
+          <div class="code-header">
+            <div class="code-header-dots"><span></span><span></span><span></span></div>
+            <span class="code-header-title">Solana Programs</span>
+          </div>
+          <div class="code-content">
+            <pre><code><span class="token-comment">// Squads Protocol V4</span>
+<span class="token-keyword">const</span> SQUADS_PROGRAM = <span class="token-string">"SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"</span>
+
+<span class="token-comment">// Multisig PDA Derivation</span>
+seeds = [user_pubkey, <span class="token-string">"multisig"</span>]
+
+<span class="token-comment">// Vault PDA Derivation</span>
+seeds = [multisig_address, vault_index]</code></pre>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Transaction Flow -->
+      <section id="transaction-flow">
+        <h2>Transaction Flow</h2>
+        <p>
+          Understanding how a vault transaction flows from initiation to execution.
+        </p>
+        
+        <div class="tx-flow">
+          <div class="tx-step">
+            <div class="tx-number">1</div>
+            <div class="tx-content">
+              <h4>Initiate</h4>
+              <p>User enters recipient and amount</p>
+            </div>
+          </div>
+          
+          <div class="tx-arrow">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </div>
+          
+          <div class="tx-step">
+            <div class="tx-number">2</div>
+            <div class="tx-content">
+              <h4>Propose</h4>
+              <p>Squads multisig proposal created</p>
+            </div>
+          </div>
+          
+          <div class="tx-arrow">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </div>
+          
+          <div class="tx-step tx-step-highlight">
+            <div class="tx-number">3</div>
+            <div class="tx-content">
+              <h4>Verify</h4>
+              <p>ZK security layers validated</p>
+            </div>
+          </div>
+          
+          <div class="tx-arrow">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </div>
+          
+          <div class="tx-step">
+            <div class="tx-number">4</div>
+            <div class="tx-content">
+              <h4>Approve</h4>
+              <p>Server co-signs the proposal</p>
+            </div>
+          </div>
+          
+          <div class="tx-arrow">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </div>
+          
+          <div class="tx-step">
+            <div class="tx-number">5</div>
+            <div class="tx-content">
+              <h4>Execute</h4>
+              <p>Transaction confirmed on-chain</p>
+            </div>
+          </div>
+        </div>
+        
+        <h3>Step-by-Step Flow</h3>
+        
+        <div class="timeline">
+          <div class="timeline-item">
+            <div class="timeline-marker"></div>
+            <div class="timeline-content">
+              <div class="timeline-date">Step 1</div>
+              <h4 class="timeline-title">User Initiates Transfer</h4>
+              <p class="timeline-body">User enters recipient address and amount in the ARGUS extension. Transaction details are displayed for review.</p>
+            </div>
+          </div>
+          
+          <div class="timeline-item">
+            <div class="timeline-marker"></div>
+            <div class="timeline-content">
+              <div class="timeline-date">Step 2</div>
+              <h4 class="timeline-title">Proposal Creation</h4>
+              <p class="timeline-body">Extension creates a VaultTransaction proposal on-chain via Squads SDK. User's wallet signs the proposal creation.</p>
+            </div>
+          </div>
+          
+          <div class="timeline-item">
+            <div class="timeline-marker"></div>
+            <div class="timeline-content">
+              <div class="timeline-date">Step 3</div>
+              <h4 class="timeline-title">Security Layer Verification</h4>
+              <p class="timeline-body">Each enabled security layer is verified sequentially: Voice → Location → USB → Bluetooth → Biometric.</p>
+            </div>
+          </div>
+          
+          <div class="timeline-item">
+            <div class="timeline-marker"></div>
+            <div class="timeline-content">
+              <div class="timeline-date">Step 4</div>
+              <h4 class="timeline-title">Server Approval Request</h4>
+              <p class="timeline-body">Client sends approval request to ARGUS server with location coordinates and verification proofs.</p>
+            </div>
+          </div>
+          
+          <div class="timeline-item">
+            <div class="timeline-marker"></div>
+            <div class="timeline-content">
+              <div class="timeline-date">Step 5</div>
+              <h4 class="timeline-title">Server Validation</h4>
+              <p class="timeline-body">Server validates location against stored geo-fence and verifies all security layer proofs passed.</p>
+            </div>
+          </div>
+          
+          <div class="timeline-item">
+            <div class="timeline-marker"></div>
+            <div class="timeline-content">
+              <div class="timeline-date">Step 6</div>
+              <h4 class="timeline-title">Server Signs Approval</h4>
+              <p class="timeline-body">If all checks pass, server signs the proposal approval transaction on-chain.</p>
+            </div>
+          </div>
+          
+          <div class="timeline-item">
+            <div class="timeline-marker"></div>
+            <div class="timeline-content">
+              <div class="timeline-date">Step 7</div>
+              <h4 class="timeline-title">Transaction Execution</h4>
+              <p class="timeline-body">With 2/2 signatures collected, the transaction is executed on Solana. Funds transfer to recipient.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Technical Stack -->
+      <section id="tech-stack">
+        <h2>Technical Stack</h2>
+        
+        <h3>Frontend (Extension)</h3>
+        <div class="table-wrapper">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Technology</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Plasmo</strong></td>
+                <td>Chrome extension framework with React support</td>
+              </tr>
+              <tr>
+                <td><strong>React</strong></td>
+                <td>UI component library</td>
+              </tr>
+              <tr>
+                <td><strong>TypeScript</strong></td>
+                <td>Type-safe development</td>
+              </tr>
+              <tr>
+                <td><strong>@solana/web3.js</strong></td>
+                <td>Solana blockchain interactions</td>
+              </tr>
+              <tr>
+                <td><strong>Squads SDK</strong></td>
+                <td>Multisig account management</td>
+              </tr>
+              <tr>
+                <td><strong>Jupiter SDK</strong></td>
+                <td>Token swap aggregation</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        
+        <h3>Backend (Security Server)</h3>
+        <div class="callout callout-success" style="margin-bottom: 24px;">
+          <div class="callout-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+          </div>
+          <div class="callout-content">
+            <h4>ARGUS ZK Vault Database</h4>
+            <p>We built our own proprietary <strong>Zero-Knowledge encrypted database</strong> from the ground up. Every piece of data is encrypted with ZK proofs — even if our servers were compromised, attackers would gain nothing. No plaintext. No leaks. Ever.</p>
+          </div>
+        </div>
+        
+        <div class="table-wrapper">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Technology</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>ARGUS ZK Vault DB</strong></td>
+                <td>Custom-built Zero-Knowledge encrypted database — all data encrypted at rest and in transit</td>
+              </tr>
+              <tr>
+                <td><strong>ZK Proof Engine</strong></td>
+                <td>Proprietary verification system — validates proofs without ever seeing raw data</td>
+              </tr>
+              <tr>
+                <td><strong>Secure API Layer</strong></td>
+                <td>End-to-end encrypted API with certificate pinning and request signing</td>
+              </tr>
+              <tr>
+                <td><strong>Hardware Security Module</strong></td>
+                <td>Server-side signing keys stored in HSM — never in software memory</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        
+        <h3>Web APIs Used</h3>
+        <ul>
+          <li><strong>Geolocation API</strong> - GPS coordinate capture</li>
+          <li><strong>MediaRecorder API</strong> - Voice sample recording</li>
+          <li><strong>WebUSB API</strong> - USB device detection</li>
+          <li><strong>Web Bluetooth API</strong> - Bluetooth device pairing</li>
+          <li><strong>WebAuthn API</strong> - Platform biometrics (FIDO2)</li>
+        </ul>
+      </section>
+      
+      <!-- Data Storage -->
+      <section id="data-storage">
+        <h2>Data Storage</h2>
+        
+        <h3>Chrome Extension Storage</h3>
+        <p>The extension uses <code>chrome.storage.sync</code> for cross-device synchronized data:</p>
+        
+        <div class="code-block">
+          <div class="code-header">
+            <div class="code-header-dots"><span></span><span></span><span></span></div>
+            <span class="code-header-title">Storage Keys</span>
+          </div>
+          <div class="code-content">
+            <pre><code>{
+  <span class="token-string">"geo_vault_secret"</span>: <span class="token-comment">// Encrypted private key (bs58)</span>
+  <span class="token-string">"geo_vault_multisig"</span>: <span class="token-comment">// Multisig PDA address</span>
+  <span class="token-string">"geo_vault_vault"</span>: <span class="token-comment">// Vault PDA address</span>
+  <span class="token-string">"wallet_accounts"</span>: <span class="token-comment">// Array of wallet accounts</span>
+  <span class="token-string">"security_settings"</span>: <span class="token-comment">// USB/BT/Bio config</span>
+  <span class="token-string">"address_book"</span>: <span class="token-comment">// Saved addresses</span>
+  <span class="token-string">"language"</span>: <span class="token-comment">// UI language preference</span>
+}</code></pre>
+          </div>
+        </div>
+        
+        <h3>ARGUS ZK Vault Database</h3>
+        <p>Our custom-built Zero-Knowledge database stores <strong>only encrypted proofs</strong> — never raw data:</p>
+        
+        <div class="table-wrapper">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Data Type</th>
+                <th>What We Store</th>
+                <th>What We <em>Never</em> Store</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Identity</strong></td>
+                <td>ZK proof of wallet ownership</td>
+                <td>Private keys, seed phrases</td>
+              </tr>
+              <tr>
+                <td><strong>Voice</strong></td>
+                <td>ZK-encrypted voiceprint hash</td>
+                <td>Actual voice recordings</td>
+              </tr>
+              <tr>
+                <td><strong>Location</strong></td>
+                <td>ZK proof of geo-fence membership</td>
+                <td>Exact GPS coordinates</td>
+              </tr>
+              <tr>
+                <td><strong>Devices</strong></td>
+                <td>ZK device attestation proofs</td>
+                <td>Device identifiers or serial numbers</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        
+        <div class="callout callout-success">
+          <div class="callout-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+          </div>
+          <div class="callout-content">
+            <h4>Zero-Knowledge by Design</h4>
+            <p>Private keys NEVER leave your device. Your location is NEVER stored. Your voice is NEVER recorded. We only store mathematical proofs that verify you are who you say you are — without knowing <em>anything</em> about you. Even under subpoena, we have nothing to give.</p>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Page Navigation -->
+      <div class="page-nav">
+        <a href="getting-started.html" class="page-nav-link prev">
+          <span class="page-nav-label">← Previous</span>
+          <span class="page-nav-title">Getting Started</span>
+        </a>
+        <a href="security.html" class="page-nav-link next">
+          <span class="page-nav-label">Next →</span>
+          <span class="page-nav-title">Security Layers</span>
+        </a>
+      </div>
+    </main>
+  </div>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <p>&copy; 2025 ARGUS Foundation. Open source under MIT License.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../js/main.js"></script>
+</body>
+</html>

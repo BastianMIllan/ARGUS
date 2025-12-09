@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Roadmap - ARGUS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --color-bg: #0a0a0b;
+      --color-bg-card: #111113;
+      --color-bg-hover: #1a1a1d;
+      --color-border: #222225;
+      --color-border-hover: #333338;
+      --color-text: #ffffff;
+      --color-text-secondary: #a1a1aa;
+      --color-text-muted: #71717a;
+      --color-primary: #10b981;
+      --color-primary-glow: rgba(16, 185, 129, 0.4);
+      --color-accent: #06b6d4;
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--color-bg);
+      color: var(--color-text);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Animated Background */
+    .bg-animation {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .bg-gradient {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(ellipse at 50% 0%, rgba(16, 185, 129, 0.08) 0%, transparent 60%),
+                  radial-gradient(ellipse at 80% 50%, rgba(6, 182, 212, 0.05) 0%, transparent 50%),
+                  radial-gradient(ellipse at 20% 80%, rgba(16, 185, 129, 0.05) 0%, transparent 50%);
+    }
+
+    .floating-orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(80px);
+      animation: float 20s ease-in-out infinite;
+    }
+
+    .orb-1 {
+      width: 400px;
+      height: 400px;
+      background: rgba(16, 185, 129, 0.15);
+      top: -100px;
+      right: -100px;
+      animation-delay: 0s;
+    }
+
+    .orb-2 {
+      width: 300px;
+      height: 300px;
+      background: rgba(6, 182, 212, 0.1);
+      bottom: 20%;
+      left: -100px;
+      animation-delay: -7s;
+    }
+
+    .orb-3 {
+      width: 250px;
+      height: 250px;
+      background: rgba(16, 185, 129, 0.1);
+      bottom: -50px;
+      right: 20%;
+      animation-delay: -14s;
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      25% { transform: translate(30px, -30px) scale(1.05); }
+      50% { transform: translate(-20px, 20px) scale(0.95); }
+      75% { transform: translate(20px, 10px) scale(1.02); }
+    }
+
+    /* Navigation */
+    .navbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 100;
+      padding: 16px 32px;
+      background: rgba(10, 10, 11, 0.8);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--color-border);
+    }
+
+    .nav-container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .nav-logo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+    }
+
+    .logo-image {
+      height: 36px;
+      width: auto;
+    }
+
+    .logo-text {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--color-text);
+      letter-spacing: -0.5px;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 32px;
+    }
+
+    .nav-link {
+      color: var(--color-text-secondary);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    .nav-link:hover,
+    .nav-link.active {
+      color: var(--color-primary);
+    }
+
+    .nav-btn {
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: all 0.2s;
+    }
+
+    .nav-btn-primary {
+      background: var(--color-primary);
+      color: #000;
+    }
+
+    .nav-btn-primary:hover {
+      box-shadow: 0 0 30px var(--color-primary-glow);
+    }
+
+    /* Main Content */
+    .main {
+      position: relative;
+      z-index: 1;
+      padding-top: 100px;
+    }
+
+    /* Hero Section */
+    .hero {
+      text-align: center;
+      padding: 80px 32px 60px;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    .hero-logo {
+      width: 80px;
+      height: 80px;
+      margin-bottom: 32px;
+      animation: pulse-glow 3s ease-in-out infinite;
+    }
+
+    @keyframes pulse-glow {
+      0%, 100% { 
+        filter: drop-shadow(0 0 20px rgba(16, 185, 129, 0.3));
+        transform: scale(1);
+      }
+      50% { 
+        filter: drop-shadow(0 0 40px rgba(16, 185, 129, 0.5));
+        transform: scale(1.05);
+      }
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      border-radius: 100px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--color-primary);
+      margin-bottom: 24px;
+    }
+
+    .badge-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--color-primary);
+      border-radius: 50%;
+      animation: blink 2s ease-in-out infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    .hero-title {
+      font-size: 56px;
+      font-weight: 800;
+      letter-spacing: -2px;
+      line-height: 1.1;
+      margin-bottom: 20px;
+    }
+
+    .gradient-text {
+      background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero-description {
+      font-size: 18px;
+      color: var(--color-text-secondary);
+      line-height: 1.7;
+      max-width: 600px;
+      margin: 0 auto;
+    }
+
+    /* Timeline */
+    .timeline-container {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 40px 32px 100px;
+    }
+
+    .timeline {
+      position: relative;
+    }
+
+    .timeline::before {
+      content: '';
+      position: absolute;
+      left: 24px;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: linear-gradient(to bottom, 
+        var(--color-primary) 0%, 
+        var(--color-accent) 50%,
+        var(--color-border) 100%);
+    }
+
+    .phase {
+      position: relative;
+      padding-left: 70px;
+      padding-bottom: 50px;
+      opacity: 0;
+      transform: translateX(-20px);
+      animation: fadeInUp 0.6s ease forwards;
+    }
+
+    .phase:nth-child(1) { animation-delay: 0.1s; }
+    .phase:nth-child(2) { animation-delay: 0.2s; }
+    .phase:nth-child(3) { animation-delay: 0.3s; }
+    .phase:nth-child(4) { animation-delay: 0.4s; }
+    .phase:nth-child(5) { animation-delay: 0.5s; }
+    .phase:nth-child(6) { animation-delay: 0.6s; }
+    .phase:nth-child(7) { animation-delay: 0.7s; }
+    .phase:nth-child(8) { animation-delay: 0.8s; }
+    .phase:nth-child(9) { animation-delay: 0.9s; }
+    .phase:nth-child(10) { animation-delay: 1.0s; }
+
+    @keyframes fadeInUp {
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
+    }
+
+    .phase:last-child {
+      padding-bottom: 0;
+    }
+
+    .phase-marker {
+      position: absolute;
+      left: 12px;
+      top: 4px;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      z-index: 2;
+      transition: all 0.3s;
+    }
+
+    .phase-marker.completed {
+      background: var(--color-primary);
+      color: #000;
+      box-shadow: 0 0 20px var(--color-primary-glow);
+    }
+
+    .phase-marker.upcoming {
+      background: var(--color-bg-card);
+      border: 2px solid var(--color-border);
+      color: var(--color-text-muted);
+    }
+
+    .phase:hover .phase-marker.upcoming {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+    }
+
+    .phase-content {
+      background: var(--color-bg-card);
+      border: 1px solid var(--color-border);
+      border-radius: 16px;
+      padding: 28px;
+      transition: all 0.3s;
+    }
+
+    .phase:hover .phase-content {
+      border-color: var(--color-border-hover);
+      transform: translateX(5px);
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+    }
+
+    .phase-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .phase-status {
+      padding: 4px 10px;
+      border-radius: 100px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .status-completed {
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--color-primary);
+    }
+
+    .status-upcoming {
+      background: rgba(113, 113, 122, 0.15);
+      color: var(--color-text-muted);
+    }
+
+    .phase-title {
+      font-size: 22px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      letter-spacing: -0.5px;
+    }
+
+    .phase-description {
+      font-size: 14px;
+      color: var(--color-text-secondary);
+      line-height: 1.6;
+      margin-bottom: 16px;
+    }
+
+    .phase-version {
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: 'JetBrains Mono', monospace;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--color-text-muted);
+      border: 1px solid var(--color-border);
+    }
+
+    .phase-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .phase-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      font-size: 13px;
+      color: var(--color-text-secondary);
+      transition: all 0.2s;
+    }
+
+    .phase-item:hover {
+      border-color: var(--color-primary);
+      color: var(--color-text);
+    }
+
+    .phase-item svg {
+      width: 14px;
+      height: 14px;
+      color: var(--color-primary);
+    }
+
+    .item-check {
+      color: var(--color-primary);
+    }
+
+    /* Footer Message */
+    .footer-message {
+      text-align: center;
+      padding: 60px 32px 80px;
+      max-width: 700px;
+      margin: 0 auto;
+    }
+
+    .footer-divider {
+      width: 60px;
+      height: 3px;
+      background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
+      border-radius: 2px;
+      margin: 0 auto 40px;
+    }
+
+    .footer-text {
+      font-size: 18px;
+      color: var(--color-text-secondary);
+      line-height: 1.8;
+      margin-bottom: 30px;
+    }
+
+    .footer-tagline {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -1px;
+    }
+
+    /* Responsive */
+    @media (max-width: 768px) {
+      .nav-links {
+        display: none;
+      }
+
+      .hero-title {
+        font-size: 36px;
+      }
+
+      .hero-description {
+        font-size: 16px;
+      }
+
+      .phase {
+        padding-left: 50px;
+      }
+
+      .timeline::before {
+        left: 14px;
+      }
+
+      .phase-marker {
+        left: 2px;
+        width: 24px;
+        height: 24px;
+        font-size: 11px;
+      }
+
+      .phase-content {
+        padding: 20px;
+      }
+
+      .phase-title {
+        font-size: 18px;
+      }
+
+      .footer-tagline {
+        font-size: 22px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Animated Background -->
+  <div class="bg-animation">
+    <div class="bg-gradient"></div>
+    <div class="floating-orb orb-1"></div>
+    <div class="floating-orb orb-2"></div>
+    <div class="floating-orb orb-3"></div>
+  </div>
+
+  <!-- Navigation -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <a href="../index.html" class="nav-logo">
+        <img src="../../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" class="logo-image">
+        <span class="logo-text">ARGUS</span>
+      </a>
+      
+      <div class="nav-links">
+        <a href="getting-started.html" class="nav-link">Getting Started</a>
+        <a href="architecture.html" class="nav-link">Architecture</a>
+        <a href="security.html" class="nav-link">Security</a>
+        <a href="roadmap.html" class="nav-link active">Roadmap</a>
+        <a href="faq.html" class="nav-link">FAQ</a>
+      </div>
+
+      <a href="https://argus.foundation" target="_blank" class="nav-btn nav-btn-primary">Launch App</a>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <main class="main">
+    <!-- Hero -->
+    <section class="hero">
+      <img src="../../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" class="hero-logo">
+      
+      <div class="hero-badge">
+        <span class="badge-dot"></span>
+        <span>Building the Future</span>
+      </div>
+
+      <h1 class="hero-title">
+        ARGUS <span class="gradient-text">Roadmap</span>
+      </h1>
+
+      <p class="hero-description">
+        Every step forward, we walk with consistency, dedication, and transparency. 
+        The path is long, but the destination is clear.
+      </p>
+    </section>
+
+    <!-- Timeline -->
+    <div class="timeline-container">
+      <div class="timeline">
+        
+        <!-- v1 - Geo -->
+        <div class="phase">
+          <div class="phase-marker completed">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-completed">Live</span>
+              <span class="phase-version">v1.0</span>
+            </div>
+            <h3 class="phase-title">🌍 Geographic Security Layer</h3>
+            <p class="phase-description">The foundation of ARGUS. Your vault only approves transactions when you're within your registered safe zone. Even with your private key, attackers can't move funds remotely.</p>
+            <div class="phase-items">
+              <span class="phase-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>Geo-fenced Vault Creation</span>
+              <span class="phase-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>MasterKey Hot Wallet</span>
+              <span class="phase-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>Squads V4 Multisig</span>
+              <span class="phase-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>Helius RPC Integration</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v2 - Biometric -->
+        <div class="phase">
+          <div class="phase-marker upcoming">2</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Next</span>
+              <span class="phase-version">v1.1</span>
+            </div>
+            <h3 class="phase-title">👆 Platform Biometrics Layer</h3>
+            <p class="phase-description">Integrate with your device's native security. Face ID, Touch ID, Windows Hello, or any FIDO2 authenticator becomes a required verification step for vault transactions.</p>
+            <div class="phase-items">
+              <span class="phase-item">WebAuthn Integration</span>
+              <span class="phase-item">Face ID / Touch ID</span>
+              <span class="phase-item">Windows Hello Support</span>
+              <span class="phase-item">FIDO2 Authenticators</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v3 - Voice -->
+        <div class="phase">
+          <div class="phase-marker upcoming">3</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Upcoming</span>
+              <span class="phase-version">v1.2</span>
+            </div>
+            <h3 class="phase-title">🎤 Voice Biometrics Layer</h3>
+            <p class="phase-description">Your voice becomes your signature. Every vault transaction requires voice verification against your unique voiceprint. ZK-encrypted so we verify without ever storing your voice.</p>
+            <div class="phase-items">
+              <span class="phase-item">Voiceprint Enrollment</span>
+              <span class="phase-item">Transaction Voice Verification</span>
+              <span class="phase-item">ZK Voice Proofs</span>
+              <span class="phase-item">Anti-Replay Protection</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v4 - Voice Unlock -->
+        <div class="phase">
+          <div class="phase-marker upcoming">4</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Upcoming</span>
+              <span class="phase-version">v1.3</span>
+            </div>
+            <h3 class="phase-title">🔊 Voice Unlock</h3>
+            <p class="phase-description">Unlock your entire wallet with just your voice. No more passwords or PINs. Speak to access your ARGUS wallet instantly while maintaining maximum security.</p>
+            <div class="phase-items">
+              <span class="phase-item">Voice-based Wallet Unlock</span>
+              <span class="phase-item">Custom Passphrase Support</span>
+              <span class="phase-item">Fallback PIN Option</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v5 - USB -->
+        <div class="phase">
+          <div class="phase-marker upcoming">5</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Upcoming</span>
+              <span class="phase-version">v1.4</span>
+            </div>
+            <h3 class="phase-title">🔑 USB Hardware Key Layer</h3>
+            <p class="phase-description">Physical security meets crypto. Your YubiKey, Ledger, or any USB device becomes a required authentication factor. No device present, no transaction approved.</p>
+            <div class="phase-items">
+              <span class="phase-item">WebUSB Integration</span>
+              <span class="phase-item">YubiKey Support</span>
+              <span class="phase-item">Ledger Device Detection</span>
+              <span class="phase-item">Any USB Device Pairing</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v6 - Mobile 2FA -->
+        <div class="phase">
+          <div class="phase-marker upcoming">6</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Upcoming</span>
+              <span class="phase-version">v1.5</span>
+            </div>
+            <h3 class="phase-title">📱 Mobile 2FA Layer</h3>
+            <p class="phase-description">Your phone becomes a security key. Transactions require confirmation from your paired mobile device, adding another layer that attackers simply cannot bypass remotely.</p>
+            <div class="phase-items">
+              <span class="phase-item">Mobile Companion App</span>
+              <span class="phase-item">Push Approval Notifications</span>
+              <span class="phase-item">WiFi BSSID Verification</span>
+              <span class="phase-item">Cross-Device Sync</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v7 - Bluetooth -->
+        <div class="phase">
+          <div class="phase-marker upcoming">7</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Upcoming</span>
+              <span class="phase-version">v1.6</span>
+            </div>
+            <h3 class="phase-title">📶 Bluetooth Proximity Layer</h3>
+            <p class="phase-description">Your smartwatch or phone must be nearby. Bluetooth proximity ensures you're physically present with your trusted device before any vault transaction can execute.</p>
+            <div class="phase-items">
+              <span class="phase-item">Web Bluetooth API</span>
+              <span class="phase-item">Smartwatch Pairing</span>
+              <span class="phase-item">Phone Proximity Detection</span>
+              <span class="phase-item">Auto-Lock on Disconnect</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v8 - Degen Mode -->
+        <div class="phase">
+          <div class="phase-marker upcoming">8</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Upcoming</span>
+              <span class="phase-version">v2.0</span>
+            </div>
+            <h3 class="phase-title">🎰 Degen Mode</h3>
+            <p class="phase-description">For the traders who move fast. Quick Trade functionality with configurable security that lets you balance speed and protection based on transaction size and risk tolerance.</p>
+            <div class="phase-items">
+              <span class="phase-item">Quick Trade Button</span>
+              <span class="phase-item">Configurable Layer Requirements</span>
+              <span class="phase-item">Spending Limit Tiers</span>
+              <span class="phase-item">One-Click Swaps</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- v9 - Sniper -->
+        <div class="phase">
+          <div class="phase-marker upcoming">9</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Upcoming</span>
+              <span class="phase-version">v2.1</span>
+            </div>
+            <h3 class="phase-title">🎯 Right-Click Sniper</h3>
+            <p class="phase-description">See a contract address anywhere on the web? Right-click and snipe it instantly. The fastest path from discovery to execution, with all ARGUS security still protecting you.</p>
+            <div class="phase-items">
+              <span class="phase-item">Context Menu Integration</span>
+              <span class="phase-item">Instant Token Detection</span>
+              <span class="phase-item">One-Click Buy</span>
+              <span class="phase-item">Slippage Protection</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Future -->
+        <div class="phase">
+          <div class="phase-marker upcoming">∞</div>
+          <div class="phase-content">
+            <div class="phase-header">
+              <span class="phase-status status-upcoming">Future</span>
+              <span class="phase-version">v3.0+</span>
+            </div>
+            <h3 class="phase-title">🚀 The Unbreakable Future</h3>
+            <p class="phase-description">Multi-chain expansion, DAO governance for $ARGUS holders, enterprise team vaults, SDK for third-party integrations, and features we haven't even imagined yet.</p>
+            <div class="phase-items">
+              <span class="phase-item">Multi-Chain Support</span>
+              <span class="phase-item">DAO Governance</span>
+              <span class="phase-item">Enterprise Team Vaults</span>
+              <span class="phase-item">Developer SDK</span>
+              <span class="phase-item">White-Label Solutions</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Footer Message -->
+    <section class="footer-message">
+      <div class="footer-divider"></div>
+      <p class="footer-text">
+        Every step forward, we walk with consistency, dedication, and transparency. 
+        The path is long, but the destination is clear: making Web3 security 
+        unbreakable for everyone.
+      </p>
+      <p class="footer-tagline">
+        ARGUS. <span class="gradient-text">The Unbreakable Wallet.</span>
+      </p>
+    </section>
+  </main>
+</body>
+</html>

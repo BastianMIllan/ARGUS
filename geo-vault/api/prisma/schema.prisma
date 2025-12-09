@@ -55,3 +55,32 @@ model User {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+// API Keys for external developers (gatekept - team must approve)
+model ApiKey {
+  id          String   @id @default(uuid())
+  key         String   @unique  // The actual API key (hashed)
+  keyPreview  String   // First 8 chars for display (e.g., "argus_12...")
+  name        String   // Developer/company name
+  email       String   // Contact email
+  description String?  // What they're building
+  
+  // Permissions
+  isActive    Boolean  @default(true)
+  tier        String   @default("developer") // "developer", "partner", "internal"
+  
+  // Rate limiting
+  rateLimit   Int      @default(1000)  // Requests per hour
+  requestCount Int     @default(0)     // Current hour's request count
+  lastResetAt DateTime @default(now()) // When request count was last reset
+  
+  // Usage tracking
+  totalRequests Int    @default(0)     // All-time request count
+  lastUsedAt   DateTime?               // Last API call timestamp
+  
+  // Metadata
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String?  // Admin who approved the key
+  notes       String?  // Internal notes about this developer
+}

@@ -42,6 +42,123 @@ import { withAccelerate } from '@prisma/extension-accelerate';
 
 const prisma = new PrismaClient().$extends(withAccelerate());
 
+// =============================================================================
+// API KEY AUTHENTICATION MIDDLEWARE
+// =============================================================================
+// External developers must contact ARGUS team to receive an API key
+// This prevents abuse and gives us control over who uses our infrastructure
+
+interface AuthenticatedRequest extends express.Request {
+    apiKey?: {
+        id: string;
+        name: string;
+        email: string;
+        tier: string;
+        rateLimit: number;
+    };
+}
+
+// Middleware to verify API key for external API routes
+const apiKeyAuth = async (req: AuthenticatedRequest, res: express.Response, next: express.NextFunction) => {
+    const authHeader = req.headers.authorization;
+    
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ 
+            error: 'API key required',
+            message: 'Include your API key in the Authorization header: Bearer YOUR_API_KEY',
+            getAccess: 'Contact the ARGUS team at development@argus.foundation to request API access'
+        });
+    }
+    
+    const apiKeyRaw = authHeader.substring(7); // Remove 'Bearer '
+    
+    try {
+        // Hash the provided key and look it up
+        const hashedKey = crypto.createHash('sha256').update(apiKeyRaw).digest('hex');
+        
+        const apiKey = await prisma.apiKey.findUnique({
+            where: { key: hashedKey }
+        });
+        
+        if (!apiKey) {
+            return res.status(401).json({ 
+                error: 'Invalid API key',
+                message: 'The provided API key is not valid',
+                getAccess: 'Contact the ARGUS team at development@argus.foundation to request API access'
+            });
+        }
+        
+        if (!apiKey.isActive) {
+            return res.status(403).json({ 
+                error: 'API key disabled',
+                message: 'Your API key has been deactivated. Contact support for assistance.',
+                support: 'development@argus.foundation'
+            });
+        }
+        
+        // Rate limiting check
+        const now = new Date();
+        const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+        
+        // Reset counter if it's been more than an hour
+        if (apiKey.lastResetAt < hourAgo) {
+            await prisma.apiKey.update({
+                where: { id: apiKey.id },
+                data: { 
+                    requestCount: 1,
+                    lastResetAt: now,
+                    totalRequests: apiKey.totalRequests + 1,
+                    lastUsedAt: now
+                }
+            });
+        } else if (apiKey.requestCount >= apiKey.rateLimit) {
+            return res.status(429).json({ 
+                error: 'Rate limit exceeded',
+                message: `You have exceeded ${apiKey.rateLimit} requests per hour`,
+                resetAt: new Date(apiKey.lastResetAt.getTime() + 60 * 60 * 1000).toISOString(),
+                upgrade: 'Contact development@argus.foundation to increase your rate limit'
+            });
+        } else {
+            // Increment counter
+            await prisma.apiKey.update({
+                where: { id: apiKey.id },
+                data: { 
+                    requestCount: apiKey.requestCount + 1,
+                    totalRequests: apiKey.totalRequests + 1,
+                    lastUsedAt: now
+                }
+            });
+        }
+        
+        // Attach API key info to request
+        req.apiKey = {
+            id: apiKey.id,
+            name: apiKey.name,
+            email: apiKey.email,
+            tier: apiKey.tier,
+            rateLimit: apiKey.rateLimit
+        };
+        
+        next();
+    } catch (error) {
+        console.error('API key auth error:', error);
+        return res.status(500).json({ error: 'Authentication failed' });
+    }
+};
+
+// Admin middleware - only for internal key management
+const ADMIN_SECRET = process.env.ADMIN_SECRET || 'argus-admin-secret-change-me';
+
+const adminAuth = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const adminKey = req.headers['x-admin-key'];
+    
+    if (adminKey !== ADMIN_SECRET) {
+        return res.status(403).json({ error: 'Admin access required' });
+    }
+    
+    next();
+};
+
 // --- Currency Exchange Rate Cache ---
 interface ExchangeRates {
     USD: number;
@@ -2343,6 +2460,322 @@ app.get('/privacy', (req, res) => {
 
 app.get('/privacy-policy', (req, res) => {
     res.redirect('/privacy');
+});
+
+// =============================================================================
+// ADMIN: API KEY MANAGEMENT (Protected by admin secret)
+// =============================================================================
+// These routes are for the ARGUS team to manage API keys
+
+// Generate a new API key for a developer
+app.post('/admin/api-keys', adminAuth, async (req, res) => {
+    try {
+        const { name, email, description, tier, rateLimit, notes, createdBy } = req.body;
+        
+        if (!name || !email) {
+            return res.status(400).json({ error: 'Name and email are required' });
+        }
+        
+        // Generate a secure random API key
+        const rawKey = `argus_${crypto.randomBytes(32).toString('hex')}`;
+        const hashedKey = crypto.createHash('sha256').update(rawKey).digest('hex');
+        const keyPreview = rawKey.substring(0, 12) + '...';
+        
+        const apiKey = await prisma.apiKey.create({
+            data: {
+                key: hashedKey,
+                keyPreview,
+                name,
+                email,
+                description: description || null,
+                tier: tier || 'developer',
+                rateLimit: rateLimit || 1000,
+                notes: notes || null,
+                createdBy: createdBy || null
+            }
+        });
+        
+        // Return the raw key ONLY ONCE - it cannot be retrieved again
+        res.json({
+            success: true,
+            message: 'API key created successfully. Save this key - it cannot be retrieved again!',
+            apiKey: {
+                id: apiKey.id,
+                key: rawKey, // Only returned once!
+                keyPreview,
+                name: apiKey.name,
+                email: apiKey.email,
+                tier: apiKey.tier,
+                rateLimit: apiKey.rateLimit,
+                createdAt: apiKey.createdAt
+            }
+        });
+    } catch (error) {
+        console.error('Create API key error:', error);
+        res.status(500).json({ error: 'Failed to create API key' });
+    }
+});
+
+// List all API keys (without the actual keys)
+app.get('/admin/api-keys', adminAuth, async (req, res) => {
+    try {
+        const apiKeys = await prisma.apiKey.findMany({
+            select: {
+                id: true,
+                keyPreview: true,
+                name: true,
+                email: true,
+                description: true,
+                isActive: true,
+                tier: true,
+                rateLimit: true,
+                requestCount: true,
+                totalRequests: true,
+                lastUsedAt: true,
+                createdAt: true,
+                createdBy: true,
+                notes: true
+            },
+            orderBy: { createdAt: 'desc' }
+        });
+        
+        res.json({ apiKeys });
+    } catch (error) {
+        console.error('List API keys error:', error);
+        res.status(500).json({ error: 'Failed to list API keys' });
+    }
+});
+
+// Update an API key (activate/deactivate, change rate limit, etc.)
+app.patch('/admin/api-keys/:id', adminAuth, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { isActive, tier, rateLimit, notes } = req.body;
+        
+        const updateData: any = {};
+        if (typeof isActive === 'boolean') updateData.isActive = isActive;
+        if (tier) updateData.tier = tier;
+        if (rateLimit) updateData.rateLimit = rateLimit;
+        if (notes !== undefined) updateData.notes = notes;
+        
+        const apiKey = await prisma.apiKey.update({
+            where: { id },
+            data: updateData,
+            select: {
+                id: true,
+                keyPreview: true,
+                name: true,
+                email: true,
+                isActive: true,
+                tier: true,
+                rateLimit: true,
+                notes: true,
+                updatedAt: true
+            }
+        });
+        
+        res.json({ success: true, apiKey });
+    } catch (error) {
+        console.error('Update API key error:', error);
+        res.status(500).json({ error: 'Failed to update API key' });
+    }
+});
+
+// Delete an API key
+app.delete('/admin/api-keys/:id', adminAuth, async (req, res) => {
+    try {
+        const { id } = req.params;
+        
+        await prisma.apiKey.delete({ where: { id } });
+        
+        res.json({ success: true, message: 'API key deleted' });
+    } catch (error) {
+        console.error('Delete API key error:', error);
+        res.status(500).json({ error: 'Failed to delete API key' });
+    }
+});
+
+// =============================================================================
+// PUBLIC GEO API (Protected by API key authentication)
+// =============================================================================
+// These are the endpoints external developers use
+
+// API Info endpoint (no auth required)
+app.get('/api/v1/geo', (req, res) => {
+    res.json({
+        name: 'ARGUS Geo API',
+        version: '1.0.0',
+        description: 'Geographic security verification for Solana wallets',
+        documentation: 'https://docs.argus.foundation/developers',
+        endpoints: {
+            'GET /api/v1/geo/status/:walletAddress': 'Check if wallet has geo-protection enabled',
+            'POST /api/v1/geo/verify': 'Verify coordinates against user safe zone',
+            'POST /api/v1/geo/request-approval': 'Request co-signature for transaction'
+        },
+        authentication: 'Bearer token required. Contact development@argus.foundation for API access.',
+        rateLimit: 'Varies by tier (default: 1000 requests/hour)'
+    });
+});
+
+// Check if a wallet has geo-protection enabled
+app.get('/api/v1/geo/status/:walletAddress', apiKeyAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+        const { walletAddress } = req.params;
+        
+        if (!walletAddress) {
+            return res.status(400).json({ error: 'Wallet address required' });
+        }
+        
+        const user = await prisma.user.findUnique({
+            where: { publicKey: walletAddress },
+            select: {
+                publicKey: true,
+                geoRange: true,
+                multisigPda: true,
+                vaultPda: true,
+                createdAt: true
+            }
+        });
+        
+        if (!user) {
+            return res.json({
+                walletAddress,
+                protected: false,
+                message: 'Wallet not registered with ARGUS'
+            });
+        }
+        
+        res.json({
+            walletAddress,
+            protected: true,
+            geoRange: user.geoRange,
+            hasVault: !!user.vaultPda,
+            hasMultisig: !!user.multisigPda
+        });
+    } catch (error) {
+        console.error('Geo status error:', error);
+        res.status(500).json({ error: 'Failed to check geo status' });
+    }
+});
+
+// Verify if coordinates are within user's safe zone
+app.post('/api/v1/geo/verify', apiKeyAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+        const { walletAddress, latitude, longitude } = req.body;
+        
+        if (!walletAddress || latitude === undefined || longitude === undefined) {
+            return res.status(400).json({ 
+                error: 'Missing required fields',
+                required: ['walletAddress', 'latitude', 'longitude']
+            });
+        }
+        
+        const user = await prisma.user.findUnique({
+            where: { publicKey: walletAddress }
+        });
+        
+        if (!user) {
+            return res.json({
+                walletAddress,
+                verified: false,
+                reason: 'Wallet not registered with ARGUS'
+            });
+        }
+        
+        // Calculate distance using Haversine formula
+        const toRad = (deg: number) => deg * (Math.PI / 180);
+        const R = 6371; // Earth's radius in km
+        
+        const dLat = toRad(latitude - user.latitude);
+        const dLon = toRad(longitude - user.longitude);
+        
+        const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                  Math.cos(toRad(user.latitude)) * Math.cos(toRad(latitude)) *
+                  Math.sin(dLon/2) * Math.sin(dLon/2);
+        
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        const distance = R * c;
+        
+        const isWithinRange = distance <= user.geoRange;
+        
+        res.json({
+            walletAddress,
+            verified: isWithinRange,
+            distance: `${distance.toFixed(2)} km`,
+            allowedRange: `${user.geoRange} km`,
+            message: isWithinRange 
+                ? 'Location verified - within safe zone' 
+                : 'Location outside safe zone'
+        });
+    } catch (error) {
+        console.error('Geo verify error:', error);
+        res.status(500).json({ error: 'Failed to verify location' });
+    }
+});
+
+// Request approval for a transaction (full co-signature flow)
+app.post('/api/v1/geo/request-approval', apiKeyAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+        const { walletAddress, latitude, longitude, transactionBase64 } = req.body;
+        
+        if (!walletAddress || latitude === undefined || longitude === undefined) {
+            return res.status(400).json({ 
+                error: 'Missing required fields',
+                required: ['walletAddress', 'latitude', 'longitude', 'transactionBase64']
+            });
+        }
+        
+        const user = await prisma.user.findUnique({
+            where: { publicKey: walletAddress }
+        });
+        
+        if (!user) {
+            return res.status(404).json({
+                approved: false,
+                reason: 'Wallet not registered with ARGUS'
+            });
+        }
+        
+        // Calculate distance
+        const toRad = (deg: number) => deg * (Math.PI / 180);
+        const R = 6371;
+        
+        const dLat = toRad(latitude - user.latitude);
+        const dLon = toRad(longitude - user.longitude);
+        
+        const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                  Math.cos(toRad(user.latitude)) * Math.cos(toRad(latitude)) *
+                  Math.sin(dLon/2) * Math.sin(dLon/2);
+        
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        const distance = R * c;
+        
+        if (distance > user.geoRange) {
+            return res.json({
+                approved: false,
+                reason: 'Location outside safe zone',
+                distance: `${distance.toFixed(2)} km`,
+                allowedRange: `${user.geoRange} km`
+            });
+        }
+        
+        // Location verified! 
+        // For full co-signature, transaction would be signed here
+        // For now, return approval status
+        res.json({
+            approved: true,
+            message: 'Location verified - transaction approved',
+            distance: `${distance.toFixed(2)} km`,
+            timestamp: new Date().toISOString(),
+            // If transactionBase64 provided, we could sign and return it
+            note: transactionBase64 
+                ? 'Co-signature functionality available for partner tier' 
+                : 'Provide transactionBase64 for co-signature (partner tier required)'
+        });
+    } catch (error) {
+        console.error('Geo approval error:', error);
+        res.status(500).json({ error: 'Failed to process approval request' });
+    }
 });
 
 app.listen(PORT, () => {

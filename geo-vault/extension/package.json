@@ -1,8 +1,8 @@
 {
-  "name": "argus-1",
-  "displayName": "ARGUS-1",
-  "version": "1.0.1",
-  "description": "ARGUS-1 - Secure Geo-Protected Solana Wallet",
+  "name": "argus",
+  "displayName": "Argus",
+  "version": "1.0.8",
+  "description": "Argus Wallet - Complete Security Suite + Sniper Tools",
   "author": "ARGUS CO",
   "scripts": {
     "dev": "node copy-tabs.js && concurrently \"plasmo dev\" \"node watch-tabs.js\"",

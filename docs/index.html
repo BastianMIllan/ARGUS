@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ARGUS Foundation - Documentation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/animations.css">
+  <link rel="stylesheet" href="css/components.css">
+</head>
+<body>
+  <!-- Navigation -->
+  <nav class="navbar" id="navbar">
+    <div class="nav-container">
+      <a href="index.html" class="nav-logo">
+        <img src="../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" class="logo-img" style="height: 32px; width: auto;">
+        <span class="logo-badge">Docs</span>
+      </a>
+      
+      <div class="nav-links" id="navLinks">
+        <a href="pages/getting-started.html" class="nav-link">Getting Started</a>
+        <a href="pages/architecture.html" class="nav-link">Architecture</a>
+        <a href="pages/security.html" class="nav-link">Security</a>
+        <a href="pages/features.html" class="nav-link">Features</a>
+        <a href="pages/faq.html" class="nav-link">FAQ</a>
+      </div>
+      
+      <div class="nav-actions">
+        <a href="https://github.com/RickEth137/ARGUS" target="_blank" class="nav-btn nav-btn-ghost">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+          GitHub
+        </a>
+        <a href="https://argus.foundation" target="_blank" class="nav-btn nav-btn-primary">
+          Launch App
+        </a>
+      </div>
+      
+      <button class="nav-mobile-toggle" id="mobileToggle">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Hero Section -->
+  <section class="hero">
+    <div class="hero-bg">
+      <div class="hero-gradient"></div>
+      <div class="hero-grid"></div>
+      <div class="hero-orbs">
+        <div class="orb orb-1"></div>
+        <div class="orb orb-2"></div>
+        <div class="orb orb-3"></div>
+      </div>
+    </div>
+    
+    <div class="hero-content">
+      <div class="hero-badge">
+        <span class="badge-dot"></span>
+        <span>Next-Generation Wallet Security</span>
+      </div>
+      
+      <h1 class="hero-title">
+        <span class="hero-title-line">The Future of</span>
+        <span class="hero-title-line gradient-text">Crypto Security</span>
+      </h1>
+      
+      <p class="hero-description">
+        ARGUS is a revolutionary multi-layered security wallet for Solana. 
+        Combining ZK-encrypted voice biometrics, geographic verification, hardware keys, 
+        and smart contract protection — all in one seamless browser extension.
+      </p>
+      
+      <div class="hero-actions">
+        <a href="pages/getting-started.html" class="btn btn-primary btn-lg">
+          <span>Get Started</span>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </a>
+        <a href="pages/architecture.html" class="btn btn-ghost btn-lg">
+          <span>View Architecture</span>
+        </a>
+      </div>
+      
+      <div class="hero-stats">
+        <div class="stat">
+          <span class="stat-value">5</span>
+          <span class="stat-label">ZK Security Layers</span>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat">
+          <span class="stat-value">2/2</span>
+          <span class="stat-label">Multisig Protection</span>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat">
+          <span class="stat-value">100%</span>
+          <span class="stat-label">Open Source</span>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Animated Security Visualization -->
+    <div class="hero-visual">
+      <div class="security-rings" id="securityRings">
+        <div class="ring ring-outer">
+          <div class="ring-icon" data-layer="geo" style="--angle: 0deg">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="10" r="3"/>
+              <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 7 8 11.7z"/>
+            </svg>
+          </div>
+          <div class="ring-icon" data-layer="voice" style="--angle: 72deg">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+            </svg>
+          </div>
+          <div class="ring-icon" data-layer="usb" style="--angle: 144deg">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22V8M5 12H2a10 10 0 0020 0h-3"/>
+              <circle cx="12" cy="5" r="3"/>
+            </svg>
+          </div>
+          <div class="ring-icon" data-layer="bluetooth" style="--angle: 216deg">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
+            </svg>
+          </div>
+          <div class="ring-icon" data-layer="biometric" style="--angle: 288deg">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M2 12C2 6.5 6.5 2 12 2a10 10 0 0 1 8 4"/>
+              <path d="M5 19.5C5.5 18 6 15 6 12c0-.7.12-1.37.34-2"/>
+              <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/>
+              <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/>
+              <path d="M8.65 22c.21-.66.45-1.32.57-2"/>
+              <path d="M14 13.12c0 2.38 0 6.38-1 8.88"/>
+              <path d="M2 16h.01"/>
+              <path d="M21.8 16c.2-2 .131-5.354 0-6"/>
+              <path d="M9 6.8a6 6 0 0 1 9 5.2c0 .47 0 1.17-.02 2"/>
+            </svg>
+          </div>
+        </div>
+        <div class="ring ring-middle"></div>
+        <div class="ring ring-inner"></div>
+        <div class="ring-center">
+          <div class="shield-icon">
+            <img src="../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" style="width: 40px; height: 40px;">
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Problem Section -->
+  <section class="section section-dark" id="problem">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">The Problem</span>
+        <h2 class="section-title">Traditional Wallets Force You to Choose</h2>
+        <p class="section-description">
+          Every crypto user faces the same impossible dilemma: convenience or security. Until now.
+        </p>
+      </div>
+      
+      <div class="problem-grid">
+        <div class="problem-card">
+          <div class="problem-icon problem-icon-hot">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+            </svg>
+          </div>
+          <h3>Hot Wallets</h3>
+          <p>Convenient but vulnerable to phishing, malware, and remote attacks. One mistake can drain everything.</p>
+          <ul class="problem-list">
+            <li class="problem-con">Single point of failure</li>
+            <li class="problem-con">Vulnerable to remote attacks</li>
+            <li class="problem-con">Phishing susceptible</li>
+          </ul>
+        </div>
+        
+        <div class="problem-card">
+          <div class="problem-icon problem-icon-cold">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="6" width="20" height="12" rx="2"/>
+              <path d="M12 12h.01"/>
+              <path d="M17 12h.01"/>
+              <path d="M7 12h.01"/>
+            </svg>
+          </div>
+          <h3>Hardware Wallets</h3>
+          <p>Secure but inconvenient. Must carry device everywhere. Still only single-factor authentication.</p>
+          <ul class="problem-list">
+            <li class="problem-con">Must carry physical device</li>
+            <li class="problem-con">$50-$200 cost</li>
+            <li class="problem-con">Closed source firmware</li>
+          </ul>
+        </div>
+        
+        <div class="problem-card">
+          <div class="problem-icon problem-icon-multi">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M8 12h8M12 8v8"/>
+            </svg>
+          </div>
+          <h3>Multisig Solutions</h3>
+          <p>Complex setup, poor UX, requires coordination between multiple parties for every transaction.</p>
+          <ul class="problem-list">
+            <li class="problem-con">Complex configuration</li>
+            <li class="problem-con">Coordination overhead</li>
+            <li class="problem-con">Not user-friendly</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Solution Section -->
+  <section class="section" id="solution">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">The Solution</span>
+        <h2 class="section-title">ARGUS: Best of Both Worlds</h2>
+        <p class="section-description">
+          A dual-wallet architecture that gives you hot wallet convenience AND cold storage security.
+        </p>
+      </div>
+      
+      <div class="dual-wallet-visual">
+        <div class="wallet-card wallet-hot">
+          <div class="wallet-header">
+            <div class="wallet-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+                <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+              </svg>
+            </div>
+            <span class="wallet-badge">Hot Wallet</span>
+          </div>
+          <h3>Master Key</h3>
+          <p>Your everyday wallet for quick transactions</p>
+          <ul class="wallet-features">
+            <li>Instant transactions</li>
+            <li>Token swaps & DeFi</li>
+            <li>Small amounts</li>
+            <li>Testing & dev</li>
+          </ul>
+        </div>
+        
+        <div class="wallet-connector">
+          <div class="connector-line"></div>
+          <div class="connector-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M8 3L4 7l4 4"/>
+              <path d="M4 7h16"/>
+              <path d="M16 21l4-4-4-4"/>
+              <path d="M20 17H4"/>
+            </svg>
+          </div>
+          <div class="connector-line"></div>
+        </div>
+        
+        <div class="wallet-card wallet-vault">
+          <div class="wallet-header">
+            <div class="wallet-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+            </div>
+            <span class="wallet-badge wallet-badge-vault">Cold Storage</span>
+          </div>
+          <h3>ARGUS Vault</h3>
+          <p>Enterprise-grade security for high-value assets</p>
+          <ul class="wallet-features">
+            <li>5-layer ZK verification</li>
+            <li>Geographic fencing</li>
+            <li>Voice biometrics</li>
+            <li>Multisig protection</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Security Layers Section -->
+  <section class="section section-dark" id="layers">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">Security Architecture</span>
+        <h2 class="section-title">5 Layers of ZK-Encrypted Protection</h2>
+        <p class="section-description">
+          Each layer is ZK-encrypted and must be verified before any vault transaction can be approved. 
+          Even if one layer is compromised, your assets remain protected.
+        </p>
+      </div>
+      
+      <div class="layers-timeline">
+        <div class="layer-item" data-layer="1">
+          <div class="layer-number">01</div>
+          <div class="layer-content">
+            <div class="layer-icon layer-icon-voice">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="23"/>
+              </svg>
+            </div>
+            <div class="layer-info">
+              <h3>Voice Biometrics</h3>
+              <p>Your voice is your password. We capture unique voice characteristics to create an unforgeable voiceprint using ZK-encryption. No phrases to remember — just speak naturally. Raw audio is never stored.</p>
+              <div class="layer-tags">
+                <span class="tag tag-zk">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                  </svg>
+                  ZK-Encrypted
+                </span>
+                <span class="tag">Anti-Spoofing</span>
+                <span class="tag">Natural Speech</span>
+              </div>
+            </div>
+          </div>
+          <div class="layer-visual">
+            <!-- Placeholder for voice waveform animation -->
+            <div class="voice-wave-container">
+              <div class="voice-wave"></div>
+              <div class="voice-wave"></div>
+              <div class="voice-wave"></div>
+              <div class="voice-wave"></div>
+              <div class="voice-wave"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="layer-item" data-layer="2">
+          <div class="layer-number">02</div>
+          <div class="layer-content">
+            <div class="layer-icon layer-icon-geo">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="10" r="3"/>
+                <path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 7 8 11.7z"/>
+              </svg>
+            </div>
+            <div class="layer-info">
+              <h3>Geographic Verification</h3>
+              <p>Transactions only approved from your registered safe zone. Even with your private key, attackers can't drain funds remotely — they'd need to be physically present at your location. Location verified via ZK-proofs without exposing exact coordinates.</p>
+              <div class="layer-tags">
+                <span class="tag tag-zk">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                  </svg>
+                  ZK-Encrypted
+                </span>
+                <span class="tag">Geo-Fencing</span>
+                <span class="tag">Anti-Remote Attack</span>
+              </div>
+            </div>
+          </div>
+          <div class="layer-visual">
+            <div class="geo-visual">
+              <div class="geo-map"></div>
+              <div class="geo-pulse"></div>
+              <div class="geo-zone"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="layer-item" data-layer="3">
+          <div class="layer-number">03</div>
+          <div class="layer-content">
+            <div class="layer-icon layer-icon-usb">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 22V8M5 12H2a10 10 0 0020 0h-3"/>
+                <circle cx="12" cy="5" r="3"/>
+              </svg>
+            </div>
+            <div class="layer-info">
+              <h3>USB Hardware Keys</h3>
+              <p>Connect your YubiKey, Ledger, or any USB device as a physical authentication factor. The device must be present to approve transactions — something you physically have. Device attestation via ZK-proofs.</p>
+              <div class="layer-tags">
+                <span class="tag tag-zk">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                  </svg>
+                  ZK-Encrypted
+                </span>
+                <span class="tag">Physical Presence</span>
+                <span class="tag">WebUSB API</span>
+              </div>
+            </div>
+          </div>
+          <div class="layer-visual">
+            <div class="usb-visual">
+              <div class="usb-device">
+                <div class="usb-led"></div>
+              </div>
+              <div class="usb-connection"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="layer-item" data-layer="4">
+          <div class="layer-number">04</div>
+          <div class="layer-content">
+            <div class="layer-icon layer-icon-bluetooth">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
+              </svg>
+            </div>
+            <div class="layer-info">
+              <h3>Bluetooth Authentication</h3>
+              <p>Pair your phone, smartwatch, or any Bluetooth device. The device must be nearby and connected to approve transactions — proximity-based security you always have with you. ZK-encrypted device verification.</p>
+              <div class="layer-tags">
+                <span class="tag tag-zk">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                  </svg>
+                  ZK-Encrypted
+                </span>
+                <span class="tag">Proximity Check</span>
+                <span class="tag">Wearable Support</span>
+              </div>
+            </div>
+          </div>
+          <div class="layer-visual">
+            <div class="bluetooth-visual">
+              <div class="bt-device bt-device-1"></div>
+              <div class="bt-waves"></div>
+              <div class="bt-device bt-device-2"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="layer-item" data-layer="5">
+          <div class="layer-number">05</div>
+          <div class="layer-content">
+            <div class="layer-icon layer-icon-biometric">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M2 12C2 6.5 6.5 2 12 2a10 10 0 0 1 8 4"/>
+                <path d="M5 19.5C5.5 18 6 15 6 12c0-.7.12-1.37.34-2"/>
+                <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/>
+                <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/>
+                <path d="M8.65 22c.21-.66.45-1.32.57-2"/>
+                <path d="M14 13.12c0 2.38 0 6.38-1 8.88"/>
+                <path d="M2 16h.01"/>
+                <path d="M21.8 16c.2-2 .131-5.354 0-6"/>
+                <path d="M9 6.8a6 6 0 0 1 9 5.2c0 .47 0 1.17-.02 2"/>
+              </svg>
+            </div>
+            <div class="layer-info">
+              <h3>Platform Biometrics</h3>
+              <p>Windows Hello, Touch ID, Face ID — use your device's native biometric authentication. Leverages the secure enclave already built into your computer or phone. All verification via ZK-proofs — biometric data never leaves your device.</p>
+              <div class="layer-tags">
+                <span class="tag tag-zk">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                  </svg>
+                  ZK-Encrypted
+                </span>
+                <span class="tag">WebAuthn</span>
+                <span class="tag">FIDO2</span>
+              </div>
+            </div>
+          </div>
+          <div class="layer-visual">
+            <div class="biometric-visual">
+              <div class="fingerprint">
+                <svg viewBox="0 0 100 100">
+                  <path class="fp-line" d="M50 10 Q30 30 30 50 Q30 70 50 90"/>
+                  <path class="fp-line" d="M50 15 Q35 35 35 50 Q35 65 50 85"/>
+                  <path class="fp-line" d="M50 20 Q40 40 40 50 Q40 60 50 80"/>
+                  <path class="fp-line" d="M50 25 Q45 45 45 50 Q45 55 50 75"/>
+                  <path class="fp-line" d="M50 10 Q70 30 70 50 Q70 70 50 90"/>
+                  <path class="fp-line" d="M50 15 Q65 35 65 50 Q65 65 50 85"/>
+                  <path class="fp-line" d="M50 20 Q60 40 60 50 Q60 60 50 80"/>
+                  <path class="fp-line" d="M50 25 Q55 45 55 50 Q55 55 50 75"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Transaction Flow Section -->
+  <section class="section" id="flow">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">How It Works</span>
+        <h2 class="section-title">Transaction Flow</h2>
+        <p class="section-description">
+          Every ARGUS Vault transaction follows a secure, verifiable process.
+        </p>
+      </div>
+      
+      <div class="tx-flow">
+        <div class="tx-step">
+          <div class="tx-number">1</div>
+          <div class="tx-content">
+            <h4>Initiate</h4>
+            <p>User enters recipient and amount</p>
+          </div>
+        </div>
+        
+        <div class="tx-arrow">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </div>
+        
+        <div class="tx-step">
+          <div class="tx-number">2</div>
+          <div class="tx-content">
+            <h4>Propose</h4>
+            <p>Squads multisig proposal created</p>
+          </div>
+        </div>
+        
+        <div class="tx-arrow">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </div>
+        
+        <div class="tx-step tx-step-highlight">
+          <div class="tx-number">3</div>
+          <div class="tx-content">
+            <h4>Verify</h4>
+            <p>ZK security layers validated</p>
+          </div>
+        </div>
+        
+        <div class="tx-arrow">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </div>
+        
+        <div class="tx-step">
+          <div class="tx-number">4</div>
+          <div class="tx-content">
+            <h4>Approve</h4>
+            <p>Server co-signs the proposal</p>
+          </div>
+        </div>
+        
+        <div class="tx-arrow">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </div>
+        
+        <div class="tx-step">
+          <div class="tx-number">5</div>
+          <div class="tx-content">
+            <h4>Execute</h4>
+            <p>Transaction confirmed on-chain</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Comparison Section -->
+  <section class="section section-dark" id="comparison">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">Comparison</span>
+        <h2 class="section-title">ARGUS vs Hardware Wallets</h2>
+        <p class="section-description">
+          See how ARGUS stacks up against traditional hardware wallet solutions.
+        </p>
+      </div>
+      
+      <div class="comparison-table">
+        <div class="comparison-header">
+          <div class="comparison-feature">Feature</div>
+          <div class="comparison-col comparison-col-other">Ledger / Trezor</div>
+          <div class="comparison-col comparison-col-argus">ARGUS Vault</div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Security Model</div>
+          <div class="comparison-col comparison-col-other">Physical device</div>
+          <div class="comparison-col comparison-col-argus">Multi-layered ZK verification</div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Attack Surface</div>
+          <div class="comparison-col comparison-col-other">Device firmware</div>
+          <div class="comparison-col comparison-col-argus">Device + biometrics + location</div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Convenience</div>
+          <div class="comparison-col comparison-col-other">Must connect device</div>
+          <div class="comparison-col comparison-col-argus">Browser-based, multiple factors</div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Transaction Speed</div>
+          <div class="comparison-col comparison-col-other">30-60 seconds</div>
+          <div class="comparison-col comparison-col-argus">30-60 seconds</div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Loss Recovery</div>
+          <div class="comparison-col comparison-col-other">Seed phrase only</div>
+          <div class="comparison-col comparison-col-argus">Seed phrase + re-enrollment</div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Cost</div>
+          <div class="comparison-col comparison-col-other">
+            <span class="comparison-badge comparison-badge-bad">$50-$200</span>
+          </div>
+          <div class="comparison-col comparison-col-argus">
+            <span class="comparison-badge comparison-badge-good">Free</span>
+          </div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Multi-Device</div>
+          <div class="comparison-col comparison-col-other">Must carry device</div>
+          <div class="comparison-col comparison-col-argus">Works from registered location</div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Geographic Security</div>
+          <div class="comparison-col comparison-col-other">
+            <span class="comparison-icon comparison-icon-no">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </span>
+          </div>
+          <div class="comparison-col comparison-col-argus">
+            <span class="comparison-icon comparison-icon-yes">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </span>
+          </div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">ZK Biometric Security</div>
+          <div class="comparison-col comparison-col-other">
+            <span class="comparison-icon comparison-icon-no">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </span>
+          </div>
+          <div class="comparison-col comparison-col-argus">
+            <span class="comparison-icon comparison-icon-yes">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </span>
+          </div>
+        </div>
+        
+        <div class="comparison-row">
+          <div class="comparison-feature">Open Source</div>
+          <div class="comparison-col comparison-col-other">
+            <span class="comparison-icon comparison-icon-no">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </span>
+            <span class="comparison-note">Closed firmware</span>
+          </div>
+          <div class="comparison-col comparison-col-argus">
+            <span class="comparison-icon comparison-icon-yes">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </span>
+            <span class="comparison-note">Fully open source</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features Grid -->
+  <section class="section" id="features">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">Features</span>
+        <h2 class="section-title">Everything You Need</h2>
+        <p class="section-description">
+          Full-featured wallet with enterprise-grade ZK-encrypted security built in.
+        </p>
+      </div>
+      
+      <div class="features-grid">
+        <div class="feature-card">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="12" y1="1" x2="12" y2="23"/>
+              <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+            </svg>
+          </div>
+          <h3>Full Token Support</h3>
+          <p>Send, receive, and manage any SPL token. Real-time balances and price tracking.</p>
+        </div>
+        
+        <div class="feature-card">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/>
+              <polyline points="17 6 23 6 23 12"/>
+            </svg>
+          </div>
+          <h3>Integrated Swaps</h3>
+          <p>Jupiter-powered swaps with best rates across all Solana DEXes.</p>
+        </div>
+        
+        <div class="feature-card">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="1" y="4" width="22" height="16" rx="2" ry="2"/>
+              <line x1="1" y1="10" x2="23" y2="10"/>
+            </svg>
+          </div>
+          <h3>Fiat On-Ramp</h3>
+          <p>Buy crypto with credit card, Apple Pay, or Google Pay via MoonPay.</p>
+        </div>
+        
+        <div class="feature-card">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <rect x="7" y="7" width="3" height="3"/>
+              <rect x="14" y="7" width="3" height="3"/>
+              <rect x="7" y="14" width="3" height="3"/>
+              <rect x="14" y="14" width="3" height="3"/>
+            </svg>
+          </div>
+          <h3>QR Code Support</h3>
+          <p>Generate Solana Pay compatible QR codes for easy receiving.</p>
+        </div>
+        
+        <div class="feature-card">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="2" y1="12" x2="22" y2="12"/>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+            </svg>
+          </div>
+          <h3>Multi-Language</h3>
+          <p>Available in English, Spanish, French, German, Japanese, Korean, Chinese, and Portuguese.</p>
+        </div>
+        
+        <div class="feature-card">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+          </div>
+          <h3>Address Book</h3>
+          <p>Save frequently used addresses. Recent addresses tracked automatically.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Powered By Section -->
+  <section class="section section-dark" id="powered-by">
+    <div class="container">
+      <div class="section-header">
+        <span class="section-badge">Infrastructure</span>
+        <h2 class="section-title">Built on Battle-Tested Infrastructure</h2>
+      </div>
+      
+      <div class="powered-grid">
+        <div class="powered-card">
+          <div class="powered-logo">
+            <img src="../geo-vault/extension/assets/squads-logo.png" alt="Squads Protocol" style="width: 48px; height: 48px; border-radius: 8px;">
+          </div>
+          <h3>Squads Protocol V4</h3>
+          <p>The leading multisig infrastructure on Solana, securing over $10B in assets. Audited, battle-tested, and trusted by major protocols.</p>
+        </div>
+        
+        <div class="powered-card">
+          <div class="powered-logo">
+            <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+              <circle cx="24" cy="24" r="20" fill="url(#solGradient)"/>
+              <path d="M15 28l6-6 6 6 6-6" stroke="white" stroke-width="2" fill="none"/>
+              <defs>
+                <linearGradient id="solGradient" x1="4" y1="4" x2="44" y2="44">
+                  <stop offset="0%" stop-color="#9945FF"/>
+                  <stop offset="100%" stop-color="#14F195"/>
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <h3>Solana Blockchain</h3>
+          <p>Sub-second finality, minimal fees, and massive throughput. ARGUS leverages Solana's speed for seamless transaction execution.</p>
+        </div>
+        
+        <div class="powered-card">
+          <div class="powered-logo">
+            <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+              <rect x="8" y="8" width="32" height="32" rx="8" fill="#1a1a1f" stroke="#10b981" stroke-width="2"/>
+              <path d="M16 24h16M24 16v16" stroke="#10b981" stroke-width="2"/>
+            </svg>
+          </div>
+          <h3>Zero-Knowledge Proofs</h3>
+          <p>All biometric and location data is processed through ZK circuits. Verification without exposure — your data stays private.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA Section -->
+  <section class="section section-cta">
+    <div class="container">
+      <div class="cta-content">
+        <h2>Ready to Secure Your Assets?</h2>
+        <p>Join the future of crypto security. Free, open source, and built for everyone.</p>
+        <div class="cta-actions">
+          <a href="pages/getting-started.html" class="btn btn-primary btn-lg">
+            Get Started Now
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </a>
+          <a href="https://github.com/RickEth137/ARGUS" target="_blank" class="btn btn-ghost btn-lg">
+            View on GitHub
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <div class="footer-logo">
+            <img src="../geo-vault/extension/assets/arguslogo.png" alt="ARGUS" style="height: 28px; width: auto;">
+            <span>ARGUS Foundation</span>
+          </div>
+          <p>Next-generation multi-layered ZK-encrypted security for the Solana ecosystem.</p>
+        </div>
+        
+        <div class="footer-links">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="pages/getting-started.html">Getting Started</a></li>
+            <li><a href="pages/architecture.html">Architecture</a></li>
+            <li><a href="pages/security.html">Security</a></li>
+            <li><a href="pages/features.html">Features</a></li>
+          </ul>
+        </div>
+        
+        <div class="footer-links">
+          <h4>Resources</h4>
+          <ul>
+            <li><a href="pages/faq.html">FAQ</a></li>
+            <li><a href="https://github.com/RickEth137/ARGUS" target="_blank">GitHub</a></li>
+            <li><a href="#">API Reference</a></li>
+            <li><a href="#">Changelog</a></li>
+          </ul>
+        </div>
+        
+        <div class="footer-links">
+          <h4>Community</h4>
+          <ul>
+            <li><a href="#">Discord</a></li>
+            <li><a href="#">Twitter</a></li>
+            <li><a href="#">Telegram</a></li>
+          </ul>
+        </div>
+      </div>
+      
+      <div class="footer-bottom">
+        <p>&copy; 2025 ARGUS Foundation. Open source under MIT License.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+  <script src="js/animations.js"></script>
+</body>
+</html>

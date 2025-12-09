@@ -174,36 +174,44 @@ confirmBtn.addEventListener('click', async () => {
       throw new Error('Failed to save USB device');
     }
     
-    // Notify the extension
-    await chrome.runtime.sendMessage({
-      type: 'USB_DEVICE_CONFIGURED',
-      publicKey: publicKey,
-      device: selectedDevice
+    // Device is now saved to API - no need to notify extension
+    // Store the vault to open when user clicks extension icon
+    await chrome.storage.local.set({
+      openVaultAfterSetup: {
+        publicKey: publicKey,
+        timestamp: Date.now()
+      }
     });
     
     // Show success state
     loading.classList.remove('show');
     iconContainer.classList.add('success');
     titleText.textContent = 'USB Key Enabled!';
-    descriptionText.textContent = `${selectedDevice.productName} has been registered for transaction security.`;
+    descriptionText.textContent = `${selectedDevice.productName} is now a security layer. Click below to close this tab, then click the extension icon to open your wallet.`;
     
     // Hide form elements
     passwordSection.style.display = 'none';
     selectBtn.style.display = 'none';
     confirmBtn.style.display = 'none';
     
-    // Change cancel button to close
-    cancelBtn.textContent = 'Close';
+    // Change cancel button to "Continue"
+    cancelBtn.innerHTML = `
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px;">
+        <polyline points="9 18 15 12 9 6"/>
+      </svg>
+      Continue
+    `;
     cancelBtn.disabled = false;
     cancelBtn.className = 'btn btn-success';
+    cancelBtn.style.display = 'flex';
+    cancelBtn.style.alignItems = 'center';
+    cancelBtn.style.justifyContent = 'center';
     
     status.textContent = '✓ Security layer activated';
     status.className = 'status success';
     
-    // Auto close after 2 seconds
-    setTimeout(() => {
-      window.close();
-    }, 2000);
+    // Store publicKey for the open wallet button
+    cancelBtn.dataset.vaultPublicKey = publicKey;
     
   } catch (e) {
     console.error('[USB Setup] Save error:', e);
@@ -216,8 +224,29 @@ confirmBtn.addEventListener('click', async () => {
   }
 });
 
-cancelBtn.addEventListener('click', () => {
-  window.close();
+cancelBtn.addEventListener('click', async () => {
+  const vaultKey = cancelBtn.dataset.vaultPublicKey;
+  
+  console.log('[USB Setup] Open Wallet clicked, vaultKey:', vaultKey);
+  
+  if (vaultKey) {
+    // Save the vault to open
+    console.log('[USB Setup] Saving to storage...');
+    await chrome.storage.local.set({
+      openVaultAfterSetup: {
+        publicKey: vaultKey,
+        timestamp: Date.now()
+      }
+    });
+    console.log('[USB Setup] Storage saved!');
+    
+    // Tell background to open the popup - this WILL work because it's in response to user click
+    console.log('[USB Setup] Sending OPEN_POPUP to background...');
+    chrome.runtime.sendMessage({ type: 'OPEN_POPUP' });
+  } else {
+    console.log('[USB Setup] No vaultKey found!');
+    window.close();
+  }
 });
 
 // Enter key to submit password
