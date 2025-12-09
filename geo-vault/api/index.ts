@@ -2604,9 +2604,9 @@ app.delete('/admin/api-keys/:id', adminAuth, async (req, res) => {
 app.get('/api/v1/geo', (req, res) => {
     res.json({
         name: 'ARGUS Geo API',
-        version: '1.0.0',
+        version: '1.0.1',
         description: 'Geographic security verification for Solana wallets',
-        documentation: 'https://docs.argus.foundation/developers',
+        documentation: 'https://github.com/ArgusFoundation/geo-signature-api',
         endpoints: {
             'GET /api/v1/geo/status/:walletAddress': 'Check if wallet has geo-protection enabled',
             'POST /api/v1/geo/verify': 'Verify coordinates against user safe zone',
