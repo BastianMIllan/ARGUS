@@ -2778,6 +2778,319 @@ app.post('/api/v1/geo/request-approval', apiKeyAuth, async (req: AuthenticatedRe
     }
 });
 
+// =============================================================================
+// GHOST TRANSFER API (Privacy Cash Integration)
+// =============================================================================
+// These endpoints provide anonymous/private transfers using Privacy Cash protocol
+// The backend handles the Privacy Cash SDK which requires Node.js runtime
+
+// Privacy Cash SDK - lazy loaded to avoid startup issues
+let PrivacyCashClass: any = null;
+const loadPrivacyCash = async () => {
+    if (!PrivacyCashClass) {
+        const module = await import('privacycash');
+        PrivacyCashClass = module.PrivacyCash;
+    }
+    return PrivacyCashClass;
+};
+
+// Ghost Transfer - Get private balance for a wallet
+app.post('/ghost/balance', async (req, res) => {
+    try {
+        const { secretKey } = req.body;
+        
+        if (!secretKey) {
+            return res.status(400).json({ 
+                error: 'Missing secretKey',
+                message: 'Provide the wallet secret key (base58 encoded)'
+            });
+        }
+        
+        const PrivacyCash = await loadPrivacyCash();
+        const client = new PrivacyCash({
+            RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
+            owner: secretKey
+        });
+        
+        // Get SOL private balance
+        let solBalance = { lamports: 0 };
+        try {
+            solBalance = await client.getPrivateBalance();
+        } catch (e) {
+            console.log('[Ghost] No SOL private balance');
+        }
+        
+        // Get USDC private balance  
+        let usdcBalance = { base_units: 0 };
+        try {
+            usdcBalance = await client.getPrivateBalanceUSDC();
+        } catch (e) {
+            console.log('[Ghost] No USDC private balance');
+        }
+        
+        res.json({
+            success: true,
+            balance: {
+                sol: {
+                    lamports: solBalance.lamports || 0,
+                    formatted: ((solBalance.lamports || 0) / 1e9).toFixed(4)
+                },
+                usdc: {
+                    baseUnits: usdcBalance.base_units || 0,
+                    formatted: ((usdcBalance.base_units || 0) / 1e6).toFixed(2)
+                }
+            }
+        });
+    } catch (error: any) {
+        console.error('[Ghost] Balance error:', error);
+        res.status(500).json({ 
+            success: false,
+            error: error.message || 'Failed to get ghost balance'
+        });
+    }
+});
+
+// Ghost Transfer - Shield funds (deposit into privacy pool)
+app.post('/ghost/shield', async (req, res) => {
+    try {
+        const { secretKey, amount, isUsdc } = req.body;
+        
+        if (!secretKey || !amount) {
+            return res.status(400).json({ 
+                error: 'Missing required fields',
+                required: ['secretKey', 'amount'],
+                optional: ['isUsdc (boolean, default: false)']
+            });
+        }
+        
+        const PrivacyCash = await loadPrivacyCash();
+        const client = new PrivacyCash({
+            RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
+            owner: secretKey
+        });
+        
+        let result;
+        if (isUsdc) {
+            result = await client.depositUSDC({ base_units: amount });
+        } else {
+            result = await client.deposit({ lamports: amount });
+        }
+        
+        res.json({
+            success: true,
+            message: 'Funds shielded successfully',
+            signature: result?.tx,
+            amount: isUsdc ? `${(amount / 1e6).toFixed(2)} USDC` : `${(amount / 1e9).toFixed(4)} SOL`
+        });
+    } catch (error: any) {
+        console.error('[Ghost] Shield error:', error);
+        res.status(500).json({ 
+            success: false,
+            error: error.message || 'Failed to shield funds'
+        });
+    }
+});
+
+// Ghost Transfer - Execute private withdrawal (the main ghost transfer)
+app.post('/ghost/transfer', async (req, res) => {
+    try {
+        const { secretKey, recipient, amount, isUsdc } = req.body;
+        
+        if (!secretKey || !recipient || !amount) {
+            return res.status(400).json({ 
+                error: 'Missing required fields',
+                required: ['secretKey', 'recipient', 'amount'],
+                optional: ['isUsdc (boolean, default: false)']
+            });
+        }
+        
+        // Validate recipient address
+        try {
+            new PublicKey(recipient);
+        } catch {
+            return res.status(400).json({ error: 'Invalid recipient address' });
+        }
+        
+        // Minimum amounts
+        const minSol = 0.01 * 1e9; // 0.01 SOL in lamports
+        const minUsdc = 1 * 1e6; // 1 USDC in base units
+        
+        if (!isUsdc && amount < minSol) {
+            return res.status(400).json({ 
+                error: 'Amount too low',
+                minimum: '0.01 SOL'
+            });
+        }
+        if (isUsdc && amount < minUsdc) {
+            return res.status(400).json({ 
+                error: 'Amount too low',
+                minimum: '1 USDC'
+            });
+        }
+        
+        const PrivacyCash = await loadPrivacyCash();
+        const client = new PrivacyCash({
+            RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
+            owner: secretKey
+        });
+        
+        // Check current private balance
+        let privateBalance: number;
+        if (isUsdc) {
+            const balance = await client.getPrivateBalanceUSDC();
+            privateBalance = balance.base_units || 0;
+        } else {
+            const balance = await client.getPrivateBalance();
+            privateBalance = balance.lamports || 0;
+        }
+        
+        // If not enough private balance, shield first
+        let shieldSignature: string | undefined;
+        if (privateBalance < amount) {
+            console.log('[Ghost] Shielding funds first...');
+            try {
+                let depositResult;
+                if (isUsdc) {
+                    depositResult = await client.depositUSDC({ base_units: amount });
+                } else {
+                    depositResult = await client.deposit({ lamports: amount });
+                }
+                shieldSignature = depositResult?.tx;
+                
+                // Wait for indexer to catch up
+                await new Promise(r => setTimeout(r, 3000));
+            } catch (shieldError: any) {
+                return res.status(500).json({
+                    success: false,
+                    error: 'Failed to shield funds: ' + shieldError.message,
+                    step: 'shield'
+                });
+            }
+        }
+        
+        // Execute private withdrawal
+        console.log('[Ghost] Executing private withdrawal to:', recipient);
+        let withdrawResult;
+        if (isUsdc) {
+            withdrawResult = await client.withdrawUSDC({
+                base_units: amount,
+                recipientAddress: recipient
+            });
+        } else {
+            withdrawResult = await client.withdraw({
+                lamports: amount,
+                recipientAddress: recipient
+            });
+        }
+        
+        const fee = isUsdc 
+            ? withdrawResult.fee_base_units || 0
+            : withdrawResult.fee_in_lamports || 0;
+        
+        res.json({
+            success: true,
+            message: 'Ghost transfer complete',
+            recipient,
+            amount: isUsdc 
+                ? `${(amount / 1e6).toFixed(2)} USDC`
+                : `${(amount / 1e9).toFixed(4)} SOL`,
+            fee: isUsdc
+                ? `${(fee / 1e6).toFixed(4)} USDC`
+                : `${(fee / 1e9).toFixed(6)} SOL`,
+            signatures: {
+                shield: shieldSignature || null,
+                withdraw: withdrawResult.tx
+            }
+        });
+    } catch (error: any) {
+        console.error('[Ghost] Transfer error:', error);
+        res.status(500).json({ 
+            success: false,
+            error: error.message || 'Ghost transfer failed'
+        });
+    }
+});
+
+// Ghost Transfer - Get fee estimate
+app.get('/ghost/fees', async (req, res) => {
+    try {
+        // Fetch from Privacy Cash relayer
+        const response = await fetch('https://api.privacy.cash/config');
+        const config = await response.json();
+        
+        res.json({
+            success: true,
+            fees: {
+                withdrawFeeRate: config.withdraw_fee_rate || 0.005,
+                withdrawRentFeeSol: config.withdraw_rent_fee || 0.002,
+                withdrawRentFeeUsdc: config.usdc_withdraw_rent_fee || 0.002,
+                depositFeeRate: config.deposit_fee_rate || 0
+            },
+            minimums: {
+                sol: '0.01 SOL',
+                usdc: '1 USDC'
+            },
+            note: 'Fees are approximately 0.5% + rent cost'
+        });
+    } catch (error) {
+        // Return defaults if relayer is unavailable
+        res.json({
+            success: true,
+            fees: {
+                withdrawFeeRate: 0.005,
+                withdrawRentFeeSol: 0.002,
+                withdrawRentFeeUsdc: 0.002,
+                depositFeeRate: 0
+            },
+            minimums: {
+                sol: '0.01 SOL',
+                usdc: '1 USDC'
+            },
+            note: 'Default fee estimates (relayer unavailable)'
+        });
+    }
+});
+
+// Ghost Transfer - Check availability
+app.get('/ghost/status', async (req, res) => {
+    try {
+        // Check if Privacy Cash program exists
+        const PRIVACY_CASH_PROGRAM = new PublicKey('9fhQBbumKEFuXtMBDw8AaQyAjCorLGJQiS3skWZdQyQD');
+        const programInfo = await connection.getAccountInfo(PRIVACY_CASH_PROGRAM);
+        
+        // Check relayer status
+        let relayerOnline = false;
+        try {
+            const response = await fetch('https://api.privacy.cash/config', {
+                signal: AbortSignal.timeout(5000)
+            });
+            relayerOnline = response.ok;
+        } catch {
+            relayerOnline = false;
+        }
+        
+        res.json({
+            success: true,
+            available: !!programInfo && relayerOnline,
+            program: {
+                id: PRIVACY_CASH_PROGRAM.toBase58(),
+                deployed: !!programInfo
+            },
+            relayer: {
+                url: 'https://api.privacy.cash',
+                online: relayerOnline
+            },
+            supportedTokens: ['SOL', 'USDC'],
+            note: 'Ghost transfers use Privacy Cash for anonymous transactions'
+        });
+    } catch (error: any) {
+        res.status(500).json({
+            success: false,
+            error: error.message || 'Failed to check ghost transfer status'
+        });
+    }
+});
+
 app.listen(PORT, () => {
     console.log(`ARGUS Vault API running on port ${PORT}`);
 });

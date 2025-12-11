@@ -1,12 +1,13 @@
 import "./utils/polyfill"
 import { useState, useEffect, useRef } from "react"
 import { Keypair, PublicKey } from "@solana/web3.js"
-import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol } from "./utils/solana"
+import { connection, createNewWallet, getKeypairFromSecret, SimpleWallet, getBalance, sendSol, deriveWalletFromSeed } from "./utils/solana"
 import { createSquad, createTransferProposal, createSwapProposal, approveProposal, executeProposal, executeSwapProposal, getTransactionPda, getNextTransactionIndex } from "./utils/squads"
 import { getBrowserLocation } from "./utils/geo"
 import { getServerConfig, requestServerApproval, activateGeoGuard, registerVault, checkVaultExists, registerUser, getSecuritySettings, updateSecurityLayer, getExchangeRates, CURRENCY_INFO, type ExchangeRates, enrollVoiceFingerprint, getVoiceFingerprint, checkVoiceEnabled, disableVoiceAuth, updateHomeLocation, verifyServerPassword, setServerPassword, checkServerPassword, GeoFenceError } from "./utils/api"
 import { fetchTransactionHistory, type Transaction } from "./utils/transactions"
 import { useStorage } from "./hooks/useStorage"
+import { pwaStorage, getMnemonic, saveMnemonic, verifyLocalPassword, savePasswordHash, openInNewTab, isExtensionContext, getAssetUrl } from "./utils/pwa-storage"
 import bs58 from "bs58"
 import { QRCodeSVG } from "qrcode.react"
 import { fetchUserTokens, getSolanaPrice, fetchTokenDetailData, type TokenData, type TokenDetailData, cacheSuccessfulLogo, cacheFailedLogo } from "./utils/tokens"
@@ -19,6 +20,7 @@ import { subscribeToAccountChanges, unsubscribeFromAccountChanges, subscribeToLo
 import { t, LANGUAGE_FROM_NAME, type Language } from "./utils/i18n"
 import { FEATURES, getComingSoonMessage } from "./utils/feature-flags"
 import { ComingSoonWrapper, ComingSoonBadge } from "./components/ComingSoon"
+import { VoiceEnrollmentModal } from "./components/VoiceEnrollmentModal"
 import { 
   startVoiceEnrollment,
   enrollVoiceSample, 
@@ -52,6 +54,16 @@ import {
   type PriceImpactLevel,
   type UltraSwapOrder,
 } from "./utils/swap"
+import { 
+  executeGhostTransfer, 
+  getGhostTransferInfo, 
+  getGhostTransferExplanation,
+  isGhostTransferAvailable,
+  getGhostBalance,
+  estimateGhostFee,
+  type GhostBalance,
+  type GhostTransferResult
+} from "./utils/ghost-transfer"
 
 // WebUSB type declarations
 interface USBDevice {
@@ -73,6 +85,66 @@ declare global {
   interface Navigator {
     usb?: USB
   }
+}
+
+// Chrome storage type interfaces for extension-only features
+interface EnabledLayers {
+  voice: boolean
+  geo: boolean
+  usb: boolean
+  bluetooth: boolean
+  wifi: boolean
+  biometric: boolean
+}
+
+interface PendingTxState {
+  timestamp: number
+  requestId: string
+  view: string
+  sendStep: string
+  activeWallet: string
+  selectedToken?: any
+  amount?: string
+  recipient?: string
+  txVerificationModal?: {
+    completedLayers?: Record<string, boolean>
+    enabledLayers?: EnabledLayers
+  }
+  securitySettings?: any
+  verifiedGeoLocation?: {
+    latitude: number
+    longitude: number
+    accuracy?: number
+  }
+}
+
+interface VerifyResult {
+  requestId: string
+  timestamp: number
+  success: boolean
+  error?: string
+}
+
+interface DegenSettings {
+  degenMode?: boolean
+  sniperShortcuts?: boolean
+  snipeAmounts?: [string, string, string, string]
+}
+
+interface SnipeRequest {
+  tokenAddress: string
+  amount: string
+  timestamp: number
+}
+
+interface QuickTradeRequest {
+  tokenAddress: string
+  timestamp: number
+}
+
+interface OpenVaultData {
+  publicKey: string
+  timestamp: number
 }
 
 // Minimum SOL to reserve for transaction fees when swapping SOL
@@ -134,12 +206,19 @@ interface WalletAccount {
 const isMobileWeb = typeof window !== 'undefined' && !window.chrome?.runtime?.id;
 console.log('[Styles] isMobileWeb:', isMobileWeb, 'chrome.runtime?.id:', (window as any).chrome?.runtime?.id);
 
+// Detect if user is on a mobile device
+const isMobileDevice = typeof window !== 'undefined' && (
+  /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints && navigator.maxTouchPoints > 2)
+);
+console.log('[Device] isMobileDevice:', isMobileDevice);
+
 const styles = {
   container: {
     width: '100vw',
     maxWidth: '100vw',
-    minHeight: '100vh',
-    height: '100vh',
+    minHeight: '100dvh',
+    height: '100dvh',
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
     backgroundColor: '#121216',
     color: '#fff',
@@ -152,7 +231,8 @@ const styles = {
     left: 0,
     right: 0,
     bottom: 0,
-    fontSize: 16 // Base font size for mobile
+    fontSize: 16, // Base font size for mobile
+    paddingBottom: 'env(safe-area-inset-bottom, 0px)'
   },
   header: {
     display: 'flex',
@@ -384,24 +464,32 @@ const styles = {
   },
   seedBox: {
     background: 'rgba(0, 0, 0, 0.5)',
-    padding: 20,
+    padding: 16,
     borderRadius: 20,
     border: '1px solid rgba(255, 255, 255, 0.08)',
     marginBottom: 24,
     display: 'grid',
-    gridTemplateColumns: '1fr 1fr 1fr',
-    gap: 14
+    gridTemplateColumns: 'repeat(3, 1fr)',
+    gap: 10,
+    width: '100%',
+    boxSizing: 'border-box' as const,
+    maxWidth: '100%',
+    overflow: 'hidden'
   },
   seedWord: {
     background: 'rgba(255, 255, 255, 0.06)',
-    padding: 14,
+    padding: '12px 8px',
     borderRadius: 12,
-    fontSize: 15,
+    fontSize: 14,
     textAlign: 'center' as const,
     color: 'rgba(255, 255, 255, 0.9)',
     fontFamily: 'monospace',
     fontWeight: 500,
-    border: '1px solid rgba(255, 255, 255, 0.08)'
+    border: '1px solid rgba(255, 255, 255, 0.08)',
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap' as const
   },
   addressPill: {
     background: 'rgba(255, 255, 255, 0.06)',
@@ -553,8 +641,8 @@ function IndexPopup() {
   // Dynamic container style - always full height for mobile web
   const containerStyle = {
     ...styles.container,
-    height: '100vh',
-    minHeight: '100vh'
+    height: '100dvh',
+    minHeight: '100dvh'
   };
 
   const [walletStatus, setWalletStatus] = useState<{ isOnboarded: boolean; isLocked: boolean } | null>(null)
@@ -580,7 +668,7 @@ function IndexPopup() {
     checkLockStatus();
   }, []);
   
-  const [view, setView] = useState<"seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "degen" | "buy" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail" | "address-book">("main")
+  const [view, setView] = useState<"seed" | "main" | "settings" | "import" | "send" | "receive" | "swap" | "degen" | "buy" | "activity" | "vault_rules" | "activation_disclosure" | "activation_loading" | "manage-wallets" | "edit-wallet" | "token-detail" | "address-book" | "create">("main")
   const [wallet, setWallet] = useState<Keypair | null>(null)
   const [selectedToken, setSelectedToken] = useState<TokenData | null>(null)
   const [tokenDetailLoading, setTokenDetailLoading] = useState(false)
@@ -602,6 +690,13 @@ function IndexPopup() {
   const [lastTxTime, setLastTxTime] = useState<number | null>(null)
   const [receiveSelectedToken, setReceiveSelectedToken] = useState<TokenData | null>(null)
   const [tokenSearchQuery, setTokenSearchQuery] = useState("")
+  // Ghost Transfer (Confidential Transfer) state
+  const [ghostModeEnabled, setGhostModeEnabled] = useState(false)
+  const [ghostModeInfo, setGhostModeInfo] = useState<{ supported: boolean; available: boolean; reason: string } | null>(null)
+  const [showGhostInfoModal, setShowGhostInfoModal] = useState(false)
+  const [ghostBalance, setGhostBalance] = useState<GhostBalance | null>(null)
+  const [ghostTransferProgress, setGhostTransferProgress] = useState<{ step: string; message: string } | null>(null)
+  const [ghostFeeEstimate, setGhostFeeEstimate] = useState<{ fee: number; feeFormatted: string } | null>(null)
   // Swap state
   const [swapFromToken, setSwapFromToken] = useState<TokenData | null>(null)
   const [swapToToken, setSwapToToken] = useState<{ mint: string; symbol: string; name: string; logoURI?: string; decimals?: number; bannerURI?: string; price?: number; marketCap?: number; liquidity?: number; volume24h?: number; priceChange24h?: number; dexId?: string; socials?: { twitter?: string; telegram?: string; discord?: string; website?: string } } | null>(null)
@@ -691,10 +786,10 @@ function IndexPopup() {
     try {
       const key = `cost_basis_${tokenAddress}`;
       if (costBasis) {
-        await chrome.storage.local.set({ [key]: costBasis });
+        await pwaStorage.local.set({ [key]: costBasis });
         console.log('[PNL] Saved cost basis for', tokenAddress, costBasis);
       } else {
-        await chrome.storage.local.remove(key);
+        await pwaStorage.local.remove(key);
       }
     } catch (e) {
       console.error('[PNL] Failed to save cost basis:', e);
@@ -705,7 +800,7 @@ function IndexPopup() {
   const loadCostBasis = async (tokenAddress: string): Promise<{ totalSolSpent: number; totalTokensBought: number } | null> => {
     try {
       const key = `cost_basis_${tokenAddress}`;
-      const result = await chrome.storage.local.get(key);
+      const result = await pwaStorage.local.get(key);
       const costBasis = result[key] || null;
       console.log('[PNL] Loaded cost basis for', tokenAddress, costBasis);
       return costBasis;
@@ -734,13 +829,13 @@ function IndexPopup() {
     { symbol: "SOL", name: "Solana", logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png", moonpayCode: "sol" },
     { symbol: "USDC", name: "USD Coin", logoURI: "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png", moonpayCode: "usdc_sol" },
   ]
-  // ARGUS token info
+  // ARGUS token info - Real contract address
   const ARGUS_TOKEN = {
-    mint: "ARGUSmfQsLFZyiBbVrPks6C2cUsonmb3kFqqRghqpump",
+    mint: "EbD3Qptmezx1mEwMfa88q5L5CrA4QrBwmvvZUhEapump",
     symbol: "ARGUS", 
     name: "ARGUS Protocol",
-    logoURI: chrome.runtime?.getURL?.("assets/arguslogo.png") || "",
-    decimals: 9
+    logoURI: "/assets/arguslogo.png",
+    decimals: 6
   }
   const [popularTokens] = useState([
     { mint: "So11111111111111111111111111111111111111112", symbol: "SOL", name: "Solana", logoURI: "https://assets.coingecko.com/coins/images/4128/standard/solana.png", decimals: 9 },
@@ -765,7 +860,7 @@ function IndexPopup() {
   const [activeAccountIndex, setActiveAccountIndex] = useState(0)
   const [isAddingWallet, setIsAddingWallet] = useState(false)
   const [showAddWalletModal, setShowAddWalletModal] = useState(false)
-  const [addWalletView, setAddWalletView] = useState<"menu" | "import-seed" | "import-pk" | "create" | "track">("menu")
+  const [addWalletView, setAddWalletView] = useState<"menu" | "import-seed" | "import-pk" | "create" | "track" | "import">("menu")
   const [importInput, setImportInput] = useState("")
   const [trackAddressInput, setTrackAddressInput] = useState("")
   const [newWalletName, setNewWalletName] = useState("")
@@ -924,6 +1019,19 @@ function IndexPopup() {
     onVerified: undefined
   })
   
+  // Voice Enrollment Modal state
+  const [voiceEnrollmentModal, setVoiceEnrollmentModal] = useState<{
+    show: boolean
+    mode: 'enroll' | 'verify' | 'verify-to-disable' | 'verify-for-tx'
+    walletAddress: string
+    enrolledFingerprint?: string
+    onPasswordFallback?: () => void
+  }>({
+    show: false,
+    mode: 'enroll',
+    walletAddress: ''
+  })
+  
   // Geo-fence recalibration state
   const [geoRecalibrationState, setGeoRecalibrationState] = useState<{
     isRecalibrating: boolean
@@ -971,6 +1079,8 @@ function IndexPopup() {
   
   // Refs for user-gesture-triggered verifications
   const pendingVerificationResolve = useRef<((result: boolean) => void) | null>(null)
+  // Ref for voice verification callback during transaction security verification
+  const pendingVoiceVerificationResolve = useRef<((result: { success: boolean; confidence?: number }) => void) | null>(null)
   // Simple Transaction Confirmation Modal (for master wallet - no security layers)
   const [simpleTxModal, setSimpleTxModal] = useState<{
     show: boolean;
@@ -1023,7 +1133,7 @@ function IndexPopup() {
   // Load wallet accounts from storage
   const [storedAccounts, setStoredAccounts] = useStorage<WalletAccount[]>("wallet_accounts")
   const [storedActiveIndex, setStoredActiveIndex] = useStorage<number>("active_account_index")
-  const [storedUsername] = useStorage<string>("username")
+  const [storedUsername, setStoredUsername] = useStorage<string>("username")
 
   // Restore pending transaction state on mount (from chrome.storage.local for immediate access)
   // State to hold pre-completed verification layers (for resuming after USB/Bluetooth tab)
@@ -1037,9 +1147,7 @@ function IndexPopup() {
   } | null>(null)
   
   // Store enabled layers for resuming after USB/Bluetooth verification
-  const [pendingEnabledLayers, setPendingEnabledLayers] = useState<{
-    voice: boolean; geo: boolean; usb: boolean; bluetooth: boolean; wifi: boolean; biometric: boolean
-  } | null>(null)
+  const [pendingEnabledLayers, setPendingEnabledLayers] = useState<EnabledLayers | null>(null)
   
   // Flag to trigger automatic transaction continuation
   const [shouldContinueTransaction, setShouldContinueTransaction] = useState(false)
@@ -1048,11 +1156,18 @@ function IndexPopup() {
   const [isCheckingPendingState, setIsCheckingPendingState] = useState(true)
 
   useEffect(() => {
+    // PWA: Skip USB/Bluetooth pending state restoration - only works in extension context
+    if (!isExtensionContext()) {
+      console.log('[Popup] PWA mode - skipping pending transaction state check')
+      setIsCheckingPendingState(false)
+      return
+    }
+    
     console.log('[Popup] Checking for pending transaction state on mount...')
     chrome.storage.local.get(['pending_tx_state', 'usb_verify_result', 'bluetooth_verify_result']).then(async (result) => {
-      const pendingState = result.pending_tx_state
-      const usbResult = result.usb_verify_result
-      const bluetoothResult = result.bluetooth_verify_result
+      const pendingState = result.pending_tx_state as PendingTxState | undefined
+      const usbResult = result.usb_verify_result as VerifyResult | undefined
+      const bluetoothResult = result.bluetooth_verify_result as VerifyResult | undefined
       
       console.log('[Popup] Storage check - pendingState:', !!pendingState, 'usbResult:', !!usbResult, 'bluetoothResult:', !!bluetoothResult)
       
@@ -1190,11 +1305,17 @@ function IndexPopup() {
     })
   }, []) // Only run once on mount
 
-  // Load Degen settings on mount
+  // Load Degen settings on mount - EXTENSION ONLY (Degen/Sniper features)
   useEffect(() => {
+    // PWA: Skip Degen/Sniper features - only work in extension context
+    if (!isExtensionContext()) {
+      console.log('[PWA] Skipping Degen/Sniper features')
+      return
+    }
+    
     chrome.storage.sync.get('degen_settings').then((result) => {
       if (result.degen_settings) {
-        const settings = result.degen_settings;
+        const settings = result.degen_settings as DegenSettings;
         if (typeof settings.degenMode === 'boolean') setDegenMode(settings.degenMode);
         if (typeof settings.sniperShortcuts === 'boolean') setSniperShortcuts(settings.sniperShortcuts);
         if (Array.isArray(settings.snipeAmounts) && settings.snipeAmounts.length === 4) {
@@ -1221,8 +1342,9 @@ function IndexPopup() {
     
     // Check if we were opened via snipe context menu
     chrome.storage.local.get('snipe_request').then((result) => {
-      if (result.snipe_request && Date.now() - result.snipe_request.timestamp < 30000) {
-        const { tokenAddress, amount: snipeAmount } = result.snipe_request;
+      const snipeRequest = result.snipe_request as SnipeRequest | undefined
+      if (snipeRequest && Date.now() - snipeRequest.timestamp < 30000) {
+        const { tokenAddress, amount: snipeAmount } = snipeRequest;
         console.log('[Snipe] Received snipe request:', tokenAddress, snipeAmount);
         
         // Clear the request
@@ -1250,8 +1372,9 @@ function IndexPopup() {
     
     // Check if we were opened via Quick Trade context menu
     chrome.storage.local.get('quick_trade_request').then(async (result) => {
-      if (result.quick_trade_request && Date.now() - result.quick_trade_request.timestamp < 30000) {
-        const { tokenAddress } = result.quick_trade_request;
+      const quickTradeRequest = result.quick_trade_request as QuickTradeRequest | undefined
+      if (quickTradeRequest && Date.now() - quickTradeRequest.timestamp < 30000) {
+        const { tokenAddress } = quickTradeRequest;
         console.log('[QuickTrade] Received quick trade request:', tokenAddress);
         
         // Clear the request
@@ -1418,6 +1541,9 @@ function IndexPopup() {
 
   useEffect(() => {
     if (!degenMode) return;
+    
+    // PWA: Degen scraper only works in extension context
+    if (!isExtensionContext()) return;
     
     // Request data from the content script (if on DexScreener) - for live updates
     const requestScraperData = async () => {
@@ -1739,8 +1865,13 @@ function IndexPopup() {
     }
   }, [storedAccounts, storedSecret, wallet, storedUsername])
 
-  // Check if we should open a specific vault after USB/Bluetooth setup
+  // Check if we should open a specific vault after USB/Bluetooth setup - EXTENSION ONLY
   useEffect(() => {
+    // PWA: Skip USB/Bluetooth setup flow - only works in extension context
+    if (!isExtensionContext()) {
+      return
+    }
+    
     console.log('[Setup] useEffect running, walletAccounts.length:', walletAccounts.length)
     
     // Run when we have wallet accounts loaded
@@ -1751,7 +1882,7 @@ function IndexPopup() {
       chrome.storage.local.get('openVaultAfterSetup').then(async (result) => {
         console.log('[Setup] Storage result:', result)
         
-        const data = result.openVaultAfterSetup
+        const data = result.openVaultAfterSetup as OpenVaultData | undefined
         if (data && data.publicKey && (Date.now() - data.timestamp) < 60000) {
           console.log('[Setup] Found valid vault to open:', data.publicKey)
           console.log('[Setup] Timestamp age:', Date.now() - data.timestamp, 'ms')
@@ -1970,32 +2101,53 @@ function IndexPopup() {
   }, [view, editingWallet])
 
   // Function to derive a new wallet from seed phrase
-  // If no seed phrase exists (genesis was imported via private key), generates a random wallet and prompts for password
+  // If no seed phrase exists (genesis was imported via private key), generates a random wallet
   const createNewWalletFromSeed = async () => {
     setIsAddingWallet(true)
     try {
       const nextIndex = walletAccounts.length
       
-      // Request background to derive a new wallet
-      const response = await chrome.runtime.sendMessage({ 
-        type: 'DERIVE_NEW_WALLET',
-        index: nextIndex
-      })
+      // Get stored mnemonic from localStorage
+      const storedMnemonicRaw = localStorage.getItem('geovault_mnemonic')
       
-      if (!response.success) {
-        throw new Error(response.error || "Failed to derive wallet")
+      let publicKey: string
+      let secretKey: string
+      
+      if (storedMnemonicRaw) {
+        // Derive wallet from seed phrase
+        const storedMnemonic = JSON.parse(storedMnemonicRaw)
+        console.log('[PWA] Deriving wallet at index:', nextIndex)
+        const derived = await deriveWalletFromSeed(storedMnemonic, nextIndex)
+        publicKey = derived.publicKey
+        secretKey = derived.secretKey
+      } else {
+        // No seed phrase stored (imported via private key), generate random wallet
+        console.log('[PWA] No seed phrase, generating random wallet')
+        const { Keypair } = await import("@solana/web3.js")
+        const keypair = Keypair.generate()
+        publicKey = keypair.publicKey.toBase58()
+        secretKey = bs58.encode(keypair.secretKey)
       }
 
       const newAccount: WalletAccount = {
         index: nextIndex,
         name: newWalletName || `Account ${nextIndex + 1}`,
-        publicKey: response.publicKey,
-        secretKey: response.secretKey
+        publicKey,
+        secretKey
       }
       
       const updatedAccounts = [...walletAccounts, newAccount]
       setWalletAccounts(updatedAccounts)
       setStoredAccounts(updatedAccounts)
+      
+      // Register the new wallet on the server
+      try {
+        await registerUser(publicKey)
+        console.log('[PWA] New wallet registered on server:', publicKey)
+      } catch (regErr) {
+        console.error('[PWA] Failed to register new wallet on server:', regErr)
+        // Continue anyway - local wallet is created
+      }
       
       // Switch to the new account
       switchToAccount(nextIndex, newAccount)
@@ -2867,8 +3019,21 @@ function IndexPopup() {
         case 'bluetooth':
           // Bluetooth verification - open a tab where user can pick a Bluetooth device
           // MUST have a registered device to verify against
+          // NOTE: This only works in extension context - PWA uses Web Bluetooth directly
           {
             console.log('[Bluetooth] User tapped verify, opening dedicated Bluetooth verify tab...')
+            
+            // PWA: Bluetooth verification via tab is extension-only
+            if (!isExtensionContext()) {
+              console.log('[Bluetooth] PWA mode - Bluetooth verification not supported')
+              setTxVerificationModal(prev => ({
+                ...prev,
+                error: 'Bluetooth verification is only available in the browser extension.'
+              }))
+              verified = false
+              break
+            }
+            
             const requestId = Date.now().toString()
             
             // Check for device in both new format (bluetoothDevice.id) and old storage format (bluetoothDeviceId)
@@ -2972,12 +3137,15 @@ function IndexPopup() {
           const challenge = new Uint8Array(32)
           crypto.getRandomValues(challenge)
           
+          // PWA: Use window.location.hostname as rpId, extension uses chrome.runtime.id
+          const rpId = isExtensionContext() ? chrome.runtime.id : window.location.hostname
+          
           const credential = await navigator.credentials.get({
             publicKey: {
               challenge: challenge,
               timeout: 60000,
               userVerification: 'required',
-              rpId: chrome.runtime.id,
+              rpId: rpId,
               allowCredentials: []
             }
           })
@@ -3017,18 +3185,41 @@ function IndexPopup() {
     // Store verified geo location - either from pre-verified or will be set during geo verification
     let verifiedGeoLocation: { latitude: number; longitude: number; accuracy?: number } | null = preVerifiedGeoLocation || null
 
-    // Determine which layers are enabled - USE PRE-ENABLED IF PROVIDED (critical for resume!)
-    // Otherwise calculate fresh from securitySettings
-    // NOTE: voice layer for transactions uses securitySettings.voiceLayerEnabled (separate from voiceUnlockEnabled which is for wallet unlock)
-    const enabledLayers = preEnabledLayers || {
-      voice: securitySettings?.voiceLayerEnabled || false,
-      geo: true, // Geo is always enabled for vault
-      usb: securitySettings?.usbEnabled || false,
-      bluetooth: securitySettings?.bluetoothEnabled || false,
-      wifi: securitySettings?.wifiEnabled || false,
-      biometric: securitySettings?.biometricEnabled || false
+    // =========================================================================
+    // CRITICAL SECURITY FIX: Always fetch FRESH security settings from the API
+    // before running any transaction verification. This ensures we get the 
+    // actual server-stored settings, not potentially stale/null React state.
+    // If the user is not found in the database, we MUST block the transaction!
+    // =========================================================================
+    let freshSecuritySettings = securitySettings
+    if (!preEnabledLayers) {
+      try {
+        console.log('[runSecurityVerification] Fetching FRESH security settings from API...')
+        freshSecuritySettings = await getSecuritySettings(wallet.publicKey.toBase58())
+        console.log('[runSecurityVerification] Fresh settings received:', JSON.stringify(freshSecuritySettings))
+        // Update React state with fresh settings
+        setSecuritySettings(freshSecuritySettings)
+      } catch (e: any) {
+        console.error('[runSecurityVerification] CRITICAL: Failed to fetch security settings from API:', e)
+        // SECURITY BLOCK: If we can't verify the user exists in the database,
+        // we MUST NOT allow the transaction to proceed!
+        setStatus("Security verification failed: Vault not registered. Please re-activate your vault.")
+        return false
+      }
     }
-    console.log('[runSecurityVerification] enabledLayers:', enabledLayers, preEnabledLayers ? '(from saved state)' : '(from settings)')
+
+    // Determine which layers are enabled - USE PRE-ENABLED IF PROVIDED (critical for resume!)
+    // Otherwise calculate fresh from the API-fetched settings
+    // NOTE: voice layer for transactions uses freshSecuritySettings.voiceLayerEnabled (separate from voiceUnlockEnabled which is for wallet unlock)
+    const enabledLayers = preEnabledLayers || {
+      voice: freshSecuritySettings?.voiceLayerEnabled || false,
+      geo: true, // Geo is always enabled for vault
+      usb: freshSecuritySettings?.usbEnabled || false,
+      bluetooth: freshSecuritySettings?.bluetoothEnabled || false,
+      wifi: freshSecuritySettings?.wifiEnabled || false,
+      biometric: freshSecuritySettings?.biometricEnabled || false
+    }
+    console.log('[runSecurityVerification] enabledLayers:', enabledLayers, preEnabledLayers ? '(from saved state)' : '(FRESH from API)')
 
     // Initialize completed layers - use pre-completed if provided
     const completedLayers = {
@@ -3122,20 +3313,51 @@ function IndexPopup() {
               
               // Check if user has enrolled voice - fingerprint field exists
               if (fpResult.fingerprint) {
-                console.log('[Voice] Fingerprint found, opening verification popup...')
-                const verifyResult = await verifyVoice(fpResult.fingerprint)
-                console.log('[Voice] Verify result:', verifyResult.success, 'confidence:', verifyResult.confidence)
-                verified = verifyResult.success && (verifyResult.confidence || 0) >= 0.75
+                console.log('[Voice] Fingerprint found, opening voice verification modal...')
+                
+                // Open the VoiceEnrollmentModal in verify-for-tx mode and wait for result
+                const verifyResult = await new Promise<{ success: boolean; confidence?: number }>((resolve) => {
+                  // Store the resolve function so the modal's onComplete can call it
+                  pendingVoiceVerificationResolve.current = resolve
+                  
+                  // Open the voice verification modal
+                  setVoiceEnrollmentModal({
+                    show: true,
+                    mode: 'verify-for-tx',
+                    walletAddress: wallet.publicKey.toBase58(),
+                    enrolledFingerprint: fpResult.fingerprint
+                  })
+                  
+                  // Force a re-render by using flushSync or small timeout
+                  // React batches state updates, so we need to ensure the modal renders
+                  console.log('[Voice] Modal state set, waiting for user interaction...')
+                })
+                
+                console.log('[Voice] Verify result:', verifyResult.success)
+                verified = verifyResult.success
                 if (!verified) {
-                  console.log('[Voice] Verification failed - confidence too low or cancelled')
+                  console.log('[Voice] Verification failed or cancelled')
                 }
               } else {
-                console.log('[Voice] No fingerprint enrolled, skipping voice verification')
-                verified = true // Skip if no fingerprint enrolled
+                // CRITICAL SECURITY: Voice layer is ENABLED but no fingerprint on server!
+                // This should not happen - block the transaction
+                console.error('[Voice] SECURITY BLOCK: Voice enabled but no fingerprint on server!')
+                setTxVerificationModal(prev => ({
+                  ...prev,
+                  error: 'Voice not enrolled. Please set up voice verification in Security settings.',
+                  currentLayer: null
+                }))
+                verified = false
               }
             } catch (e) {
+              // CRITICAL SECURITY: On error, we MUST NOT allow transaction
               console.error('[Voice] Verification error:', e)
-              verified = true // Skip on error for now
+              setTxVerificationModal(prev => ({
+                ...prev,
+                error: 'Voice verification failed. Please try again.',
+                currentLayer: null
+              }))
+              verified = false
             }
             break
             
@@ -3150,21 +3372,29 @@ function IndexPopup() {
                 console.log('[Geo] Location captured')
                 // Also save to state for use in handleVerifyButtonClick (for later USB/Bluetooth saves)
                 setPendingVerifiedGeoLocation(verifiedGeoLocation)
+              } else {
+                console.log('[Geo] Location not available or denied')
               }
               console.log('[Geo] Verified:', verified)
             } catch (e) {
+              // CRITICAL SECURITY: Geo is always required for vault transactions
               console.error('[Geo] Verification error:', e)
-              verified = true // Skip on error for demo
+              setTxVerificationModal(prev => ({
+                ...prev,
+                error: 'Location verification failed. Please enable location access.',
+                currentLayer: null
+              }))
+              verified = false
             }
             break
             
           case 'usb':
             console.log('[USB] Starting verification')
-            console.log('[USB] securitySettings?.usbEnabled:', securitySettings?.usbEnabled)
-            console.log('[USB] securitySettings?.usbDevice:', JSON.stringify(securitySettings?.usbDevice))
-            if (securitySettings?.usbEnabled && securitySettings?.usbDevice) {
+            console.log('[USB] freshSecuritySettings?.usbEnabled:', freshSecuritySettings?.usbEnabled)
+            console.log('[USB] freshSecuritySettings?.usbDevice:', JSON.stringify(freshSecuritySettings?.usbDevice))
+            if (freshSecuritySettings?.usbEnabled && freshSecuritySettings?.usbDevice) {
               console.log('[USB] Opening verification tab...')
-              const expectedDevice = securitySettings.usbDevice
+              const expectedDevice = freshSecuritySettings.usbDevice
               const requestId = Date.now().toString()
               
               // Save current state before opening tab (popup will close)
@@ -3191,7 +3421,7 @@ function IndexPopup() {
                   recipient,
                   activeWallet,
                   verifiedGeoLocation, // Save the geo location that was already verified
-                  securitySettings, // Save security settings for device info after resume
+                  securitySettings: freshSecuritySettings, // Save FRESH security settings for device info after resume
                   txVerificationModal: currentTxModal,
                   requestId,
                   timestamp: Date.now()
@@ -3267,7 +3497,7 @@ function IndexPopup() {
           case 'wifi':
             console.log('[WiFi/2FA Mobile] Starting verification, enabled:', enabledLayers.wifi)
             // Check for BSSID in both new format (wifiDevice.bssid) and old storage format (wifiBssid)
-            const expectedBssid = securitySettings?.wifiDevice?.bssid || (securitySettings as any)?.wifiBssid
+            const expectedBssid = freshSecuritySettings?.wifiDevice?.bssid || (freshSecuritySettings as any)?.wifiBssid
             console.log('[WiFi/2FA Mobile] Expected BSSID:', expectedBssid)
             
             if (enabledLayers.wifi) {
@@ -3335,53 +3565,31 @@ function IndexPopup() {
           case 'biometric':
             console.log('[Biometric] Starting verification, enabled:', enabledLayers.biometric)
             if (enabledLayers.biometric) {
-              // Show QR code for user to scan with phone
+              // Use native biometric (Face ID / Touch ID) directly on device
               try {
-                const { createBiometricSession, checkBiometricSession, cancelBiometricSession } = await import('./utils/qr-verify')
+                const { verifyBiometric, isBiometricEnrolled } = await import('./utils/native-biometric')
                 
-                const session = await createBiometricSession(wallet.publicKey.toBase58(), 'authenticate')
-                if (!session) {
-                  console.log('[Biometric] Failed to create session')
+                // Check if biometric is enrolled LOCALLY (WebAuthn credential in localStorage)
+                if (!isBiometricEnrolled(wallet.publicKey.toBase58())) {
+                  // CRITICAL SECURITY: Biometric is ENABLED on server but no local credential!
+                  // This could mean: cleared browser data, different device, or tampering
+                  // We MUST NOT skip - require re-enrollment or block transaction
+                  console.error('[Biometric] SECURITY BLOCK: Enabled on server but no local credential!')
+                  setTxVerificationModal(prev => ({
+                    ...prev,
+                    error: 'Biometric not set up on this device. Please re-enroll Face ID/Touch ID in Security settings.',
+                    currentLayer: null
+                  }))
                   verified = false
                 } else {
-                  console.log('[Biometric] Session created, showing QR code:', session.sessionId)
+                  console.log('[Biometric] Prompting for Face ID / Touch ID...')
                   
-                  // Update modal to show QR code
-                  setTxVerificationModal(prev => ({
-                    ...prev,
-                    biometricQrData: session.qrData,
-                    biometricSessionId: session.sessionId
-                  }))
+                  const result = await verifyBiometric(wallet.publicKey.toBase58())
+                  console.log('[Biometric] Result:', result)
                   
-                  // Poll for verification (max 60 seconds)
-                  let attempts = 0
-                  const maxAttempts = 30
-                  
-                  while (attempts < maxAttempts) {
-                    await new Promise(r => setTimeout(r, 2000))
-                    const status = await checkBiometricSession(session.sessionId)
-                    console.log('[Biometric] Poll status:', status.status)
-                    
-                    if (status.status === 'verified') {
-                      verified = true
-                      break
-                    } else if (status.status === 'failed' || status.status === 'expired') {
-                      verified = false
-                      break
-                    }
-                    attempts++
-                  }
-                  
-                  // Clear QR code
-                  setTxVerificationModal(prev => ({
-                    ...prev,
-                    biometricQrData: undefined,
-                    biometricSessionId: undefined
-                  }))
-                  
-                  if (!verified && attempts >= maxAttempts) {
-                    await cancelBiometricSession(session.sessionId)
-                    console.log('[Biometric] Timed out')
+                  verified = result.success
+                  if (!verified) {
+                    console.log('[Biometric] Verification failed:', result.error)
                   }
                 }
               } catch (e: any) {
@@ -3588,6 +3796,67 @@ function IndexPopup() {
     try {
       console.log('[handleTransfer] Starting transfer, activeWallet:', activeWallet)
       if (activeWallet === "master") {
+          // Check if Ghost Mode is enabled
+          if (ghostModeEnabled) {
+            // Ghost Transfer - Private/Anonymous transfer via Privacy Cash
+            setIsLoading(true)
+            setStatus("Preparing ghost transfer...")
+            setGhostTransferProgress({ step: 'checking', message: 'Initializing...' })
+            
+            const txStartTime = Date.now()
+            const isUsdc = selectedToken?.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+            const amountInBaseUnits = isUsdc 
+              ? Math.round(parseFloat(amount) * 1_000_000) // USDC: 6 decimals
+              : Math.round(parseFloat(amount) * 1e9) // SOL: 9 decimals (lamports)
+            
+            try {
+              const result = await executeGhostTransfer({
+                fromWallet: wallet,
+                toAddress: recipient,
+                amount: amountInBaseUnits,
+                isUsdc,
+                onProgress: (step, message) => {
+                  console.log('[GhostTransfer] Progress:', step, message)
+                  setGhostTransferProgress({ step, message })
+                  setStatus(message)
+                }
+              })
+              
+              if (result.success) {
+                const txEndTime = Date.now()
+                setLastTxTime((txEndTime - txStartTime) / 1000)
+                
+                // Add recipient to recent addresses
+                const savedRecipient = addressBook.find(a => a.address === recipient)
+                const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
+                const newRecentAddress: SavedAddress = {
+                  address: recipient,
+                  label: savedRecipient?.label || '',
+                  lastUsed: Date.now()
+                }
+                if (existingIndex >= 0) {
+                  setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
+                } else {
+                  setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
+                }
+                
+                setLastTxSignature(result.signature || null)
+                setSendStep("success")
+                setStatus("")
+                setGhostModeEnabled(false) // Reset for next transfer
+              } else {
+                throw new Error(result.error || "Ghost transfer failed")
+              }
+            } catch (ghostError: any) {
+              console.error('[GhostTransfer] Error:', ghostError)
+              setStatus("Ghost transfer failed: " + ghostError.message)
+            } finally {
+              setIsLoading(false)
+              setGhostTransferProgress(null)
+            }
+            return
+          }
+          
           // Master wallet - simple send (no security layers)
           setIsLoading(true)
           setStatus("Sending...")
@@ -3719,6 +3988,223 @@ function IndexPopup() {
     return <UnlockScreen onUnlock={handleUnlock} />
   }
 
+  // Show desktop-only message if NOT on a mobile device
+  if (!isMobileDevice) {
+    return (
+      <div className="app-container" style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '24px',
+        textAlign: 'center',
+        background: '#121216',
+        minHeight: '100vh'
+      }}>
+        {/* CSS Keyframes for orbit animation */}
+        <style>
+          {`
+            @keyframes desktopOrbitRotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+            @keyframes desktopOrbitRotateReverse { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+            @keyframes desktopCounterRotate { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+            @keyframes desktopCounterRotateReverse { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+          `}
+        </style>
+        
+        {/* Spacer */}
+        <div style={{ flex: 1 }} />
+        
+        {/* Animated Logo with orbits */}
+        <div style={{ 
+          position: 'relative', 
+          width: 200, 
+          height: 200, 
+          marginBottom: 40,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center'
+        }}>
+          {/* Logo */}
+          <div style={{
+            width: 80,
+            height: 80,
+            borderRadius: 20,
+            background: 'rgba(255, 255, 255, 0.05)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
+            zIndex: 2
+          }}>
+            <img 
+              src="/assets/arguslogo.png"
+              alt="ARGUS"
+              style={{ width: 48, height: 48, objectFit: 'contain' }}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+          </div>
+          
+          {/* Inner orbit ring */}
+          <div style={{
+            position: 'absolute',
+            width: 130,
+            height: 130,
+            borderRadius: '50%',
+            border: '1px solid rgba(255, 255, 255, 0.08)'
+          }} />
+          
+          {/* Outer orbit ring */}
+          <div style={{
+            position: 'absolute',
+            width: 190,
+            height: 190,
+            borderRadius: '50%',
+            border: '1px solid rgba(255, 255, 255, 0.05)'
+          }} />
+          
+          {/* Inner rotating orbit with dots */}
+          <div style={{ 
+            position: 'absolute', 
+            width: 130, 
+            height: 130, 
+            borderRadius: '50%', 
+            animation: 'desktopOrbitRotate 20s linear infinite'
+          }}>
+            {[0, 120, 240].map((angle, i) => {
+              const colors = ['#8b5cf6', '#3b82f6', '#10b981'];
+              const rad = (angle * Math.PI) / 180;
+              const x = 65 + 65 * Math.sin(rad);
+              const y = 65 - 65 * Math.cos(rad);
+              return (
+                <div key={i} style={{
+                  position: 'absolute',
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: colors[i],
+                  left: x - 4,
+                  top: y - 4,
+                  boxShadow: `0 0 10px ${colors[i]}`,
+                  animation: 'desktopCounterRotate 20s linear infinite'
+                }} />
+              );
+            })}
+          </div>
+          
+          {/* Outer rotating orbit with dots (reverse) */}
+          <div style={{ 
+            position: 'absolute', 
+            width: 190, 
+            height: 190, 
+            borderRadius: '50%', 
+            animation: 'desktopOrbitRotateReverse 30s linear infinite'
+          }}>
+            {[45, 135, 225, 315].map((angle, i) => {
+              const colors = ['#f59e0b', '#ec4899', '#06b6d4', '#6366f1'];
+              const rad = (angle * Math.PI) / 180;
+              const x = 95 + 95 * Math.sin(rad);
+              const y = 95 - 95 * Math.cos(rad);
+              return (
+                <div key={i} style={{
+                  position: 'absolute',
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: colors[i],
+                  left: x - 3,
+                  top: y - 3,
+                  boxShadow: `0 0 8px ${colors[i]}`,
+                  opacity: 0.7,
+                  animation: 'desktopCounterRotateReverse 30s linear infinite'
+                }} />
+              );
+            })}
+          </div>
+        </div>
+        
+        <h1 style={{ 
+          fontSize: 28, 
+          fontWeight: 700, 
+          color: '#fff', 
+          marginBottom: 16, 
+          marginTop: 0
+        }}>
+          Mobile Only
+        </h1>
+        
+        <p style={{ 
+          fontSize: 15, 
+          color: 'rgba(255, 255, 255, 0.5)', 
+          marginBottom: 32, 
+          marginTop: 0,
+          lineHeight: 1.7, 
+          maxWidth: 360,
+          padding: '0 20px'
+        }}>
+          ARGUS Mobile is designed exclusively for smartphones and tablets. 
+          For desktop and laptop use, please install our browser extension.
+        </p>
+        
+        {/* Extension Download Button */}
+        <a
+          href="https://argus.foundation"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            padding: '16px 32px',
+            background: '#fff',
+            border: 'none',
+            borderRadius: 14,
+            color: '#000',
+            fontSize: 15,
+            fontWeight: 600,
+            textDecoration: 'none',
+            cursor: 'pointer',
+            marginBottom: 16
+          }}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          Download Extension
+        </a>
+        
+        <p style={{ 
+          fontSize: 12, 
+          color: 'rgba(255, 255, 255, 0.3)', 
+          marginTop: 8
+        }}>
+          Available for Chrome, Brave & Edge
+        </p>
+        
+        {/* Spacer */}
+        <div style={{ flex: 1.3 }} />
+        
+        {/* Footer */}
+        <div style={{ 
+          fontSize: 11, 
+          color: 'rgba(255, 255, 255, 0.25)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6
+        }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+          Secured by ARGUS Protocol
+        </div>
+      </div>
+    );
+  }
+
   // Wait for storage to be fully loaded before showing anything
   // We consider storage "loaded" once the hook has run (value will be undefined for new users, but that's OK)
   // The hook now immediately reads from localStorage, so undefined means "no wallet" not "loading"
@@ -3766,7 +4252,7 @@ function IndexPopup() {
               </h1>
             </div>
             <div style={{ position: 'relative', width: 200, height: 200, margin: '8px 0 20px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <img src={chrome.runtime.getURL("assets/arguslogo.png")} alt="ARGUS" style={{ width: 75, height: 75, borderRadius: 18, objectFit: 'contain', zIndex: 10, position: 'relative', filter: txVerificationModal.currentLayer === 'done' ? 'drop-shadow(0 0 20px rgba(16, 185, 129, 0.5))' : 'none', animation: txVerificationModal.currentLayer === 'done' ? 'txSuccessPulse 2s ease-in-out infinite' : 'none' }} />
+              <img src={getAssetUrl("assets/arguslogo.png")} alt="ARGUS" style={{ width: 75, height: 75, borderRadius: 18, objectFit: 'contain', zIndex: 10, position: 'relative', filter: txVerificationModal.currentLayer === 'done' ? 'drop-shadow(0 0 20px rgba(16, 185, 129, 0.5))' : 'none', animation: txVerificationModal.currentLayer === 'done' ? 'txSuccessPulse 2s ease-in-out infinite' : 'none' }} />
               <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
               <div style={{ position: 'absolute', width: 190, height: 190, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
               <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', animation: 'txOrbitRotate 30s linear infinite' }}>
@@ -3796,7 +4282,7 @@ function IndexPopup() {
                 {txVerificationModal.currentLayer === 'bluetooth' && (txVerificationModal.pendingUserAction ? 'Tap to connect Bluetooth' : 'Connecting Bluetooth...')}
                 {txVerificationModal.currentLayer === 'usb' && (txVerificationModal.pendingUserAction ? 'Tap to verify USB key' : 'Reading USB key...')}
                 {txVerificationModal.currentLayer === 'wifi' && 'Verifying 2FA Mobile...'}
-                {txVerificationModal.currentLayer === 'biometric' && (txVerificationModal.biometricQrData ? 'Scan QR code with your phone' : 'Preparing biometric...')}
+                {txVerificationModal.currentLayer === 'biometric' && 'Verifying Face ID...'}
                 {txVerificationModal.currentLayer === 'proposal' && 'Creating proposal (1/3)...'}
                 {txVerificationModal.currentLayer === 'approval' && 'Awaiting approval (2/3)...'}
                 {txVerificationModal.currentLayer === 'execute' && 'Executing transaction (3/3)...'}
@@ -3898,6 +4384,35 @@ function IndexPopup() {
             </div>
           </div>
         </div>
+        
+        {/* Voice Enrollment Modal - MUST be inside txVerificationModal return block */}
+        <VoiceEnrollmentModal
+          show={voiceEnrollmentModal.show}
+          mode={voiceEnrollmentModal.mode}
+          walletAddress={voiceEnrollmentModal.walletAddress}
+          enrolledFingerprint={voiceEnrollmentModal.enrolledFingerprint}
+          onPasswordFallback={voiceEnrollmentModal.onPasswordFallback}
+          onComplete={async (result) => {
+            setVoiceEnrollmentModal(prev => ({ ...prev, show: false }))
+            
+            // Handle verify-for-tx mode - resolve the pending promise for transaction security verification
+            if (voiceEnrollmentModal.mode === 'verify-for-tx') {
+              if (pendingVoiceVerificationResolve.current) {
+                pendingVoiceVerificationResolve.current({ success: result.success })
+                pendingVoiceVerificationResolve.current = null
+              }
+              return
+            }
+          }}
+          onClose={() => {
+            setVoiceEnrollmentModal(prev => ({ ...prev, show: false }))
+            // If we're in verify-for-tx mode and user closes, resolve with failure
+            if (voiceEnrollmentModal.mode === 'verify-for-tx' && pendingVoiceVerificationResolve.current) {
+              pendingVoiceVerificationResolve.current({ success: false })
+              pendingVoiceVerificationResolve.current = null
+            }
+          }}
+        />
       </>
     )
   }
@@ -4087,6 +4602,27 @@ function IndexPopup() {
           setWalletAccounts([newAccount]);
           setWallet(keypair);
           setMnemonic(onboardingGeneratedMnemonic);
+          
+          // Register user and set password on server - CRITICAL for database sync
+          console.log('[Onboarding] Registering user and password on server...');
+          console.log('[Onboarding] Public key:', keypair.publicKey.toBase58());
+          console.log('[Onboarding] Password length:', onboardingPassword?.length || 0);
+          
+          try {
+            const regResult = await registerUser(keypair.publicKey.toBase58());
+            console.log('[Onboarding] registerUser result:', regResult);
+            
+            if (onboardingPassword) {
+              const pwResult = await setServerPassword(keypair.publicKey.toBase58(), onboardingPassword);
+              console.log('[Onboarding] setServerPassword result:', pwResult);
+            }
+            console.log('[Onboarding] Server registration complete!');
+          } catch (serverErr: any) {
+            console.error('[Onboarding] Server registration failed:', serverErr);
+            console.error('[Onboarding] Error details:', serverErr.message);
+            // Show error to user but don't block - they can still use the wallet locally
+            setStatus('Warning: Could not sync to server. Your wallet works locally.');
+          }
           
           console.log('[Onboarding] Wallet creation complete!');
           
@@ -4558,10 +5094,6 @@ function IndexPopup() {
 
             <button
               onClick={handleCreateContinue}
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                if (onboardingSeedSaved) handleCreateContinue();
-              }}
               disabled={!onboardingSeedSaved}
               style={{
                 width: '100%',
@@ -4771,21 +5303,9 @@ function IndexPopup() {
             <div style={{ flex: 1 }} />
 
             <button
-              onClick={() => {
+              onClick={async () => {
                 console.log('[Verify] Complete Setup clicked');
-                handleCreateContinue();
-              }}
-              onTouchStart={() => {
-                console.log('[Verify] Complete Setup touch start');
-              }}
-              onTouchEnd={(e) => {
-                console.log('[Verify] Complete Setup touch end');
-                e.preventDefault();
-                e.stopPropagation();
-                if (firstWordCorrect === true && lastWordCorrect === true) {
-                  console.log('[Verify] Calling handleCreateContinue...');
-                  handleCreateContinue();
-                }
+                await handleCreateContinue();
               }}
               disabled={!(firstWordCorrect === true && lastWordCorrect === true)}
               style={{
@@ -4820,7 +5340,7 @@ function IndexPopup() {
           color: 'rgba(255, 255, 255, 0.3)', 
           fontSize: 12
         }}>
-          v1.2.3 Mobile
+          v1.0.2 Mobile Beta
         </div>
 
         {/* Import Wallet Modal (for Import Existing Wallet button) */}
@@ -4938,63 +5458,88 @@ function IndexPopup() {
 
                 {addWalletView === 'import-seed' && (
                   <div>
-                    <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: 14, marginBottom: 16, lineHeight: 1.5 }}>
-                      Enter your 12 or 24 word seed phrase, separated by spaces.
-                    </p>
-                    <textarea
-                      placeholder="Enter seed phrase..."
-                      value={importInput}
-                      onChange={(e) => setImportInput(e.target.value)}
-                      style={{
-                        width: '100%', height: 100, padding: '14px 16px',
-                        background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
-                        borderRadius: 12, color: '#fff', fontSize: 14, marginBottom: 12,
-                        outline: 'none', resize: 'none', fontFamily: 'monospace'
-                      }}
-                    />
-                    {status && <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 12 }}>{status}</div>}
-                    <button
-                      onClick={async () => {
-                        setIsAddingWallet(true);
-                        setStatus('');
-                        try {
-                          const bip39 = await import('bip39');
-                          const words = importInput.trim().split(/\s+/);
-                          if (words.length !== 12 && words.length !== 24) {
-                            throw new Error('Seed phrase must be 12 or 24 words');
-                          }
-                          if (!bip39.validateMnemonic(importInput.trim())) {
-                            throw new Error('Invalid seed phrase');
-                          }
-                          const seed = await bip39.mnemonicToSeed(importInput.trim());
-                          const keypair = Keypair.fromSeed(seed.slice(0, 32));
-                          
-                          const newAccount: WalletAccount = {
-                            index: 0,
-                            name: 'Account 1',
-                            publicKey: keypair.publicKey.toBase58(),
-                            secretKey: bs58.encode(keypair.secretKey)
-                          };
-                          
-                          localStorage.setItem('geovault_mnemonic', JSON.stringify(importInput.trim()));
-                          setStoredSecret(newAccount.secretKey);
-                          setStoredAccounts([newAccount]);
-                          setWalletAccounts([newAccount]);
-                          setWallet(keypair);
-                          
-                          setShowAddWalletModal(false);
-                          setImportInput('');
-                          setView('main');
-                        } catch (err: any) {
-                          setStatus(err.message || 'Failed to import wallet');
-                        } finally {
-                          setIsAddingWallet(false);
-                        }
-                      }}
-                      disabled={isAddingWallet || !importInput.trim()}
-                      style={{
-                        width: '100%', padding: '16px',
-                        background: (isAddingWallet || !importInput.trim()) ? 'rgba(255, 255, 255, 0.1)' : '#fff',
+                    {!importVaultDetected.detected ? (
+                      <>
+                        <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: 14, marginBottom: 16, lineHeight: 1.5 }}>
+                          Enter your 12 or 24 word seed phrase, separated by spaces.
+                        </p>
+                        <textarea
+                          placeholder="Enter seed phrase..."
+                          value={importInput}
+                          onChange={(e) => setImportInput(e.target.value)}
+                          style={{
+                            width: '100%', height: 100, padding: '14px 16px',
+                            background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: 12, color: '#fff', fontSize: 14, marginBottom: 12,
+                            outline: 'none', resize: 'none', fontFamily: 'monospace'
+                          }}
+                        />
+                        {status && <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 12 }}>{status}</div>}
+                        <button
+                          onClick={async () => {
+                            setIsAddingWallet(true);
+                            setStatus('');
+                            try {
+                              const bip39 = await import('bip39');
+                              const words = importInput.trim().split(/\s+/);
+                              if (words.length !== 12 && words.length !== 24) {
+                                throw new Error('Seed phrase must be 12 or 24 words');
+                              }
+                              if (!bip39.validateMnemonic(importInput.trim())) {
+                                throw new Error('Invalid seed phrase');
+                              }
+                              const seed = await bip39.mnemonicToSeed(importInput.trim());
+                              const keypair = Keypair.fromSeed(seed.slice(0, 32));
+                              const publicKey = keypair.publicKey.toBase58();
+                              
+                              // Check if this wallet has an existing vault
+                              console.log('[Onboarding Import Seed] Checking if wallet has vault:', publicKey);
+                              const vaultData = await checkVaultExists(publicKey);
+                              console.log('[Onboarding Import Seed] Vault check result:', vaultData);
+                              
+                              if (vaultData && (vaultData.exists || vaultData.multisigPda)) {
+                                // Vault detected - show password input
+                                console.log('[Onboarding Import Seed] Vault detected, showing password input');
+                                setImportVaultDetected({
+                                  detected: true,
+                                  publicKey,
+                                  keypair,
+                                  walletName: 'Account 1'
+                                });
+                                // Store mnemonic for after password verification
+                                localStorage.setItem('geovault_mnemonic_temp', JSON.stringify(importInput.trim()));
+                                setIsAddingWallet(false);
+                                return;
+                              }
+                              
+                              // No vault - import directly
+                              console.log('[Onboarding Import Seed] No vault found, importing directly');
+                              const newAccount: WalletAccount = {
+                                index: 0,
+                                name: 'Account 1',
+                                publicKey,
+                                secretKey: bs58.encode(keypair.secretKey)
+                              };
+                              
+                              localStorage.setItem('geovault_mnemonic', JSON.stringify(importInput.trim()));
+                              setStoredSecret(newAccount.secretKey);
+                              setStoredAccounts([newAccount]);
+                              setWalletAccounts([newAccount]);
+                              setWallet(keypair);
+                              
+                              setShowAddWalletModal(false);
+                              setImportInput('');
+                              setView('main');
+                            } catch (err: any) {
+                              setStatus(err.message || 'Failed to import wallet');
+                            } finally {
+                              setIsAddingWallet(false);
+                            }
+                          }}
+                          disabled={isAddingWallet || !importInput.trim()}
+                          style={{
+                            width: '100%', padding: '16px',
+                            background: (isAddingWallet || !importInput.trim()) ? 'rgba(255, 255, 255, 0.1)' : '#fff',
                         border: 'none', borderRadius: 14,
                         color: (isAddingWallet || !importInput.trim()) ? 'rgba(255, 255, 255, 0.3)' : '#000',
                         fontSize: 16, fontWeight: 600,
@@ -5003,67 +5548,350 @@ function IndexPopup() {
                     >
                       {isAddingWallet ? 'Importing...' : 'Import Wallet'}
                     </button>
+                      </>
+                    ) : (
+                      /* Vault Password Required UI for Seed Import in Onboarding */
+                      <>
+                        <div style={{ 
+                          background: 'rgba(168, 85, 247, 0.1)', 
+                          border: '1px solid rgba(168, 85, 247, 0.3)',
+                          borderRadius: 12, 
+                          padding: 16, 
+                          marginBottom: 16 
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
+                              <circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>
+                            </svg>
+                            <span style={{ fontSize: 14, fontWeight: 600, color: '#a855f7' }}>Vault Detected</span>
+                          </div>
+                          <p style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', margin: 0 }}>
+                            This wallet has an existing ARGUS Vault. Enter your vault password to continue.
+                          </p>
+                        </div>
+                        
+                        <input
+                          type="password"
+                          value={importVaultPassword}
+                          onChange={(e) => setImportVaultPassword(e.target.value)}
+                          placeholder="Enter vault password"
+                          style={{
+                            width: '100%', padding: '14px 16px',
+                            background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: 12, color: '#fff', fontSize: 14, marginBottom: 12,
+                            outline: 'none', boxSizing: 'border-box'
+                          }}
+                        />
+                        
+                        {importVaultError && (
+                          <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 12 }}>{importVaultError}</div>
+                        )}
+                        
+                        <button
+                          onClick={async () => {
+                            if (!importVaultDetected.keypair || !importVaultPassword.trim()) return;
+                            setIsVerifyingImportPassword(true);
+                            setImportVaultError('');
+                            
+                            try {
+                              const verifyResult = await verifyServerPassword(importVaultDetected.publicKey, importVaultPassword);
+                              
+                              if (verifyResult.success) {
+                                // Password correct - complete import
+                                const newAccount: WalletAccount = {
+                                  index: 0,
+                                  name: importVaultDetected.walletName,
+                                  publicKey: importVaultDetected.publicKey,
+                                  secretKey: bs58.encode(importVaultDetected.keypair!.secretKey)
+                                };
+                                
+                                // Move temp mnemonic to permanent storage
+                                const tempMnemonic = localStorage.getItem('geovault_mnemonic_temp');
+                                if (tempMnemonic) {
+                                  localStorage.setItem('geovault_mnemonic', tempMnemonic);
+                                  localStorage.removeItem('geovault_mnemonic_temp');
+                                }
+                                
+                                // Store the password hash for unlock screen
+                                try {
+                                  if (crypto.subtle) {
+                                    const encoder = new TextEncoder();
+                                    const data = encoder.encode(importVaultPassword);
+                                    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+                                    const hashArray = Array.from(new Uint8Array(hashBuffer));
+                                    const passwordHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+                                    localStorage.setItem('geovault_password_hash', passwordHash);
+                                  } else {
+                                    localStorage.setItem('geovault_password_hash', btoa(importVaultPassword));
+                                  }
+                                } catch (e) {
+                                  localStorage.setItem('geovault_password_hash', btoa(importVaultPassword));
+                                }
+                                
+                                localStorage.setItem('geovault_wallet_unlocked', 'true');
+                                localStorage.setItem('geovault_publicKey', importVaultDetected.publicKey);
+                                
+                                setStoredSecret(newAccount.secretKey);
+                                setStoredAccounts([newAccount]);
+                                setWalletAccounts([newAccount]);
+                                setWallet(importVaultDetected.keypair!);
+                                
+                                // Reset state
+                                setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' });
+                                setImportVaultPassword('');
+                                setShowAddWalletModal(false);
+                                setImportInput('');
+                                setView('main');
+                              } else {
+                                setImportVaultError('Incorrect password');
+                              }
+                            } catch (err: any) {
+                              setImportVaultError(err.message || 'Failed to verify password');
+                            } finally {
+                              setIsVerifyingImportPassword(false);
+                            }
+                          }}
+                          disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
+                          style={{
+                            width: '100%', padding: '16px',
+                            background: (isVerifyingImportPassword || !importVaultPassword.trim()) ? 'rgba(255, 255, 255, 0.1)' : '#a855f7',
+                            border: 'none', borderRadius: 14,
+                            color: '#fff', fontSize: 16, fontWeight: 600,
+                            cursor: (isVerifyingImportPassword || !importVaultPassword.trim()) ? 'not-allowed' : 'pointer',
+                            marginBottom: 12
+                          }}
+                        >
+                          {isVerifyingImportPassword ? 'Verifying...' : 'Import Vault'}
+                        </button>
+                        
+                        <button
+                          onClick={() => {
+                            setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' });
+                            setImportVaultPassword('');
+                            setImportVaultError('');
+                            localStorage.removeItem('geovault_mnemonic_temp');
+                          }}
+                          style={{
+                            width: '100%', padding: '12px',
+                            background: 'transparent', border: '1px solid rgba(255, 255, 255, 0.1)',
+                            borderRadius: 12, color: 'rgba(255, 255, 255, 0.5)', fontSize: 13,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          ← Back
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
 
                 {addWalletView === 'import-pk' && (
                   <div>
-                    <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: 14, marginBottom: 16, lineHeight: 1.5 }}>
-                      Enter your Base58 encoded private key.
-                    </p>
-                    <textarea
-                      placeholder="Enter private key..."
-                      value={importInput}
-                      onChange={(e) => setImportInput(e.target.value)}
-                      style={{
-                        width: '100%', height: 100, padding: '14px 16px',
-                        background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
-                        borderRadius: 12, color: '#fff', fontSize: 14, marginBottom: 12,
-                        outline: 'none', resize: 'none', fontFamily: 'monospace'
-                      }}
-                    />
-                    {status && <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 12 }}>{status}</div>}
-                    <button
-                      onClick={async () => {
-                        setIsAddingWallet(true);
-                        setStatus('');
-                        try {
-                          const decoded = bs58.decode(importInput.trim());
-                          const keypair = Keypair.fromSecretKey(decoded);
-                          
-                          const newAccount: WalletAccount = {
-                            index: 0,
-                            name: 'Account 1',
-                            publicKey: keypair.publicKey.toBase58(),
-                            secretKey: bs58.encode(keypair.secretKey)
-                          };
-                          
-                          setStoredSecret(newAccount.secretKey);
-                          setStoredAccounts([newAccount]);
-                          setWalletAccounts([newAccount]);
-                          setWallet(keypair);
-                          
-                          setShowAddWalletModal(false);
-                          setImportInput('');
-                          setView('main');
-                        } catch (err: any) {
-                          setStatus(err.message || 'Invalid private key');
-                        } finally {
-                          setIsAddingWallet(false);
-                        }
-                      }}
-                      disabled={isAddingWallet || !importInput.trim()}
-                      style={{
-                        width: '100%', padding: '16px',
-                        background: (isAddingWallet || !importInput.trim()) ? 'rgba(255, 255, 255, 0.1)' : '#fff',
-                        border: 'none', borderRadius: 14,
-                        color: (isAddingWallet || !importInput.trim()) ? 'rgba(255, 255, 255, 0.3)' : '#000',
-                        fontSize: 16, fontWeight: 600,
-                        cursor: (isAddingWallet || !importInput.trim()) ? 'not-allowed' : 'pointer'
-                      }}
-                    >
-                      {isAddingWallet ? 'Importing...' : 'Import Wallet'}
-                    </button>
+                    {!importVaultDetected.detected ? (
+                      <>
+                        <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: 14, marginBottom: 16, lineHeight: 1.5 }}>
+                          Enter your Base58 encoded private key.
+                        </p>
+                        <textarea
+                          placeholder="Enter private key..."
+                          value={importInput}
+                          onChange={(e) => setImportInput(e.target.value)}
+                          style={{
+                            width: '100%', height: 100, padding: '14px 16px',
+                            background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: 12, color: '#fff', fontSize: 14, marginBottom: 12,
+                            outline: 'none', resize: 'none', fontFamily: 'monospace'
+                          }}
+                        />
+                        {status && <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 12 }}>{status}</div>}
+                        <button
+                          onClick={async () => {
+                            setIsAddingWallet(true);
+                            setStatus('');
+                            try {
+                              const decoded = bs58.decode(importInput.trim());
+                              const keypair = Keypair.fromSecretKey(decoded);
+                              const publicKey = keypair.publicKey.toBase58();
+                              
+                              // Check if this wallet has an existing vault
+                              console.log('[Onboarding Import PK] Checking if wallet has vault:', publicKey);
+                              const vaultData = await checkVaultExists(publicKey);
+                              console.log('[Onboarding Import PK] Vault check result:', vaultData);
+                              
+                              if (vaultData && (vaultData.exists || vaultData.multisigPda)) {
+                                // Vault detected - show password input
+                                console.log('[Onboarding Import PK] Vault detected, showing password input');
+                                setImportVaultDetected({
+                                  detected: true,
+                                  publicKey,
+                                  keypair,
+                                  walletName: 'Account 1'
+                                });
+                                setIsAddingWallet(false);
+                                return;
+                              }
+                              
+                              // No vault - import directly
+                              console.log('[Onboarding Import PK] No vault found, importing directly');
+                              const newAccount: WalletAccount = {
+                                index: 0,
+                                name: 'Account 1',
+                                publicKey,
+                                secretKey: bs58.encode(keypair.secretKey)
+                              };
+                              
+                              setStoredSecret(newAccount.secretKey);
+                              setStoredAccounts([newAccount]);
+                              setWalletAccounts([newAccount]);
+                              setWallet(keypair);
+                              
+                              setShowAddWalletModal(false);
+                              setImportInput('');
+                              setView('main');
+                            } catch (err: any) {
+                              setStatus(err.message || 'Invalid private key');
+                            } finally {
+                              setIsAddingWallet(false);
+                            }
+                          }}
+                          disabled={isAddingWallet || !importInput.trim()}
+                          style={{
+                            width: '100%', padding: '16px',
+                            background: (isAddingWallet || !importInput.trim()) ? 'rgba(255, 255, 255, 0.1)' : '#fff',
+                            border: 'none', borderRadius: 14,
+                            color: (isAddingWallet || !importInput.trim()) ? 'rgba(255, 255, 255, 0.3)' : '#000',
+                            fontSize: 16, fontWeight: 600,
+                            cursor: (isAddingWallet || !importInput.trim()) ? 'not-allowed' : 'pointer'
+                          }}
+                        >
+                          {isAddingWallet ? 'Importing...' : 'Import Wallet'}
+                        </button>
+                      </>
+                    ) : (
+                      /* Vault Password Required UI for Private Key Import in Onboarding */
+                      <>
+                        <div style={{ 
+                          background: 'rgba(168, 85, 247, 0.1)', 
+                          border: '1px solid rgba(168, 85, 247, 0.3)',
+                          borderRadius: 12, 
+                          padding: 16, 
+                          marginBottom: 16 
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2">
+                              <circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>
+                            </svg>
+                            <span style={{ fontSize: 14, fontWeight: 600, color: '#a855f7' }}>Vault Detected</span>
+                          </div>
+                          <p style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.6)', margin: 0 }}>
+                            This wallet has an existing ARGUS Vault. Enter your vault password to continue.
+                          </p>
+                        </div>
+                        
+                        <input
+                          type="password"
+                          value={importVaultPassword}
+                          onChange={(e) => setImportVaultPassword(e.target.value)}
+                          placeholder="Enter vault password"
+                          style={{
+                            width: '100%', padding: '14px 16px',
+                            background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: 12, color: '#fff', fontSize: 14, marginBottom: 12,
+                            outline: 'none', boxSizing: 'border-box'
+                          }}
+                        />
+                        
+                        {importVaultError && (
+                          <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 12 }}>{importVaultError}</div>
+                        )}
+                        
+                        <button
+                          onClick={async () => {
+                            if (!importVaultDetected.keypair || !importVaultPassword.trim()) return;
+                            setIsVerifyingImportPassword(true);
+                            setImportVaultError('');
+                            
+                            try {
+                              const verifyResult = await verifyServerPassword(importVaultDetected.publicKey, importVaultPassword);
+                              
+                              if (verifyResult.success) {
+                                // Password correct - complete import
+                                const newAccount: WalletAccount = {
+                                  index: 0,
+                                  name: importVaultDetected.walletName,
+                                  publicKey: importVaultDetected.publicKey,
+                                  secretKey: bs58.encode(importVaultDetected.keypair!.secretKey)
+                                };
+                                
+                                // Store the password hash for unlock screen
+                                try {
+                                  if (crypto.subtle) {
+                                    const encoder = new TextEncoder();
+                                    const data = encoder.encode(importVaultPassword);
+                                    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+                                    const hashArray = Array.from(new Uint8Array(hashBuffer));
+                                    const passwordHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+                                    localStorage.setItem('geovault_password_hash', passwordHash);
+                                  } else {
+                                    localStorage.setItem('geovault_password_hash', btoa(importVaultPassword));
+                                  }
+                                } catch (e) {
+                                  localStorage.setItem('geovault_password_hash', btoa(importVaultPassword));
+                                }
+                                
+                                localStorage.setItem('geovault_wallet_unlocked', 'true');
+                                localStorage.setItem('geovault_publicKey', importVaultDetected.publicKey);
+                                
+                                setStoredSecret(newAccount.secretKey);
+                                setStoredAccounts([newAccount]);
+                                setWalletAccounts([newAccount]);
+                                setWallet(importVaultDetected.keypair!);
+                                
+                                // Reset state
+                                setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' });
+                                setImportVaultPassword('');
+                                setShowAddWalletModal(false);
+                                setImportInput('');
+                                setView('main');
+                              } else {
+                                setImportVaultError('Incorrect password');
+                              }
+                            } catch (err: any) {
+                              setImportVaultError(err.message || 'Failed to verify password');
+                            } finally {
+                              setIsVerifyingImportPassword(false);
+                            }
+                          }}
+                          disabled={isVerifyingImportPassword || !importVaultPassword.trim()}
+                          style={{
+                            width: '100%', padding: '16px',
+                            background: (isVerifyingImportPassword || !importVaultPassword.trim()) ? 'rgba(255, 255, 255, 0.1)' : '#a855f7',
+                            border: 'none', borderRadius: 14,
+                            color: '#fff', fontSize: 16, fontWeight: 600,
+                            cursor: (isVerifyingImportPassword || !importVaultPassword.trim()) ? 'not-allowed' : 'pointer',
+                            marginBottom: 12
+                          }}
+                        >
+                          {isVerifyingImportPassword ? 'Verifying...' : 'Import Vault'}
+                        </button>
+                        
+                        <button
+                          onClick={() => {
+                            setImportVaultDetected({ detected: false, publicKey: '', keypair: null, walletName: '' });
+                            setImportVaultPassword('');
+                            setImportVaultError('');
+                          }}
+                          style={{
+                            width: '100%', padding: '12px',
+                            background: 'transparent', border: '1px solid rgba(255, 255, 255, 0.1)',
+                            borderRadius: 12, color: 'rgba(255, 255, 255, 0.5)', fontSize: 13,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          ← Back
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -5150,45 +5978,49 @@ function IndexPopup() {
     
     const fetchSeedPhrase = async () => {
       try {
-        const response = await chrome.runtime.sendMessage({ type: "GET_MNEMONIC_FOR_DERIVATION" })
-        if (response && response.mnemonic) {
-          setSeedPhrase(response.mnemonic)
+        // PWA: Read mnemonic directly from localStorage instead of chrome.runtime.sendMessage
+        const storedMnemonic = getMnemonic()
+        if (storedMnemonic) {
+          setSeedPhrase(storedMnemonic)
           setShowSeedPhrase(true)
           setNoSeedStored(false)
-        } else if (response && response.error && response.error.includes("No seed phrase stored")) {
+        } else {
           setNoSeedStored(true)
           setShowLinkSeedModal(true)
-        } else {
-          setStatus("Unable to retrieve seed phrase")
         }
       } catch (e: any) {
-        if (e.message && e.message.includes("No seed phrase stored")) {
-          setNoSeedStored(true)
-          setShowLinkSeedModal(true)
-        } else {
-          setStatus("Error retrieving seed phrase")
-        }
+        setNoSeedStored(true)
+        setShowLinkSeedModal(true)
       }
     }
 
     const handleLinkSeedPhrase = async () => {
       setIsLinkingSeed(true)
       try {
-        const response = await chrome.runtime.sendMessage({
-          type: "LINK_SEED_PHRASE",
-          seedPhrase: linkSeedInput.trim(),
-          password: linkSeedPassword
-        })
+        // PWA: Validate and save mnemonic directly to localStorage
+        const bip39 = await import('bip39')
+        const trimmedSeed = linkSeedInput.trim()
         
-        if (response && response.success) {
-          setStatus("Seed phrase linked successfully!")
-          setShowLinkSeedModal(false)
-          setLinkSeedInput("")
-          setLinkSeedPassword("")
-          setNoSeedStored(false)
-        } else {
-          setStatus(response?.error || "Failed to link seed phrase")
+        if (!bip39.validateMnemonic(trimmedSeed)) {
+          setStatus("Invalid seed phrase")
+          return
         }
+        
+        // Verify password matches stored hash
+        const passwordValid = await verifyLocalPassword(linkSeedPassword)
+        if (!passwordValid) {
+          setStatus("Incorrect password")
+          return
+        }
+        
+        // Save mnemonic to localStorage
+        saveMnemonic(trimmedSeed)
+        
+        setStatus("Seed phrase linked successfully!")
+        setShowLinkSeedModal(false)
+        setLinkSeedInput("")
+        setLinkSeedPassword("")
+        setNoSeedStored(false)
       } catch (e: any) {
         setStatus(e.message || "Error linking seed phrase")
       } finally {
@@ -5506,7 +6338,7 @@ function IndexPopup() {
                   
                   {/* Center ARGUS Logo */}
                   <img 
-                    src={chrome.runtime.getURL("assets/arguslogo.png")} 
+                    src={getAssetUrl("assets/arguslogo.png")} 
                     alt="ARGUS" 
                     style={{
                       width: 75,
@@ -6326,7 +7158,7 @@ function IndexPopup() {
             color: 'rgba(255, 255, 255, 0.35)',
             fontWeight: 500
           }}>
-            v1.2.3
+            v1.0.2 Beta
           </div>
         </div>
 
@@ -6739,11 +7571,32 @@ function IndexPopup() {
                             if (currentPassword.length >= 6) {
                               setVerifyingCurrentPassword(true)
                               try {
-                                const response = await chrome.runtime.sendMessage({
-                                  type: "VERIFY_PASSWORD",
-                                  password: currentPassword
-                                })
-                                if (response.success) {
+                                // Verify password locally - same logic as UnlockScreen
+                                const storedHash = localStorage.getItem('geovault_password_hash');
+                                if (!storedHash) {
+                                  setCurrentPasswordShake(true)
+                                  setCurrentPassword("")
+                                  setTimeout(() => setCurrentPasswordShake(false), 500)
+                                  return
+                                }
+                                
+                                // Hash the input password
+                                let inputHash: string;
+                                try {
+                                  if (crypto.subtle) {
+                                    const encoder = new TextEncoder();
+                                    const data = encoder.encode(currentPassword);
+                                    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+                                    const hashArray = Array.from(new Uint8Array(hashBuffer));
+                                    inputHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+                                  } else {
+                                    inputHash = btoa(currentPassword);
+                                  }
+                                } catch {
+                                  inputHash = btoa(currentPassword);
+                                }
+                                
+                                if (storedHash === inputHash) {
                                   setCurrentPasswordVerified(true)
                                 } else {
                                   setCurrentPasswordShake(true)
@@ -6925,26 +7778,33 @@ function IndexPopup() {
                           setChangePasswordError("")
 
                           try {
-                            const response = await chrome.runtime.sendMessage({
-                              type: "CHANGE_PASSWORD",
-                              publicKey: genesisPublicKey,
-                              oldPassword: currentPassword,
-                              newPassword: newPassword
-                            })
-
-                            if (response.success) {
-                              setChangePasswordSuccess(true)
-                              setCurrentPassword("")
-                              setNewPassword("")
-                              setConfirmNewPassword("")
-                              // Auto-close after success
-                              setTimeout(() => {
-                                setShowChangePassword(false)
-                                setChangePasswordSuccess(false)
-                              }, 2500)
-                            } else {
-                              setChangePasswordError(response.error || "Failed to change password")
+                            // PWA: Verify old password locally and update hash
+                            const oldPasswordValid = await verifyLocalPassword(currentPassword)
+                            if (!oldPasswordValid) {
+                              setChangePasswordError("Current password is incorrect")
+                              setIsChangingPassword(false)
+                              return
                             }
+                            
+                            // Update password hash locally
+                            await savePasswordHash(newPassword)
+                            
+                            // Also update on server if possible
+                            try {
+                              await setServerPassword(genesisPublicKey, newPassword)
+                            } catch (e) {
+                              console.warn('[PWA] Failed to update server password:', e)
+                            }
+
+                            setChangePasswordSuccess(true)
+                            setCurrentPassword("")
+                            setNewPassword("")
+                            setConfirmNewPassword("")
+                            // Auto-close after success
+                            setTimeout(() => {
+                              setShowChangePassword(false)
+                              setChangePasswordSuccess(false)
+                            }, 2500)
                           } catch (error: any) {
                             setChangePasswordError(error.message || "An error occurred")
                           } finally {
@@ -7075,13 +7935,35 @@ function IndexPopup() {
                                 return
                               }
                               try {
-                                console.log('[Voice Setup] Verifying password...')
-                                const result = await chrome.runtime.sendMessage({ type: 'VERIFY_PASSWORD', password })
-                                console.log('[Voice Setup] Password verify result:', result)
-                                if (!result || !result.success) {
+                                console.log('[Voice Setup] Verifying password locally...')
+                                // Verify password locally - same logic as UnlockScreen
+                                const storedHash = localStorage.getItem('geovault_password_hash');
+                                if (!storedHash) {
+                                  setConfirmPasswordError('No password set')
+                                  return
+                                }
+                                
+                                // Hash the input password
+                                let inputHash: string;
+                                try {
+                                  if (crypto.subtle) {
+                                    const encoder = new TextEncoder();
+                                    const data = encoder.encode(password);
+                                    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+                                    const hashArray = Array.from(new Uint8Array(hashBuffer));
+                                    inputHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+                                  } else {
+                                    inputHash = btoa(password);
+                                  }
+                                } catch {
+                                  inputHash = btoa(password);
+                                }
+                                
+                                if (storedHash !== inputHash) {
                                   setConfirmPasswordError('Incorrect password')
                                   return
                                 }
+                                
                                 console.log('[Voice Setup] Password verified, opening voice recording window...')
                                 setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                                 
@@ -7089,21 +7971,16 @@ function IndexPopup() {
                                 const enrollResult = await startVoiceEnrollment(genesisPublicKey)
                                 
                                 if (enrollResult.success && enrollResult.fingerprint) {
-                                  // Save the voice fingerprint to server
+                                  // Save the voice fingerprint to server using API
                                   console.log('[Voice Setup] Saving fingerprint to server...')
-                                  const saveResult = await chrome.runtime.sendMessage({
-                                    type: 'SAVE_VOICE_FINGERPRINT',
-                                    fingerprint: enrollResult.fingerprint,
-                                    publicKey: genesisPublicKey
-                                  })
-                                  console.log('[Voice Setup] Save result:', saveResult)
-                                  
-                                  if (saveResult && saveResult.success) {
+                                  try {
+                                    await enrollVoiceFingerprint(genesisPublicKey, enrollResult.fingerprint)
                                     setVoiceUnlockEnabled(true)
                                     console.log('[Voice Setup] Voice enrollment complete!')
-                                  } else {
-                                    console.error('[Voice Setup] Failed to save fingerprint:', saveResult?.error)
-                                    alert('Failed to save voice fingerprint: ' + (saveResult?.error || 'Unknown error'))
+                                    setStatus('Voice unlock enabled!')
+                                  } catch (saveErr: any) {
+                                    console.error('[Voice Setup] Failed to save fingerprint:', saveErr)
+                                    alert('Failed to save voice fingerprint: ' + (saveErr.message || 'Unknown error'))
                                   }
                                 } else {
                                   console.error('[Voice Setup] Enrollment failed:', enrollResult.error)
@@ -7564,16 +8441,20 @@ function IndexPopup() {
                             return
                           }
                           try {
-                            const response = await chrome.runtime.sendMessage({
-                              type: "VERIFY_SERVER_PASSWORD",
-                              password: password,
-                              publicKey: genesisPublicKey
-                            })
-                            if (response.success) {
+                            // PWA: Verify password locally first, fall back to server
+                            const localValid = await verifyLocalPassword(password)
+                            if (localValid) {
                               setShowPrivateKey(true)
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                             } else {
-                              setConfirmPasswordError(t('incorrectPassword', lang))
+                              // Try server verification as fallback
+                              const serverResult = await verifyServerPassword(genesisPublicKey, password)
+                              if (serverResult.success) {
+                                setShowPrivateKey(true)
+                                setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                              } else {
+                                setConfirmPasswordError(t('incorrectPassword', lang))
+                              }
                             }
                           } catch (error) {
                             setConfirmPasswordError(t('incorrectPassword', lang))
@@ -7728,14 +8609,24 @@ function IndexPopup() {
                             return
                           }
                           try {
-                            const response = await chrome.runtime.sendMessage({ type: 'VERIFY_SERVER_PASSWORD', password, publicKey: genesisPublicKey })
-                            if (response && response.success) {
+                            // PWA: Verify password locally first, fall back to server
+                            const localValid = await verifyLocalPassword(password)
+                            if (localValid) {
                               fetchSeedPhrase()
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                               setConfirmPassword("")
                               setConfirmPasswordError("")
                             } else {
-                              setConfirmPasswordError(t('incorrectPassword', lang))
+                              // Try server verification as fallback
+                              const serverResult = await verifyServerPassword(genesisPublicKey, password)
+                              if (serverResult.success) {
+                                fetchSeedPhrase()
+                                setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                                setConfirmPassword("")
+                                setConfirmPasswordError("")
+                              } else {
+                                setConfirmPasswordError(t('incorrectPassword', lang))
+                              }
                             }
                           } catch (e) {
                             setConfirmPasswordError(t('incorrectPassword', lang))
@@ -7967,454 +8858,6 @@ function IndexPopup() {
             </div>
           </div>
 
-          {/* Dev Test Section */}
-          <div style={{ marginBottom: 24 }}>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 12
-            }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(251, 191, 36, 0.6)" strokeWidth="2">
-                <path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/>
-              </svg>
-              <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(251, 191, 36, 0.6)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Dev Tools</span>
-            </div>
-
-            <div style={{
-              background: 'rgba(251, 191, 36, 0.05)',
-              border: '1px solid rgba(251, 191, 36, 0.2)',
-              borderRadius: 16,
-              padding: 16
-            }}>
-              <div style={{ fontSize: 11, color: 'rgba(251, 191, 36, 0.7)', marginBottom: 12 }}>
-                Test UI flows without creating actual vaults
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button 
-                  style={{
-                    flex: 1,
-                    minWidth: 90,
-                    padding: '10px 12px',
-                    background: 'rgba(251, 191, 36, 0.1)',
-                    border: '1px solid rgba(251, 191, 36, 0.3)',
-                    borderRadius: 10,
-                    color: '#fbbf24',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={testVaultRules}
-                >
-                  Test Rules
-                </button>
-                <button 
-                  style={{
-                    flex: 1,
-                    minWidth: 90,
-                    padding: '10px 12px',
-                    background: 'rgba(251, 191, 36, 0.1)',
-                    border: '1px solid rgba(251, 191, 36, 0.3)',
-                    borderRadius: 10,
-                    color: '#fbbf24',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={testGlobeLoading}
-                >
-                  Test Globe
-                </button>
-                <button 
-                  style={{
-                    flex: 1,
-                    minWidth: 90,
-                    padding: '10px 12px',
-                    background: 'rgba(16, 185, 129, 0.1)',
-                    border: '1px solid rgba(16, 185, 129, 0.3)',
-                    borderRadius: 10,
-                    color: '#10b981',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    // Test the Transaction Verification Modal (2 layers)
-                    setTxVerificationModal({
-                      show: true,
-                      enabledLayers: { voice: false, geo: true, usb: true, bluetooth: false, wifi: false, biometric: false },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
-                      currentLayer: 'geo',
-                      error: null,
-                      pendingUserAction: false,
-                      txData: { type: 'send', amount: '2.5', token: 'SOL', recipient: '7xKX...3dFa' }
-                    })
-                    // Simulate progress through layers
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, geo: true },
-                        currentLayer: 'usb'
-                      }))
-                    }, 2000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, usb: true },
-                        currentLayer: 'proposal'
-                      }))
-                    }, 4000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'approval'
-                      }))
-                    }, 5500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'execute'
-                      }))
-                    }, 7000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'done'
-                      }))
-                    }, 8500)
-                  }}
-                >
-                  Test TX Flow
-                </button>
-              </div>
-              {/* Second row of test buttons */}
-              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <button 
-                  style={{
-                    flex: 1,
-                    padding: '10px 12px',
-                    background: 'rgba(139, 92, 246, 0.1)',
-                    border: '1px solid rgba(139, 92, 246, 0.3)',
-                    borderRadius: 10,
-                    color: '#8b5cf6',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    // Test with ALL 6 layers enabled
-                    setTxVerificationModal({
-                      show: true,
-                      enabledLayers: { voice: true, geo: true, usb: true, bluetooth: true, wifi: true, biometric: true },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
-                      currentLayer: 'voice',
-                      error: null,
-                      pendingUserAction: false,
-                      txData: { type: 'swap', amount: '100', token: 'USDC', toToken: 'SOL' }
-                    })
-                    // Simulate progress through all 6 layers
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, voice: true },
-                        currentLayer: 'geo'
-                      }))
-                    }, 1500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, geo: true },
-                        currentLayer: 'usb'
-                      }))
-                    }, 3000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, usb: true },
-                        currentLayer: 'bluetooth'
-                      }))
-                    }, 4500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, bluetooth: true },
-                        currentLayer: 'biometric'
-                      }))
-                    }, 6000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, biometric: true },
-                        currentLayer: 'proposal'
-                      }))
-                    }, 7500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'approval'
-                      }))
-                    }, 9000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'execute'
-                      }))
-                    }, 10500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'done'
-                      }))
-                    }, 12000)
-                  }}
-                >
-                  Test All Layers
-                </button>
-                <button 
-                  style={{
-                    flex: 1,
-                    padding: '10px 12px',
-                    background: 'rgba(59, 130, 246, 0.1)',
-                    border: '1px solid rgba(59, 130, 246, 0.3)',
-                    borderRadius: 10,
-                    color: '#3b82f6',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    // Test with ONLY geo (minimum case)
-                    setTxVerificationModal({
-                      show: true,
-                      enabledLayers: { voice: false, geo: true, usb: false, bluetooth: false, wifi: false, biometric: false },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
-                      currentLayer: 'geo',
-                      error: null,
-                      pendingUserAction: false,
-                      txData: { type: 'send', amount: '0.5', token: 'SOL', recipient: '3kDx...aBcD' }
-                    })
-                    // Simulate progress
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, geo: true },
-                        currentLayer: 'proposal'
-                      }))
-                    }, 2000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'approval'
-                      }))
-                    }, 3500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'execute'
-                      }))
-                    }, 5000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'done'
-                      }))
-                    }, 6500)
-                  }}
-                >
-                  Test Geo Only
-                </button>
-              </div>
-              {/* Third row - Test Voice */}
-              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <button 
-                  style={{
-                    flex: 1,
-                    padding: '10px 12px',
-                    background: 'rgba(236, 72, 153, 0.1)',
-                    border: '1px solid rgba(236, 72, 153, 0.3)',
-                    borderRadius: 10,
-                    color: '#ec4899',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    // Test with Voice + Geo
-                    setTxVerificationModal({
-                      show: true,
-                      enabledLayers: { voice: true, geo: true, usb: false, bluetooth: false, wifi: false, biometric: false },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
-                      currentLayer: 'voice',
-                      error: null,
-                      pendingUserAction: false
-                    })
-                    // Simulate progress
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, voice: true },
-                        currentLayer: 'geo'
-                      }))
-                    }, 2000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, geo: true },
-                        currentLayer: 'proposal'
-                      }))
-                    }, 3500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'approval'
-                      }))
-                    }, 5000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'execute'
-                      }))
-                    }, 6500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'done'
-                      }))
-                    }, 8000)
-                  }}
-                >
-                  Test Voice + Geo
-                </button>
-                <button 
-                  style={{
-                    flex: 1,
-                    padding: '10px 12px',
-                    background: 'rgba(245, 158, 11, 0.1)',
-                    border: '1px solid rgba(245, 158, 11, 0.3)',
-                    borderRadius: 10,
-                    color: '#f59e0b',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    // Test with Biometric + USB
-                    setTxVerificationModal({
-                      show: true,
-                      enabledLayers: { voice: false, geo: false, usb: true, bluetooth: false, wifi: false, biometric: true },
-                      completedLayers: { voice: false, geo: false, usb: false, bluetooth: false, wifi: false, biometric: false },
-                      currentLayer: 'usb',
-                      error: null,
-                      pendingUserAction: false
-                    })
-                    // Simulate progress
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, usb: true },
-                        currentLayer: 'biometric'
-                      }))
-                    }, 2000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        completedLayers: { ...prev.completedLayers, biometric: true },
-                        currentLayer: 'proposal'
-                      }))
-                    }, 3500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'approval'
-                      }))
-                    }, 5000)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'execute'
-                      }))
-                    }, 6500)
-                    setTimeout(() => {
-                      setTxVerificationModal(prev => ({
-                        ...prev,
-                        currentLayer: 'done'
-                      }))
-                    }, 8000)
-                  }}
-                >
-                  Test USB + Bio
-                </button>
-              </div>
-              {/* Fourth row - Test Simple Modal (Master Wallet) */}
-              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <button 
-                  style={{
-                    flex: 1,
-                    padding: '10px 12px',
-                    background: 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(255, 255, 255, 0.2)',
-                    borderRadius: 10,
-                    color: '#fff',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    // Test Simple Modal for Master Wallet - SEND
-                    setSimpleTxModal({
-                      show: true,
-                      type: 'send',
-                      amount: '1.5',
-                      token: 'SOL',
-                      recipient: '7xKX...3dFa',
-                      status: 'confirm',
-                      onConfirm: async () => {
-                        setSimpleTxModal(prev => ({ ...prev, status: 'processing' }))
-                        setTimeout(() => {
-                          setSimpleTxModal(prev => ({ ...prev, status: 'success' }))
-                        }, 2000)
-                      }
-                    })
-                  }}
-                >
-                  Simple Send
-                </button>
-                <button 
-                  style={{
-                    flex: 1,
-                    padding: '10px 12px',
-                    background: 'rgba(168, 85, 247, 0.1)',
-                    border: '1px solid rgba(168, 85, 247, 0.3)',
-                    borderRadius: 10,
-                    color: '#a855f7',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  onClick={() => {
-                    // Test Simple Modal for Master Wallet - SWAP
-                    setSimpleTxModal({
-                      show: true,
-                      type: 'swap',
-                      amount: '50',
-                      token: 'USDC',
-                      toToken: 'SOL',
-                      status: 'confirm',
-                      onConfirm: async () => {
-                        setSimpleTxModal(prev => ({ ...prev, status: 'processing' }))
-                        setTimeout(() => {
-                          setSimpleTxModal(prev => ({ ...prev, status: 'success' }))
-                        }, 2000)
-                      }
-                    })
-                  }}
-                >
-                  Simple Swap
-                </button>
-              </div>
-            </div>
-          </div>
-
           {/* About */}
           <div style={{
             background: 'rgba(255, 255, 255, 0.02)',
@@ -8434,7 +8877,7 @@ function IndexPopup() {
               margin: '0 auto 12px auto'
             }}>
               <img 
-                src={chrome.runtime.getURL("assets/arguslogo.png")}
+                src={getAssetUrl("assets/arguslogo.png")}
                 style={{ width: 28, height: 28, borderRadius: 6 }}
                 alt="ARGUS-1"
               />
@@ -10417,6 +10860,88 @@ function IndexPopup() {
           </>
         )}
 
+        {/* Voice Enrollment Modal */}
+        <VoiceEnrollmentModal
+          show={voiceEnrollmentModal.show}
+          mode={voiceEnrollmentModal.mode}
+          walletAddress={voiceEnrollmentModal.walletAddress}
+          enrolledFingerprint={voiceEnrollmentModal.enrolledFingerprint}
+          onPasswordFallback={voiceEnrollmentModal.onPasswordFallback}
+          onComplete={async (result) => {
+            setVoiceEnrollmentModal(prev => ({ ...prev, show: false }))
+            
+            // Handle verify-for-tx mode - resolve the pending promise for transaction security verification
+            if (voiceEnrollmentModal.mode === 'verify-for-tx') {
+              if (pendingVoiceVerificationResolve.current) {
+                pendingVoiceVerificationResolve.current({ success: result.success })
+                pendingVoiceVerificationResolve.current = null
+              }
+              return
+            }
+            
+            // Handle verify-to-disable mode - if voice verified, disable the layer
+            if (voiceEnrollmentModal.mode === 'verify-to-disable') {
+              if (result.success) {
+                try {
+                  setUpdatingSecurityLayer('voice')
+                  await updateSecurityLayer(voiceEnrollmentModal.walletAddress, 'voice', false)
+                  setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: false } : null)
+                  setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'disabled', deviceType: 'voice' })
+                  setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                } catch (err: any) {
+                  console.error('[Voice Disable] Error:', err)
+                  setStatus(err.message || 'Failed to disable voice layer')
+                  setTimeout(() => setStatus(''), 3000)
+                } finally {
+                  setUpdatingSecurityLayer(null)
+                }
+              } else {
+                setStatus(result.error || 'Voice verification failed')
+                setTimeout(() => setStatus(''), 3000)
+              }
+              return
+            }
+            
+            if (result.success && result.fingerprint) {
+              try {
+                // Save the voice fingerprint to server using the API directly (not chrome.runtime)
+                console.log('[Voice Enroll] Saving fingerprint to server for:', voiceEnrollmentModal.walletAddress);
+                const saveResult = await enrollVoiceFingerprint(voiceEnrollmentModal.walletAddress, result.fingerprint);
+                console.log('[Voice Enroll] Save result:', saveResult);
+                
+                if (saveResult && saveResult.success) {
+                  setUpdatingSecurityLayer('voice')
+                  await updateSecurityLayer(voiceEnrollmentModal.walletAddress, 'voice', true)
+                  setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: true, voiceEnrolled: true } : null)
+                  // NOTE: Do NOT enable voiceUnlockEnabled here - that's a separate setting for wallet unlock
+                  // Voice layer for transactions is different from voice unlock for the wallet
+                  setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'enabled', deviceType: 'voice' })
+                  setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                  setUpdatingSecurityLayer(null)
+                } else {
+                  setStatus('Failed to save voice fingerprint')
+                  setTimeout(() => setStatus(''), 3000)
+                }
+              } catch (err: any) {
+                console.error('[Voice Enroll] Error saving fingerprint:', err);
+                setStatus(err.message || 'Failed to save voice fingerprint')
+                setTimeout(() => setStatus(''), 3000)
+              }
+            } else if (result.error) {
+              setStatus(result.error)
+              setTimeout(() => setStatus(''), 3000)
+            }
+          }}
+          onClose={() => {
+            setVoiceEnrollmentModal(prev => ({ ...prev, show: false }))
+            // If we're in verify-for-tx mode and user closes, resolve with failure
+            if (voiceEnrollmentModal.mode === 'verify-for-tx' && pendingVoiceVerificationResolve.current) {
+              pendingVoiceVerificationResolve.current({ success: false })
+              pendingVoiceVerificationResolve.current = null
+            }
+          }}
+        />
+
         {/* 2FA Mobile QR Modal */}
         {mobileQRModal.show && (
           <>
@@ -11091,7 +11616,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: 'Disable 2FA Mobile',
-                      message: 'Enter this vault\'s password to disable 2FA Mobile verification.',
+                      message: 'Enter your vault password to disable 2FA Mobile verification.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -11101,12 +11626,10 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet.publicKey
-                          })
-                          if (response.success) {
+                          // PWA: Verify password locally first, fall back to server
+                          const localValid = await verifyLocalPassword(password)
+                          const serverResult = !localValid ? await verifyServerPassword(editingWallet.publicKey, password) : { success: true }
+                          if (localValid || serverResult.success) {
                             setUpdatingSecurityLayer('wifi')
                             const deviceName = securitySettings?.wifiDevice?.ssid || '2FA Mobile'
                             await updateSecurityLayer(editingWallet.publicKey, 'wifi', false)
@@ -11146,7 +11669,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: 'Set Up 2FA Mobile',
-                      message: 'Enter this vault\'s password to configure mobile 2FA verification.',
+                      message: 'Enter your vault password to configure mobile 2FA verification.',
                       confirmText: 'Continue',
                       danger: false,
                       requirePassword: true,
@@ -11156,11 +11679,8 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet?.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (!response.success) {
                             setConfirmPasswordError("Incorrect password")
                             return
@@ -11259,7 +11779,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: 'Disable Bluetooth',
-                      message: 'Enter this vault\'s password to disable Bluetooth security layer.',
+                      message: 'Enter your vault password to disable Bluetooth security layer.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -11269,11 +11789,8 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (response.success) {
                             setUpdatingSecurityLayer('bluetooth')
                             const deviceName = securitySettings?.bluetoothDevice?.name || 'Bluetooth Device'
@@ -11294,6 +11811,12 @@ function IndexPopup() {
                     })
                   } else {
                     // Enable Bluetooth - Open dedicated setup tab (most reliable for Bluetooth picker)
+                    // PWA: Bluetooth setup requires extension context
+                    if (!isExtensionContext()) {
+                      setStatus('Bluetooth setup is only available in the browser extension')
+                      setTimeout(() => setStatus(''), 3000)
+                      return
+                    }
                     const publicKey = editingWallet.publicKey
                     
                     chrome.tabs.create({
@@ -11375,7 +11898,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: 'Disable USB Key',
-                      message: 'Enter this vault\'s password to disable USB key security layer.',
+                      message: 'Enter your vault password to disable USB key security layer.',
                       confirmText: 'Disable',
                       danger: true,
                       requirePassword: true,
@@ -11385,11 +11908,8 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (response.success) {
                             setUpdatingSecurityLayer('usb')
                             // Get device name before disabling
@@ -11413,6 +11933,12 @@ function IndexPopup() {
                     })
                   } else {
                     // Enable USB - Open dedicated setup tab (most reliable for USB picker)
+                    // PWA: USB setup requires extension context
+                    if (!isExtensionContext()) {
+                      setStatus('USB key setup is only available in the browser extension')
+                      setTimeout(() => setStatus(''), 3000)
+                      return
+                    }
                     const publicKey = editingWallet.publicKey
                     
                     chrome.tabs.create({
@@ -11485,44 +12011,78 @@ function IndexPopup() {
                   if (updatingSecurityLayer) return
                   
                   if (securitySettings?.biometricEnabled) {
-                    // Disable Biometric - requires password
-                    setConfirmPassword("")
-                    setConfirmPasswordError("")
-                    setConfirmModal({
-                      show: true,
-                      title: 'Disable Biometric',
-                      message: 'Enter this vault\'s password to disable biometric (FaceID/TouchID) verification.',
-                      confirmText: 'Disable',
-                      danger: true,
-                      requirePassword: true,
-                      onConfirm: async (password?: string) => {
-                        if (!password) {
-                          setConfirmPasswordError("Password is required")
-                          return
+                    // Disable Biometric - try to verify with biometric, fallback to password
+                    setUpdatingSecurityLayer('biometric')
+                    try {
+                      const { verifyBiometric, removeBiometric, isBiometricEnrolled } = await import('./utils/native-biometric')
+                      
+                      // Check if biometric is enrolled locally (may not be if wallet was imported)
+                      const isEnrolledLocally = isBiometricEnrolled(editingWallet.publicKey)
+                      
+                      if (isEnrolledLocally) {
+                        // Verify with Face ID/Touch ID before disabling
+                        const verifyResult = await verifyBiometric(editingWallet.publicKey)
+                        
+                        if (verifyResult.success) {
+                          // Biometric verified - now disable it
+                          removeBiometric(editingWallet.publicKey)
+                          await updateSecurityLayer(editingWallet.publicKey, 'biometric', false)
+                          setSecuritySettings(prev => prev ? { ...prev, biometricEnabled: false, biometricCredentialId: null } : null)
+                          setSuccessModal({ show: true, deviceName: 'Biometric', type: 'disabled', deviceType: 'biometric' })
+                          setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                        } else {
+                          // Verification failed or cancelled
+                          setStatus(verifyResult.error || 'Biometric verification failed')
+                          setTimeout(() => setStatus(''), 3000)
                         }
-                        try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet.publicKey
-                          })
-                          if (response.success) {
-                            setUpdatingSecurityLayer('biometric')
-                            await updateSecurityLayer(editingWallet.publicKey, 'biometric', false)
-                            setSecuritySettings(prev => prev ? { ...prev, biometricEnabled: false, biometricCredentialId: null } : null)
-                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            setSuccessModal({ show: true, deviceName: 'Biometric', type: 'disabled', deviceType: 'biometric' })
-                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                          } else {
-                            setConfirmPasswordError("Incorrect password")
+                      } else {
+                        // Biometric enabled on server but not enrolled locally (imported wallet)
+                        // Fall back to password verification
+                        setUpdatingSecurityLayer(null)
+                        setConfirmPassword("")
+                        setConfirmPasswordError("")
+                        setConfirmModal({
+                          show: true,
+                          title: 'Disable Biometric',
+                          message: 'Biometric was set up on another device. Enter your vault password to disable it.',
+                          confirmText: 'Disable',
+                          danger: true,
+                          requirePassword: true,
+                          onConfirm: async (password?: string) => {
+                            if (!password) {
+                              setConfirmPasswordError("Password is required")
+                              return
+                            }
+                            try {
+                              const response = await verifyServerPassword(editingWallet.publicKey, password)
+                              if (!response.success) {
+                                setConfirmPasswordError("Incorrect password")
+                                return
+                              }
+                              
+                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                              setUpdatingSecurityLayer('biometric')
+                              
+                              // Disable on server
+                              await updateSecurityLayer(editingWallet.publicKey, 'biometric', false)
+                              setSecuritySettings(prev => prev ? { ...prev, biometricEnabled: false, biometricCredentialId: null } : null)
+                              setSuccessModal({ show: true, deviceName: 'Biometric', type: 'disabled', deviceType: 'biometric' })
+                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                              setUpdatingSecurityLayer(null)
+                            } catch (error: any) {
+                              setConfirmPasswordError(error.message || "Failed to disable biometric")
+                            }
                           }
-                        } catch (error: any) {
-                          setConfirmPasswordError(error.message || "Failed to update")
-                        } finally {
-                          setUpdatingSecurityLayer(null)
-                        }
+                        })
+                        return
                       }
-                    })
+                    } catch (error: any) {
+                      console.error('[Biometric] Disable error:', error)
+                      setStatus(error.message || 'Failed to verify biometric')
+                      setTimeout(() => setStatus(''), 3000)
+                    } finally {
+                      setUpdatingSecurityLayer(null)
+                    }
                   } else {
                     // Enable Biometric - requires password first
                     const passwordCheck = await checkServerPassword(editingWallet?.publicKey || '')
@@ -11545,7 +12105,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: 'Set Up Biometric',
-                      message: 'Enter this vault\'s password to configure FaceID/TouchID verification.',
+                      message: 'Enter your vault password to configure FaceID/TouchID verification.',
                       confirmText: 'Continue',
                       danger: false,
                       requirePassword: true,
@@ -11555,11 +12115,8 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet?.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (!response.success) {
                             setConfirmPasswordError("Incorrect password")
                             return
@@ -11567,19 +12124,35 @@ function IndexPopup() {
                           
                           setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                           
-                          // Now show QR code modal for mobile setup
-                          const { createBiometricSession } = await import('./utils/qr-verify')
-                          const session = await createBiometricSession(editingWallet.publicKey, 'register')
-                          if (session) {
-                            setMobileQRModal({
-                              show: true,
-                              mode: 'setup',
-                              layerType: 'biometric',
-                              sessionId: session.sessionId,
-                              qrData: session.qrData,
-                              status: 'pending',
-                              publicKey: editingWallet.publicKey
-                            })
+                          // Use native biometric enrollment (Face ID / Touch ID)
+                          setUpdatingSecurityLayer('biometric')
+                          try {
+                            const { enrollBiometric, isBiometricAvailable } = await import('./utils/native-biometric')
+                            
+                            // Check if device supports biometrics
+                            const available = await isBiometricAvailable()
+                            if (!available) {
+                              setSuccessModal({ show: true, deviceName: 'Face ID/Touch ID not available on this device', type: 'disabled', deviceType: 'biometric' })
+                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                              return
+                            }
+                            
+                            // Enroll biometric
+                            const result = await enrollBiometric(editingWallet.publicKey)
+                            if (result.success) {
+                              await updateSecurityLayer(editingWallet.publicKey, 'biometric', true)
+                              setSecuritySettings(prev => prev ? { ...prev, biometricEnabled: true, biometricCredentialId: result.credentialId || null } : null)
+                              setSuccessModal({ show: true, deviceName: 'Face ID', type: 'enabled', deviceType: 'biometric' })
+                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                            } else {
+                              setSuccessModal({ show: true, deviceName: result.error || 'Enrollment failed', type: 'disabled', deviceType: 'biometric' })
+                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                            }
+                          } catch (e: any) {
+                            setSuccessModal({ show: true, deviceName: e.message || 'Enrollment failed', type: 'disabled', deviceType: 'biometric' })
+                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                          } finally {
+                            setUpdatingSecurityLayer(null)
                           }
                         } catch (error: any) {
                           setConfirmPasswordError(error.message || "Failed to verify password")
@@ -11685,7 +12258,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: 'Set Up Voice for This Wallet',
-                      message: 'Enter this vault\'s password to set up voice verification for transactions.',
+                      message: 'Enter your vault password to set up voice verification for transactions.',
                       confirmText: 'Continue',
                       danger: false,
                       requirePassword: true,
@@ -11695,46 +12268,22 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          // Verify password first
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet?.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (!response.success) {
                             setConfirmPasswordError("Incorrect password")
                             return
                           }
                           
-                          // Close modal and start voice enrollment
+                          // Close modal and show voice enrollment modal
                           setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                           
-                          // Open voice enrollment for this wallet
-                          const enrollResult = await startVoiceEnrollment(editingWallet?.publicKey || '')
-                          
-                          if (enrollResult.success && enrollResult.fingerprint) {
-                            // Save the voice fingerprint to server for this wallet
-                            const saveResult = await chrome.runtime.sendMessage({
-                              type: 'SAVE_VOICE_FINGERPRINT',
-                              fingerprint: enrollResult.fingerprint,
-                              publicKey: editingWallet?.publicKey
-                            })
-                            
-                            if (saveResult && saveResult.success) {
-                              // Now enable voice layer
-                              setUpdatingSecurityLayer('voice')
-                              await updateSecurityLayer(editingWallet?.publicKey || '', 'voice', true)
-                              setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: true, voiceEnrolled: true } : null)
-                              setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'enabled', deviceType: 'voice' })
-                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                            } else {
-                              setStatus('Failed to save voice fingerprint')
-                              setTimeout(() => setStatus(''), 3000)
-                            }
-                          } else if (enrollResult.error) {
-                            setStatus(enrollResult.error)
-                            setTimeout(() => setStatus(''), 3000)
-                          }
+                          // Open voice enrollment modal for this wallet
+                          setVoiceEnrollmentModal({
+                            show: true,
+                            mode: 'enroll',
+                            walletAddress: editingWallet?.publicKey || ''
+                          })
                         } catch (error: any) {
                           setConfirmPasswordError(error.message || "Failed to set up voice")
                         } finally {
@@ -11752,45 +12301,77 @@ function IndexPopup() {
                   }
                   
                   if (securitySettings?.voiceLayerEnabled) {
-                    console.log('[Voice Layer] Entering disable flow')
-                    // Disable Voice Layer - requires password
-                    setConfirmPassword("")
-                    setConfirmPasswordError("")
-                    setConfirmModal({
-                      show: true,
-                      title: 'Disable Voice Layer',
-                      message: 'Enter this vault\'s password to disable voice as a security layer.',
-                      confirmText: 'Disable',
-                      danger: true,
-                      requirePassword: true,
-                      onConfirm: async (password?: string) => {
-                        if (!password) {
-                          setConfirmPasswordError("Password is required")
-                          return
-                        }
-                        try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet.publicKey
-                          })
-                          if (response.success) {
-                            setUpdatingSecurityLayer('voice')
-                            await updateSecurityLayer(editingWallet.publicKey, 'voice', false)
-                            setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: false } : null)
-                            setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
-                            setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'disabled', deviceType: 'voice' })
-                            setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                          } else {
-                            setConfirmPasswordError("Incorrect password")
-                          }
-                        } catch (error: any) {
-                          setConfirmPasswordError(error.message || "Failed to update")
-                        } finally {
-                          setUpdatingSecurityLayer(null)
-                        }
+                    console.log('[Voice Layer] Entering disable flow - verify with voice')
+                    // Disable Voice Layer - verify with voice itself (not password)
+                    
+                    try {
+                      // Get the user's voice fingerprint from server
+                      const fpResult = await getVoiceFingerprint(editingWallet.publicKey)
+                      
+                      if (!fpResult.fingerprint) {
+                        // No fingerprint on server - just disable
+                        setUpdatingSecurityLayer('voice')
+                        await updateSecurityLayer(editingWallet.publicKey, 'voice', false)
+                        setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: false } : null)
+                        setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'disabled', deviceType: 'voice' })
+                        setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                        setUpdatingSecurityLayer(null)
+                        return
                       }
-                    })
+                      
+                      // Create password fallback function for imported wallets or voice mismatch
+                      const handlePasswordFallback = () => {
+                        setVoiceEnrollmentModal({ show: false, mode: 'enroll', walletAddress: '' })
+                        setConfirmPassword("")
+                        setConfirmPasswordError("")
+                        setConfirmModal({
+                          show: true,
+                          title: 'Disable Voice Layer',
+                          message: 'Enter your vault password to disable voice verification.',
+                          confirmText: 'Disable',
+                          danger: true,
+                          requirePassword: true,
+                          onConfirm: async (password?: string) => {
+                            if (!password) {
+                              setConfirmPasswordError("Password is required")
+                              return
+                            }
+                            try {
+                              const response = await verifyServerPassword(editingWallet.publicKey, password)
+                              if (!response.success) {
+                                setConfirmPasswordError("Incorrect password")
+                                return
+                              }
+                              
+                              setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
+                              setUpdatingSecurityLayer('voice')
+                              
+                              // Disable on server
+                              await updateSecurityLayer(editingWallet.publicKey, 'voice', false)
+                              setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: false } : null)
+                              setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'disabled', deviceType: 'voice' })
+                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
+                              setUpdatingSecurityLayer(null)
+                            } catch (error: any) {
+                              setConfirmPasswordError(error.message || "Failed to disable voice")
+                            }
+                          }
+                        })
+                      }
+                      
+                      // Open voice verification modal with enrolled fingerprint and password fallback
+                      setVoiceEnrollmentModal({
+                        show: true,
+                        mode: 'verify-to-disable',
+                        walletAddress: editingWallet.publicKey,
+                        enrolledFingerprint: fpResult.fingerprint,
+                        onPasswordFallback: handlePasswordFallback
+                      })
+                    } catch (error: any) {
+                      console.error('[Voice Layer] Disable error:', error)
+                      setStatus(error.message || 'Failed to verify voice')
+                      setTimeout(() => setStatus(''), 3000)
+                    }
                   } else {
                     // Enable Voice Layer - ALWAYS requires re-recording the phrase
                     // The new fingerprint will overwrite the old one on the server
@@ -11816,7 +12397,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: 'Set Up Voice Layer',
-                      message: 'Enter this vault\'s password to record your voice phrase for transaction security.',
+                      message: 'Enter your vault password to record your voice phrase for transaction security.',
                       confirmText: 'Continue',
                       danger: false,
                       requirePassword: true,
@@ -11826,11 +12407,8 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet?.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (!response.success) {
                             setConfirmPasswordError("Incorrect password")
                             return
@@ -11838,30 +12416,12 @@ function IndexPopup() {
                           
                           setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                           
-                          // Open voice enrollment - will overwrite any existing fingerprint
-                          const enrollResult = await startVoiceEnrollment(editingWallet?.publicKey || '')
-                          
-                          if (enrollResult.success && enrollResult.fingerprint) {
-                            const saveResult = await chrome.runtime.sendMessage({
-                              type: 'SAVE_VOICE_FINGERPRINT',
-                              fingerprint: enrollResult.fingerprint,
-                              publicKey: editingWallet?.publicKey
-                            })
-                            
-                            if (saveResult && saveResult.success) {
-                              setUpdatingSecurityLayer('voice')
-                              await updateSecurityLayer(editingWallet?.publicKey || '', 'voice', true)
-                              setSecuritySettings(prev => prev ? { ...prev, voiceLayerEnabled: true, voiceEnrolled: true } : null)
-                              setSuccessModal({ show: true, deviceName: 'Voice Layer', type: 'enabled', deviceType: 'voice' })
-                              setTimeout(() => setSuccessModal({ show: false, deviceName: '', type: 'enabled', deviceType: 'usb' }), 3500)
-                            } else {
-                              setStatus('Failed to save voice fingerprint')
-                              setTimeout(() => setStatus(''), 3000)
-                            }
-                          } else if (enrollResult.error) {
-                            setStatus(enrollResult.error)
-                            setTimeout(() => setStatus(''), 3000)
-                          }
+                          // Open voice enrollment modal - will overwrite any existing fingerprint
+                          setVoiceEnrollmentModal({
+                            show: true,
+                            mode: 'enroll',
+                            walletAddress: editingWallet?.publicKey || ''
+                          })
                         } catch (error: any) {
                           setConfirmPasswordError(error.message || "Failed to set up voice")
                         } finally {
@@ -11982,7 +12542,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: t('revealPrivateKey', lang),
-                      message: 'Enter this vault\'s password to reveal your private key.',
+                      message: 'Enter your vault password to reveal your private key.',
                       confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
@@ -11992,11 +12552,8 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (response.success) {
                             setShowEditPrivateKey(true)
                             setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
@@ -12138,7 +12695,7 @@ function IndexPopup() {
                     setConfirmModal({
                       show: true,
                       title: t('revealRecoveryPhrase', lang),
-                      message: 'Enter this vault\'s password to reveal your recovery phrase.',
+                      message: 'Enter your vault password to reveal your recovery phrase.',
                       confirmText: t('reveal', lang),
                       danger: false,
                       requirePassword: true,
@@ -12148,16 +12705,13 @@ function IndexPopup() {
                           return
                         }
                         try {
-                          const response = await chrome.runtime.sendMessage({
-                            type: "VERIFY_SERVER_PASSWORD",
-                            password: password,
-                            publicKey: editingWallet.publicKey
-                          })
+                          // PWA: Verify password against server API with wallet's public key
+                          const response = await verifyServerPassword(editingWallet.publicKey, password)
                           if (response.success) {
-                            // Get the seed phrase
-                            const seedResponse = await chrome.runtime.sendMessage({ type: 'GET_SEED_PHRASE', password })
-                            if (seedResponse && seedResponse.seedPhrase) {
-                              setSeedPhrase(seedResponse.seedPhrase)
+                            // PWA: Get the seed phrase from localStorage
+                            const storedMnemonic = getMnemonic()
+                            if (storedMnemonic) {
+                              setSeedPhrase(storedMnemonic)
                               setShowSeedPhrase(true)
                               setConfirmModal({ show: false, title: '', message: '', onConfirm: () => {} })
                             } else {
@@ -12299,7 +12853,7 @@ function IndexPopup() {
                 </h1>
               </div>
               <div style={{ position: 'relative', width: 200, height: 200, margin: '8px 0 20px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <img src={chrome.runtime.getURL("assets/arguslogo.png")} alt="ARGUS" style={{ width: 75, height: 75, borderRadius: 18, objectFit: 'contain', zIndex: 10, position: 'relative', filter: txVerificationModal.currentLayer === 'done' ? 'drop-shadow(0 0 20px rgba(16, 185, 129, 0.5))' : 'none', animation: txVerificationModal.currentLayer === 'done' ? 'txSuccessPulse 2s ease-in-out infinite' : 'none' }} />
+                <img src={getAssetUrl("assets/arguslogo.png")} alt="ARGUS" style={{ width: 75, height: 75, borderRadius: 18, objectFit: 'contain', zIndex: 10, position: 'relative', filter: txVerificationModal.currentLayer === 'done' ? 'drop-shadow(0 0 20px rgba(16, 185, 129, 0.5))' : 'none', animation: txVerificationModal.currentLayer === 'done' ? 'txSuccessPulse 2s ease-in-out infinite' : 'none' }} />
                 <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
                 <div style={{ position: 'absolute', width: 190, height: 190, borderRadius: '50%', border: txVerificationModal.currentLayer === 'done' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(255, 255, 255, 0.1)' }} />
                 <div style={{ position: 'absolute', width: 130, height: 130, borderRadius: '50%', animation: 'txOrbitRotate 30s linear infinite' }}>
@@ -12328,7 +12882,7 @@ function IndexPopup() {
                   {txVerificationModal.currentLayer === 'geo' && 'Checking location...'}
                   {txVerificationModal.currentLayer === 'bluetooth' && (txVerificationModal.pendingUserAction ? 'Tap to connect Bluetooth' : 'Connecting Bluetooth...')}
                   {txVerificationModal.currentLayer === 'usb' && (txVerificationModal.pendingUserAction ? 'Tap to verify USB key' : 'Reading USB key...')}
-                  {txVerificationModal.currentLayer === 'biometric' && (txVerificationModal.biometricQrData ? 'Scan QR code with your phone' : 'Preparing biometric...')}
+                  {txVerificationModal.currentLayer === 'biometric' && 'Verifying Face ID...'}
                   {txVerificationModal.currentLayer === 'proposal' && 'Creating proposal (1/3)...'}
                   {txVerificationModal.currentLayer === 'approval' && 'Awaiting approval (2/3)...'}
                   {txVerificationModal.currentLayer === 'execute' && 'Executing transaction (3/3)...'}
@@ -12435,6 +12989,35 @@ function IndexPopup() {
               </div>
             </div>
           </div>
+          
+          {/* Voice Enrollment Modal - MUST be inside txVerificationModal return block for vault send */}
+          <VoiceEnrollmentModal
+            show={voiceEnrollmentModal.show}
+            mode={voiceEnrollmentModal.mode}
+            walletAddress={voiceEnrollmentModal.walletAddress}
+            enrolledFingerprint={voiceEnrollmentModal.enrolledFingerprint}
+            onPasswordFallback={voiceEnrollmentModal.onPasswordFallback}
+            onComplete={async (result) => {
+              setVoiceEnrollmentModal(prev => ({ ...prev, show: false }))
+              
+              // Handle verify-for-tx mode - resolve the pending promise for transaction security verification
+              if (voiceEnrollmentModal.mode === 'verify-for-tx') {
+                if (pendingVoiceVerificationResolve.current) {
+                  pendingVoiceVerificationResolve.current({ success: result.success })
+                  pendingVoiceVerificationResolve.current = null
+                }
+                return
+              }
+            }}
+            onClose={() => {
+              setVoiceEnrollmentModal(prev => ({ ...prev, show: false }))
+              // If we're in verify-for-tx mode and user closes, resolve with failure
+              if (voiceEnrollmentModal.mode === 'verify-for-tx' && pendingVoiceVerificationResolve.current) {
+                pendingVoiceVerificationResolve.current({ success: false })
+                pendingVoiceVerificationResolve.current = null
+              }
+            }}
+          />
         </>
       );
     }
@@ -12775,6 +13358,26 @@ function IndexPopup() {
 
           {/* Footer Buttons */}
           <div style={{ padding: '16px 20px' }}>
+            {/* Ghost Mode Badge - Show when enabled */}
+            {ghostModeEnabled && activeWallet === "master" && (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                marginBottom: 12,
+                padding: '10px 16px',
+                background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.15) 0%, rgba(88, 28, 135, 0.1) 100%)',
+                border: '1px solid rgba(139, 92, 246, 0.25)',
+                borderRadius: 14
+              }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2 3 3-3 3 3 2-3 3 3V10a8 8 0 0 0-8-8z"/>
+                </svg>
+                <span style={{ fontSize: 12, color: '#c4b5fd', fontWeight: 600 }}>Ghost Mode</span>
+                <span style={{ fontSize: 11, color: 'rgba(196, 181, 253, 0.6)' }}>• Untraceable transfer</span>
+              </div>
+            )}
             {/* Security Badge for Vault - Minimal inline version */}
             {activeWallet === "vault" && (
               <div style={{
@@ -13093,6 +13696,145 @@ function IndexPopup() {
           </>
         )}
 
+        {/* Ghost Mode Info Modal */}
+        {showGhostInfoModal && (
+          <>
+            <style>{`
+              @keyframes ghostModalFadeIn { from { opacity: 0; } to { opacity: 1; } }
+              @keyframes ghostModalScaleIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+              @keyframes ghostFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+            `}</style>
+            <div 
+              onClick={() => setShowGhostInfoModal(false)}
+              style={{ 
+                position: 'fixed', 
+                top: 0, 
+                left: 0, 
+                right: 0, 
+                bottom: 0, 
+                background: 'rgba(0, 0, 0, 0.9)', 
+                backdropFilter: 'blur(16px)', 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center', 
+                zIndex: 9999, 
+                animation: 'ghostModalFadeIn 0.2s ease-out forwards',
+                padding: 20
+              }}
+            >
+              <div 
+                onClick={(e) => e.stopPropagation()}
+                style={{ 
+                  background: 'linear-gradient(180deg, #0f0a1a 0%, #0a0a0f 100%)', 
+                  borderRadius: 24, 
+                  padding: '28px 24px', 
+                  width: '100%', 
+                  maxWidth: 340, 
+                  border: '1px solid rgba(139, 92, 246, 0.2)',
+                  boxShadow: '0 24px 48px rgba(139, 92, 246, 0.15)',
+                  animation: 'ghostModalScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards' 
+                }}
+              >
+                {/* Ghost Icon */}
+                <div style={{ 
+                  width: 72, 
+                  height: 72, 
+                  margin: '0 auto 20px', 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  justifyContent: 'center', 
+                  background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.2) 0%, rgba(88, 28, 135, 0.2) 100%)', 
+                  borderRadius: '50%',
+                  animation: 'ghostFloat 3s ease-in-out infinite'
+                }}>
+                  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2 3 3-3 3 3 2-3 3 3V10a8 8 0 0 0-8-8z"/>
+                  </svg>
+                </div>
+                
+                <h3 style={{ fontSize: 20, fontWeight: 700, color: '#fff', margin: '0 0 8px 0', textAlign: 'center' }}>
+                  Ghost Mode
+                </h3>
+                <p style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.5)', margin: '0 0 20px 0', textAlign: 'center', lineHeight: 1.5 }}>
+                  Send funds anonymously using zero-knowledge proofs
+                </p>
+                
+                {/* What's Hidden */}
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: '#8b5cf6', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 1 }}>
+                    What's Hidden
+                  </div>
+                  {['Your wallet address (sender)', 'Link between you and recipient', 'Your transaction history'].map((item, i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2">
+                        <path d="M20 6L9 17l-5-5"/>
+                      </svg>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>{item}</span>
+                    </div>
+                  ))}
+                </div>
+                
+                {/* What's Visible */}
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255, 255, 255, 0.4)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 1 }}>
+                    Still Visible
+                  </div>
+                  {['Recipient address', 'Amount (to recipient only)'].map((item, i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10"/>
+                      </svg>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.5)' }}>{item}</span>
+                    </div>
+                  ))}
+                </div>
+                
+                {/* Fee Info */}
+                <div style={{
+                  background: 'rgba(139, 92, 246, 0.1)',
+                  borderRadius: 12,
+                  padding: '12px 14px',
+                  marginBottom: 20,
+                  border: '1px solid rgba(139, 92, 246, 0.15)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="2">
+                      <circle cx="12" cy="12" r="10"/>
+                      <path d="M12 6v6l4 2"/>
+                    </svg>
+                    <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>
+                      ~0.5% fee + small rent • Min: 0.01 SOL or 1 USDC
+                    </span>
+                  </div>
+                </div>
+                
+                {/* Powered By */}
+                <div style={{ textAlign: 'center', marginBottom: 16 }}>
+                  <span style={{ fontSize: 10, color: 'rgba(255, 255, 255, 0.3)' }}>Powered by </span>
+                  <span style={{ fontSize: 10, color: 'rgba(139, 92, 246, 0.7)', fontWeight: 600 }}>Privacy Cash</span>
+                </div>
+                
+                <button
+                  onClick={() => setShowGhostInfoModal(false)}
+                  style={{
+                    width: '100%',
+                    padding: '14px',
+                    background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)',
+                    border: 'none',
+                    borderRadius: 14,
+                    color: '#fff',
+                    fontSize: 15,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
         {/* Geo-Fence Error Modal */}
         {geoErrorModal.show && (
           <>
@@ -13274,7 +14016,8 @@ function IndexPopup() {
           display: 'flex',
           alignItems: 'center',
           padding: '16px 20px',
-          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+          flexShrink: 0
         }}>
           <button 
             onClick={() => setSendStep("select")}
@@ -13290,28 +14033,30 @@ function IndexPopup() {
           <div style={{ width: 28 }} />
         </div>
 
-        {/* Token Icon */}
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0 16px' }}>
-          <div style={{
-            width: 64,
-            height: 64,
-            borderRadius: 16,
-            background: 'rgba(255, 255, 255, 0.05)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)'
-          }}>
-            {selectedToken?.logoURI ? (
-              <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: 40, height: 40, borderRadius: 10 }} />
-            ) : (
-              <span style={{ fontSize: 24, fontWeight: 700, color: '#fff' }}>{selectedToken?.symbol.slice(0, 2)}</span>
-            )}
+        {/* Scrollable Content */}
+        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+          {/* Token Icon */}
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0 16px', flexShrink: 0 }}>
+            <div style={{
+              width: 64,
+              height: 64,
+              borderRadius: 16,
+              background: 'rgba(255, 255, 255, 0.05)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)'
+            }}>
+              {selectedToken?.logoURI ? (
+                <img src={selectedToken.logoURI} alt={selectedToken.symbol} style={{ width: 40, height: 40, borderRadius: 10 }} />
+              ) : (
+                <span style={{ fontSize: 24, fontWeight: 700, color: '#fff' }}>{selectedToken?.symbol.slice(0, 2)}</span>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Form */}
-        <div style={{ padding: '0 20px', flex: 1 }}>
+          {/* Form */}
+          <div style={{ padding: '0 20px', flexShrink: 0 }}>
           {/* Recipient Input */}
           <div style={{
             background: 'rgba(255, 255, 255, 0.03)',
@@ -13421,6 +14166,123 @@ function IndexPopup() {
             </div>
           </div>
 
+          {/* Ghost Mode Toggle - Only for MasterKey, SOL or USDC */}
+          {activeWallet === "master" && (selectedToken?.symbol === "SOL" || selectedToken?.mint === "So11111111111111111111111111111111111111112" || selectedToken?.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v") && (
+            <div style={{
+              background: ghostModeEnabled 
+                ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.15) 0%, rgba(88, 28, 135, 0.15) 100%)'
+                : 'rgba(255, 255, 255, 0.03)',
+              border: ghostModeEnabled 
+                ? '1px solid rgba(139, 92, 246, 0.3)'
+                : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: 16,
+              padding: '14px 16px',
+              marginBottom: 12,
+              transition: 'all 0.3s ease'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {/* Ghost icon */}
+                  <div style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    background: ghostModeEnabled 
+                      ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)'
+                      : 'rgba(255, 255, 255, 0.08)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 0.3s ease'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={ghostModeEnabled ? '#fff' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2 3 3-3 3 3 2-3 3 3V10a8 8 0 0 0-8-8z"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <div style={{ 
+                      fontSize: 14, 
+                      fontWeight: 600, 
+                      color: ghostModeEnabled ? '#c4b5fd' : 'rgba(255, 255, 255, 0.8)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}>
+                      Ghost Mode
+                      <button 
+                        onClick={() => setShowGhostInfoModal(true)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center'
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(139, 92, 246, 0.6)" strokeWidth="2">
+                          <circle cx="12" cy="12" r="10"/>
+                          <path d="M12 16v-4M12 8h.01"/>
+                        </svg>
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', marginTop: 2 }}>
+                      {ghostModeEnabled ? 'Untraceable transfer enabled' : 'Hide sender from recipient'}
+                    </div>
+                  </div>
+                </div>
+                {/* Toggle Switch */}
+                <button
+                  onClick={() => setGhostModeEnabled(!ghostModeEnabled)}
+                  style={{
+                    width: 48,
+                    height: 28,
+                    borderRadius: 14,
+                    background: ghostModeEnabled 
+                      ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)'
+                      : 'rgba(255, 255, 255, 0.1)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    position: 'relative',
+                    transition: 'all 0.3s ease',
+                    padding: 0
+                  }}
+                >
+                  <div style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: '50%',
+                    background: '#fff',
+                    position: 'absolute',
+                    top: 3,
+                    left: ghostModeEnabled ? 23 : 3,
+                    transition: 'left 0.3s ease',
+                    boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                  }} />
+                </button>
+              </div>
+              
+              {/* Fee estimate when enabled */}
+              {ghostModeEnabled && (
+                <div style={{
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTop: '1px solid rgba(139, 92, 246, 0.2)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center'
+                }}>
+                  <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                    Privacy fee (~0.5% + rent)
+                  </span>
+                  <span style={{ fontSize: 11, color: '#a78bfa', fontWeight: 500 }}>
+                    {ghostFeeEstimate?.feeFormatted || '~0.5%'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Vault gas fee notice */}
           {activeWallet === "vault" && (
             <div style={{ 
@@ -13439,9 +14301,10 @@ function IndexPopup() {
             </div>
           )}
         </div>
+        </div>
 
         {/* Footer Buttons */}
-        <div style={{ padding: '16px 20px', display: 'flex', gap: 12 }}>
+        <div style={{ padding: '16px 20px', paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))', display: 'flex', gap: 12, flexShrink: 0, borderTop: '1px solid rgba(255, 255, 255, 0.06)', background: '#121216' }}>
           <button
             onClick={() => { setSendStep("select"); setSelectedToken(null); setAmount(""); setRecipient(""); }}
             style={{
@@ -14430,8 +15293,8 @@ function IndexPopup() {
       
       const transakUrl = `https://global.transak.com/?${transakParams.toString()}`
       
-      // Open Transak in new tab
-      chrome.tabs.create({ url: transakUrl })
+      // PWA: Open Transak in new browser tab
+      window.open(transakUrl, '_blank')
     }
     
     return (
@@ -16033,14 +16896,16 @@ function IndexPopup() {
               onClick={() => {
                 const newValue = !degenMode;
                 setDegenMode(newValue);
-                // Save to storage and notify background
-                chrome.storage.sync.set({ 
-                  degen_settings: { 
-                    degenMode: newValue, 
-                    sniperShortcuts, 
-                    snipeAmounts 
-                  } 
-                });
+                // Save to storage and notify background - EXTENSION ONLY
+                if (isExtensionContext()) {
+                  chrome.storage.sync.set({ 
+                    degen_settings: { 
+                      degenMode: newValue, 
+                      sniperShortcuts, 
+                      snipeAmounts 
+                    } 
+                  });
+                }
               }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -16122,14 +16987,16 @@ function IndexPopup() {
               onClick={() => {
                 const newValue = !sniperShortcuts;
                 setSniperShortcuts(newValue);
-                // Save to storage and notify background
-                chrome.storage.sync.set({ 
-                  degen_settings: { 
-                    degenMode, 
-                    sniperShortcuts: newValue, 
-                    snipeAmounts 
-                  } 
-                });
+                // Save to storage and notify background - EXTENSION ONLY
+                if (isExtensionContext()) {
+                  chrome.storage.sync.set({ 
+                    degen_settings: { 
+                      degenMode, 
+                      sniperShortcuts: newValue, 
+                      snipeAmounts 
+                    } 
+                  });
+                }
               }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -16202,14 +17069,16 @@ function IndexPopup() {
                             const newAmounts = [...snipeAmounts] as [string, string, string, string];
                             newAmounts[index] = val;
                             setSnipeAmounts(newAmounts);
-                            // Save to storage
-                            chrome.storage.sync.set({ 
-                              degen_settings: { 
-                                degenMode, 
-                                sniperShortcuts, 
-                                snipeAmounts: newAmounts 
-                              } 
-                            });
+                            // Save to storage - EXTENSION ONLY
+                            if (isExtensionContext()) {
+                              chrome.storage.sync.set({ 
+                                degen_settings: { 
+                                  degenMode, 
+                                  sniperShortcuts, 
+                                  snipeAmounts: newAmounts 
+                                } 
+                              });
+                            }
                           }}
                           placeholder={`Amount ${index + 1}`}
                           style={{
@@ -16285,7 +17154,8 @@ function IndexPopup() {
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '16px 20px',
-          borderBottom: '1px solid rgba(255, 255, 255, 0.06)'
+          borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+          flexShrink: 0
         }}>
           <button 
             onClick={() => setSwapShowSettings(true)}
@@ -16901,7 +17771,7 @@ function IndexPopup() {
         </div>
 
         {/* Swap Button */}
-        <div style={{ padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.06)' }}>
+        <div style={{ padding: '16px 20px', paddingBottom: 'max(16px, env(safe-area-inset-bottom, 16px))', borderTop: '1px solid rgba(255, 255, 255, 0.06)', flexShrink: 0, background: '#121216' }}>
           <button
             disabled={!swapFromToken || !swapToToken || !swapAmount || parseFloat(swapAmount) <= 0 || !swapQuote || (swapFromToken && swapFromToken.amount !== undefined && parseFloat(swapAmount) > swapFromToken.amount) || insufficientForFees || swapExecuting}
             onClick={handleExecuteSwap}
@@ -19350,7 +20220,7 @@ function IndexPopup() {
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <img 
-              src={chrome.runtime.getURL('assets/arguslogo.png')} 
+              src={getAssetUrl('assets/arguslogo.png')} 
               alt="ARGUS" 
               style={{ width: 32, height: 32, objectFit: 'contain' }}
               onError={(e) => { e.currentTarget.style.display = 'none' }}
@@ -21387,31 +22257,55 @@ function IndexPopup() {
             </div>
             </div>
 
-            {/* ARGUS Token - Always visible */}
-            <div style={styles.tokenItem}>
-              <div style={styles.tokenIcon}>
-                <img 
-                  src={chrome.runtime.getURL("assets/arguslogo.png")}
-                  alt="ARGS" 
-                  style={{width: '100%', height: '100%', borderRadius: 12}} 
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                    e.currentTarget.parentElement!.innerHTML = '<div style="width:100%;height:100%;border-radius:12px;background:linear-gradient(135deg, #10b981 0%, #059669 100%);display:flex;align-items:center;justify-content:center;font-weight:600;color:#fff;font-size:12px">ARGS</div>';
+            {/* ARGUS Token - Always visible, shows real balance if held */}
+            {(() => {
+              const argusToken = tokens.find(t => t.mint === ARGUS_TOKEN.mint);
+              const argusBalance = argusToken?.amount || 0;
+              const argusValue = argusToken?.value || 0;
+              
+              return (
+                <div 
+                  style={{
+                    ...styles.tokenItem,
+                    cursor: argusToken ? 'pointer' : 'default'
                   }}
-                />
-              </div>
-              <div style={styles.tokenInfo}>
-                <div style={styles.tokenName}>ARGUS</div>
-                <div style={styles.tokenAmount}>0.00 ARGS</div>
-              </div>
-              <div style={styles.tokenValue}>
-                <div style={styles.tokenValueText}>{formatCurrency(0)}</div>
-                <div style={styles.tokenChange}>+0.00%</div>
-              </div>
-            </div>
+                  onClick={() => {
+                    if (argusToken) {
+                      setSelectedToken(argusToken);
+                      setView("token-detail");
+                    }
+                  }}
+                >
+                  <div style={styles.tokenIcon}>
+                    <img 
+                      src="/assets/arguslogo.png"
+                      alt="ARGUS" 
+                      style={{width: '100%', height: '100%', borderRadius: 12}} 
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                        e.currentTarget.parentElement!.innerHTML = '<div style="width:100%;height:100%;border-radius:12px;background:linear-gradient(135deg, #a855f7 0%, #7c3aed 100%);display:flex;align-items:center;justify-content:center;font-weight:600;color:#fff;font-size:10px">ARGUS</div>';
+                      }}
+                    />
+                  </div>
+                  <div style={styles.tokenInfo}>
+                    <div style={styles.tokenName}>ARGUS</div>
+                    <div style={styles.tokenAmount}>{argusBalance > 0 ? argusBalance.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0.00'} ARGUS</div>
+                  </div>
+                  <div style={styles.tokenValue}>
+                    <div style={styles.tokenValueText}>{formatCurrency(argusValue)}</div>
+                    <div style={{
+                      ...styles.tokenChange,
+                      color: (argusToken?.change24h || 0) >= 0 ? '#22c55e' : '#ef4444'
+                    }}>
+                      {(argusToken?.change24h || 0) >= 0 ? '+' : ''}{(argusToken?.change24h || 0).toFixed(2)}%
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             
-            {/* SPL Tokens */}
-            {tokens.map((token) => (
+            {/* SPL Tokens (excluding ARGUS since it's shown above) */}
+            {tokens.filter(t => t.mint !== ARGUS_TOKEN.mint).map((token) => (
                 <div key={token.mint} style={{
                     ...styles.tokenItem,
                     position: 'relative' as const,
@@ -21526,7 +22420,7 @@ function IndexPopup() {
                         overflow: 'hidden'
                       }}>
                         {tx.type === 'vault-proposal' || tx.type === 'vault-execute' ? (
-                          <img src={chrome.runtime.getURL('assets/squads-logo.png')} alt="Squads" style={{ width: 24, height: 24, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+                          <img src={getAssetUrl('assets/squads-logo.png')} alt="Squads" style={{ width: 24, height: 24, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
                         ) : (
                           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={tx.type === 'swap' ? 'rgba(255, 255, 255, 0.7)' : tx.type === 'receive' ? '#10b981' : tx.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
                             {tx.type === 'swap' ? (
@@ -21593,16 +22487,17 @@ function IndexPopup() {
           display: 'flex',
           flexDirection: 'column'
         }}>
+          {/* Scrollable Content */}
           <div style={{
             padding: '16px 20px',
             width: '100%',
             flex: 1,
             display: 'flex',
             flexDirection: 'column',
-            overflow: 'hidden'
+            overflowY: 'auto'
           }}>
             {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexShrink: 0 }}>
               <h2 style={{ fontSize: 17, fontWeight: 600, margin: 0 }}>Transaction Details</h2>
               <button onClick={() => setSelectedTransaction(null)} style={{
                 background: 'rgba(255, 255, 255, 0.1)',
@@ -21635,7 +22530,7 @@ function IndexPopup() {
                 margin: '0 auto 12px'
               }}>
                 {selectedTransaction.type === 'vault-proposal' || selectedTransaction.type === 'vault-execute' ? (
-                  <img src={chrome.runtime.getURL('assets/squads-logo.png')} alt="Squads" style={{ width: 32, height: 32, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+                  <img src={getAssetUrl('assets/squads-logo.png')} alt="Squads" style={{ width: 32, height: 32, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
                 ) : (
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={selectedTransaction.type === 'swap' ? 'rgba(255, 255, 255, 0.7)' : selectedTransaction.type === 'receive' ? '#10b981' : selectedTransaction.type === 'send' ? '#ef4444' : '#fff'} strokeWidth="2">
                     {selectedTransaction.type === 'swap' ? (
@@ -21751,7 +22646,7 @@ function IndexPopup() {
                 border: '1px solid rgba(255, 255, 255, 0.05)'
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                  <img src={chrome.runtime.getURL('assets/squads-logo.png')} alt="Squads" style={{ width: 16, height: 16, filter: 'brightness(0) invert(1)', opacity: 0.7 }} />
+                  <img src={getAssetUrl('assets/squads-logo.png')} alt="Squads" style={{ width: 16, height: 16, filter: 'brightness(0) invert(1)', opacity: 0.7 }} />
                   <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255, 255, 255, 0.7)' }}>Powered by Squads</span>
                 </div>
                 <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', lineHeight: 1.4 }}>
@@ -21838,21 +22733,25 @@ function IndexPopup() {
                 </div>
               </div>
             )}
+          </div>
 
-            {/* Spacer to push button to bottom */}
-            <div style={{ flex: 1 }} />
-
-            {/* View on Orb Button */}
+          {/* Fixed Footer - View on Orb Button */}
+          <div style={{ 
+            padding: '16px 20px', 
+            borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+            flexShrink: 0,
+            background: '#121216'
+          }}>
             <button
               onClick={() => window.open(`https://orb.helius.dev/tx/${selectedTransaction.signature}?tab=summary`, '_blank')}
               style={{
                 width: '100%',
-                padding: '12px 16px',
+                padding: '14px 16px',
                 background: 'rgba(255, 255, 255, 0.05)',
                 border: '1px solid rgba(255, 255, 255, 0.1)',
                 borderRadius: 12,
                 color: 'rgba(255, 255, 255, 0.8)',
-                fontSize: 13,
+                fontSize: 14,
                 fontWeight: 500,
                 cursor: 'pointer',
                 display: 'flex',
@@ -21879,7 +22778,7 @@ function IndexPopup() {
           color: "rgba(255, 255, 255, 0.15)",
           padding: "12px 0 8px 0"
         }}>
-          V1.2.3 Mobile
+          v1.0.2 Mobile Beta
         </div>
     </div>
   )
