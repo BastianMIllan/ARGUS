@@ -2806,6 +2806,221 @@ const loadPrivacyCash = async () => {
     return PrivacyCashClass;
 };
 
+// =============================================================================
+// GHOST TRANSFER LITE - Intermediary-based privacy transfers
+// =============================================================================
+// Since Privacy Cash SDK crashes with WASM in server environments, we implement
+// a simpler privacy layer that:
+// 1. Routes funds through the server's intermediary wallet
+// 2. Breaks the direct on-chain link between sender and recipient
+// 3. Adds timing obfuscation
+// 
+// This provides practical privacy from casual chain observers while 
+// full ZK privacy (Privacy Cash) is being worked on.
+
+const GHOST_FEE_RATE = 0.005; // 0.5% fee for ghost transfers
+const GHOST_MIN_SOL = 0.01 * 1e9; // Min 0.01 SOL (10M lamports)
+const GHOST_MAX_SOL = 10 * 1e9; // Max 10 SOL
+
+interface GhostTransferRequest {
+    fromSecretKey: string;
+    toAddress: string;
+    amountLamports: number;
+}
+
+// Execute a Ghost Transfer Lite (intermediary-based)
+async function executeGhostTransferLite(req: GhostTransferRequest): Promise<{
+    success: boolean;
+    depositSignature?: string;
+    withdrawSignature?: string;
+    fee?: number;
+    error?: string;
+}> {
+    const { fromSecretKey, toAddress, amountLamports } = req;
+    
+    // Validate inputs
+    if (amountLamports < GHOST_MIN_SOL) {
+        return { success: false, error: `Minimum amount is ${GHOST_MIN_SOL / 1e9} SOL` };
+    }
+    if (amountLamports > GHOST_MAX_SOL) {
+        return { success: false, error: `Maximum amount is ${GHOST_MAX_SOL / 1e9} SOL` };
+    }
+    
+    try {
+        // Decode sender's keypair
+        const senderKeypair = Keypair.fromSecretKey(bs58.decode(fromSecretKey));
+        const recipientPubkey = new PublicKey(toAddress);
+        
+        // Calculate fee
+        const fee = Math.floor(amountLamports * GHOST_FEE_RATE);
+        const amountAfterFee = amountLamports - fee;
+        
+        console.log(`[GhostLite] Transfer: ${amountLamports / 1e9} SOL from ${senderKeypair.publicKey.toBase58()} to ${toAddress}`);
+        console.log(`[GhostLite] Fee: ${fee / 1e9} SOL (${GHOST_FEE_RATE * 100}%)`);
+        
+        // Step 1: Transfer from sender to server intermediary
+        const { Transaction, SystemProgram } = await import('@solana/web3.js');
+        
+        // Create deposit transaction (sender -> server)
+        const depositTx = new Transaction().add(
+            SystemProgram.transfer({
+                fromPubkey: senderKeypair.publicKey,
+                toPubkey: SERVER_KEYPAIR.publicKey,
+                lamports: amountLamports
+            })
+        );
+        
+        // Get recent blockhash
+        const { blockhash } = await connection.getLatestBlockhash('confirmed');
+        depositTx.recentBlockhash = blockhash;
+        depositTx.feePayer = senderKeypair.publicKey;
+        
+        // Sign and send deposit transaction
+        depositTx.sign(senderKeypair);
+        const depositSig = await connection.sendRawTransaction(depositTx.serialize());
+        await connection.confirmTransaction(depositSig, 'confirmed');
+        console.log(`[GhostLite] Deposit confirmed: ${depositSig}`);
+        
+        // Step 2: Random delay (1-5 seconds) to obfuscate timing
+        const delay = Math.floor(Math.random() * 4000) + 1000;
+        console.log(`[GhostLite] Waiting ${delay}ms for timing obfuscation...`);
+        await new Promise(r => setTimeout(r, delay));
+        
+        // Step 3: Transfer from server to recipient
+        const withdrawTx = new Transaction().add(
+            SystemProgram.transfer({
+                fromPubkey: SERVER_KEYPAIR.publicKey,
+                toPubkey: recipientPubkey,
+                lamports: amountAfterFee
+            })
+        );
+        
+        const { blockhash: withdrawBlockhash } = await connection.getLatestBlockhash('confirmed');
+        withdrawTx.recentBlockhash = withdrawBlockhash;
+        withdrawTx.feePayer = SERVER_KEYPAIR.publicKey;
+        
+        withdrawTx.sign(SERVER_KEYPAIR);
+        const withdrawSig = await connection.sendRawTransaction(withdrawTx.serialize());
+        await connection.confirmTransaction(withdrawSig, 'confirmed');
+        console.log(`[GhostLite] Withdraw confirmed: ${withdrawSig}`);
+        
+        return {
+            success: true,
+            depositSignature: depositSig,
+            withdrawSignature: withdrawSig,
+            fee
+        };
+        
+    } catch (error: any) {
+        console.error('[GhostLite] Error:', error);
+        return { success: false, error: error.message };
+    }
+}
+
+// =============================================================================
+// GHOST LITE ENDPOINTS (Working, non-ZK privacy transfers)
+// =============================================================================
+
+// Ghost Lite - Execute private transfer via intermediary
+app.post('/ghost/lite/transfer', async (req, res) => {
+    try {
+        const { secretKey, recipient, amount } = req.body;
+        
+        if (!secretKey || !recipient || !amount) {
+            return res.status(400).json({
+                error: 'Missing required fields',
+                required: ['secretKey', 'recipient', 'amount (in lamports)']
+            });
+        }
+        
+        // Validate recipient
+        try {
+            new PublicKey(recipient);
+        } catch {
+            return res.status(400).json({ error: 'Invalid recipient address' });
+        }
+        
+        const result = await executeGhostTransferLite({
+            fromSecretKey: secretKey,
+            toAddress: recipient,
+            amountLamports: amount
+        });
+        
+        if (result.success) {
+            res.json({
+                success: true,
+                message: 'Ghost transfer completed',
+                depositSignature: result.depositSignature,
+                withdrawSignature: result.withdrawSignature,
+                fee: {
+                    lamports: result.fee,
+                    formatted: `${(result.fee! / 1e9).toFixed(6)} SOL`
+                },
+                privacy: {
+                    type: 'intermediary',
+                    description: 'Funds routed through ARGUS intermediary wallet with timing obfuscation'
+                }
+            });
+        } else {
+            res.status(400).json({
+                success: false,
+                error: result.error
+            });
+        }
+    } catch (error: any) {
+        console.error('[GhostLite] Endpoint error:', error);
+        res.status(500).json({
+            success: false,
+            error: error.message || 'Ghost transfer failed'
+        });
+    }
+});
+
+// Ghost Lite - Get fee estimate
+app.get('/ghost/lite/fees', (req, res) => {
+    res.json({
+        success: true,
+        feeRate: GHOST_FEE_RATE,
+        feePercentage: `${GHOST_FEE_RATE * 100}%`,
+        minimumAmount: {
+            lamports: GHOST_MIN_SOL,
+            formatted: `${GHOST_MIN_SOL / 1e9} SOL`
+        },
+        maximumAmount: {
+            lamports: GHOST_MAX_SOL,
+            formatted: `${GHOST_MAX_SOL / 1e9} SOL`
+        },
+        privacyType: 'intermediary',
+        description: 'Funds are routed through an intermediary wallet with random timing delays to break the direct on-chain link between sender and recipient.'
+    });
+});
+
+// Ghost Lite - Check status
+app.get('/ghost/lite/status', async (req, res) => {
+    try {
+        // Check server wallet balance (intermediary needs funds for gas)
+        const balance = await connection.getBalance(SERVER_KEYPAIR.publicKey);
+        const available = balance > 0.01 * 1e9; // Need at least 0.01 SOL for gas
+        
+        res.json({
+            success: true,
+            available,
+            intermediaryWallet: SERVER_KEYPAIR.publicKey.toBase58(),
+            intermediaryBalance: {
+                lamports: balance,
+                formatted: `${(balance / 1e9).toFixed(4)} SOL`
+            },
+            minimumBalance: '0.01 SOL (for gas)',
+            note: available ? 'Ghost Lite transfers ready' : 'Intermediary wallet needs funding for gas fees'
+        });
+    } catch (error: any) {
+        res.status(500).json({
+            success: false,
+            error: error.message
+        });
+    }
+});
+
 // Ghost Transfer - Debug/Test endpoint to check each step
 app.post('/ghost/test', async (req, res) => {
     const steps: { step: string; status: string; details?: any; error?: string }[] = [];
