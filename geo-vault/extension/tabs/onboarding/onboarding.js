@@ -35,7 +35,7 @@ function showStep(stepId) {
 }
 
 // Navigation
-function nextStep(step) {
+async function nextStep(step) {
     const current = document.querySelector('.step:not(.hidden)');
     
     // Validation
@@ -63,7 +63,14 @@ function nextStep(step) {
         }
         
         userData.password = password;
-        generateWallet();
+        
+        // Show the seed step first (with loading spinner)
+        current.classList.add('hidden');
+        document.getElementById(`step-${step}`).classList.remove('hidden');
+        
+        // Now generate the wallet and wait for it to complete
+        await generateWallet();
+        return; // Already navigated to seed step
     }
     
     current.classList.add('hidden');
@@ -80,30 +87,52 @@ function prevStep(step) {
 async function generateWallet() {
     // Generate using Solana web3.js (we'll load this via extension storage)
     // For now, request wallet creation from extension
-    const response = await chrome.runtime.sendMessage({
-        type: 'GENERATE_WALLET',
-        password: userData.password
-    });
-    
-    if (response.success) {
-        userData.seedPhrase = response.seedPhrase;
-        userData.publicKey = response.publicKey;
-        userData.secretKey = response.secretKey;
-        seedWords = response.seedPhrase.split(' ');
-        displaySeedPhrase();
+    try {
+        console.log('[ARGUS] Generating wallet with password...');
+        const response = await chrome.runtime.sendMessage({
+            type: 'GENERATE_WALLET',
+            password: userData.password
+        });
+        
+        console.log('[ARGUS] Generate wallet response:', response);
+        
+        if (response && response.success) {
+            userData.seedPhrase = response.seedPhrase;
+            userData.publicKey = response.publicKey;
+            userData.secretKey = response.secretKey;
+            seedWords = response.seedPhrase.split(' ');
+            console.log('[ARGUS] Seed words generated:', seedWords.length, 'words');
+            displaySeedPhrase();
+        } else {
+            console.error('[ARGUS] Failed to generate wallet:', response?.error || 'Unknown error');
+            alert('Failed to generate wallet. Please try again.');
+        }
+    } catch (error) {
+        console.error('[ARGUS] Error generating wallet:', error);
+        alert('Error generating wallet: ' + error.message);
     }
 }
 
 function displaySeedPhrase() {
     const container = document.getElementById('seed-phrase');
+    if (!container) {
+        console.error('[ARGUS] Seed phrase container not found!');
+        return;
+    }
+    
+    // Clear the container (removes loading spinner)
     container.innerHTML = '';
     
+    // The container already has grid styling from CSS (.seed-phrase-container)
+    // Just add the seed words directly
     seedWords.forEach((word, index) => {
         const div = document.createElement('div');
         div.className = 'seed-word';
         div.innerHTML = `<span class="number">${index + 1}.</span>${word}`;
         container.appendChild(div);
     });
+    
+    console.log('[ARGUS] Seed phrase displayed with', seedWords.length, 'words');
 }
 
 // Password Strength

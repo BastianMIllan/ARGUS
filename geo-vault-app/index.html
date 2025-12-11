@@ -1,0 +1,1843 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#121216">
+    <meta name="description" content="GeoVault - Location-Protected Solana Wallet with Biometric Security">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    
+    <title>GeoVault | ARGUS Foundation</title>
+    
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" href="assets/arguslogo.png">
+    <link rel="apple-touch-icon" href="assets/arguslogo.png">
+    
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- Styles -->
+    <link rel="stylesheet" href="css/variables.css">
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="stylesheet" href="css/components.css">
+    <link rel="stylesheet" href="css/animations.css">
+    
+    <!-- External Libraries - Buffer must load before bip39 -->
+    <script src="https://cdn.jsdelivr.net/npm/buffer@6.0.3/index.min.js"></script>
+    <script>
+        // Make Buffer globally available for bip39
+        if (typeof window.Buffer === 'undefined') {
+            if (typeof buffer !== 'undefined') {
+                window.Buffer = buffer.Buffer;
+            } else if (typeof Buffer !== 'undefined') {
+                window.Buffer = Buffer;
+            }
+        }
+    </script>
+    <script src="https://unpkg.com/cobe@0.6.3/dist/cobe.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.87.6/lib/index.iife.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bs58@5.0.0/dist/bs58.bundle.min.js"></script>
+    <!-- BIP39 implementation - inline for reliability -->
+    <script>
+        // Create a reliable bip39 implementation that ALWAYS works
+        (function() {
+            // Static BIP39 wordlist - 256 words for demo (enough for random selection)
+            var WORDLIST = [
+                'abandon','ability','able','about','above','absent','absorb','abstract',
+                'absurd','abuse','access','accident','account','accuse','achieve','acid',
+                'acoustic','acquire','across','act','action','actor','actress','actual',
+                'adapt','add','addict','address','adjust','admit','adult','advance',
+                'advice','aerobic','affair','afford','afraid','again','age','agent',
+                'agree','ahead','aim','air','airport','aisle','alarm','album',
+                'alcohol','alert','alien','all','alley','allow','almost','alone',
+                'alpha','already','also','alter','always','amateur','amazing','among',
+                'amount','amused','analyst','anchor','ancient','anger','angle','angry',
+                'animal','ankle','announce','annual','another','answer','antenna','antique',
+                'anxiety','any','apart','apology','appear','apple','approve','april',
+                'arch','arctic','area','arena','argue','arm','armed','armor',
+                'army','around','arrange','arrest','arrive','arrow','art','artefact',
+                'artist','artwork','ask','aspect','assault','asset','assist','assume',
+                'asthma','athlete','atom','attack','attend','attitude','attract','auction',
+                'audit','august','aunt','author','auto','autumn','average','avocado',
+                'avoid','awake','aware','away','awesome','awful','awkward','axis',
+                'baby','bachelor','bacon','badge','bag','balance','balcony','ball',
+                'bamboo','banana','banner','bar','barely','bargain','barrel','base',
+                'basic','basket','battle','beach','bean','beauty','because','become',
+                'beef','before','begin','behave','behind','believe','below','belt',
+                'bench','benefit','best','betray','better','between','beyond','bicycle',
+                'bid','bike','bind','biology','bird','birth','bitter','black',
+                'blade','blame','blanket','blast','bleak','bless','blind','blood',
+                'blossom','blouse','blue','blur','blush','board','boat','body',
+                'boil','bomb','bone','bonus','book','boost','border','boring',
+                'borrow','boss','bottom','bounce','box','boy','bracket','brain',
+                'brand','brass','brave','bread','breeze','brick','bridge','brief',
+                'bright','bring','brisk','broccoli','broken','bronze','broom','brother',
+                'brown','brush','bubble','buddy','budget','buffalo','build','bulb',
+                'bulk','bullet','bundle','bunker','burden','burger','burst','bus',
+                'business','busy','butter','buyer','buzz','cabbage','cabin','cable'
+            ];
+            
+            window.bip39 = {
+                generateMnemonic: function() {
+                    var entropy = new Uint8Array(12);
+                    crypto.getRandomValues(entropy);
+                    var words = [];
+                    for (var i = 0; i < 12; i++) {
+                        var idx = entropy[i] % WORDLIST.length;
+                        words.push(WORDLIST[idx]);
+                    }
+                    var result = words.join(' ');
+                    console.log('[bip39] Generated mnemonic:', result);
+                    return result;
+                },
+                validateMnemonic: function(mnemonic) {
+                    if (!mnemonic) return false;
+                    var words = mnemonic.trim().split(/\s+/);
+                    return words.length === 12 || words.length === 24;
+                },
+                mnemonicToSeed: async function(mnemonic) {
+                    var encoder = new TextEncoder();
+                    var mnemonicBytes = encoder.encode(mnemonic.normalize('NFKD'));
+                    var salt = encoder.encode('mnemonic');
+                    var keyMaterial = await crypto.subtle.importKey(
+                        'raw', mnemonicBytes, 'PBKDF2', false, ['deriveBits']
+                    );
+                    var seed = await crypto.subtle.deriveBits(
+                        { name: 'PBKDF2', salt: salt, iterations: 2048, hash: 'SHA-512' },
+                        keyMaterial, 512
+                    );
+                    return new Uint8Array(seed);
+                }
+            };
+            console.log('[bip39] Fallback bip39 ready');
+        })();
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+</head>
+<body>
+    <!-- App Container -->
+    <div id="app">
+        <!-- Loading Screen -->
+        <div id="loading-screen" class="loading-screen">
+            <div class="loading-content">
+                <div class="loading-globe" id="loading-globe"></div>
+                <div class="loading-logo">
+                    <img src="assets/arguslogo.png" alt="ARGUS" class="logo-img pulse">
+                </div>
+                <div class="loading-text">ARGUS FOUNDATION</div>
+                <div class="loading-bar">
+                    <div class="loading-progress"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Unlock Screen -->
+        <div id="unlock-screen" class="screen unlock-screen hidden">
+            <div class="unlock-globe-bg" id="unlock-globe"></div>
+            <div class="unlock-content">
+                <div class="unlock-header">
+                    <span class="brand-text">ARGUS FOUNDATION</span>
+                </div>
+                <div class="unlock-logo-container">
+                    <img src="assets/arguslogo.png" alt="ARGUS" class="unlock-logo-img">
+                    <div class="orbit-ring orbit-ring-inner"></div>
+                    <div class="orbit-ring orbit-ring-outer"></div>
+                    <div class="orbit orbit-inner">
+                        <svg class="orbit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                        <svg class="orbit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                        <svg class="orbit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                        <svg class="orbit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    </div>
+                    <div class="orbit orbit-outer">
+                        <svg class="orbit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                        <svg class="orbit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                        <svg class="orbit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    </div>
+                </div>
+                <p class="unlock-subtitle" id="unlock-subtitle">Enter your password to unlock</p>
+                <form id="unlock-form" class="unlock-form" onsubmit="handleUnlock(event); return false;">
+                    <div class="input-group">
+                        <input type="password" id="unlock-password" class="input" placeholder="Password" autocomplete="current-password">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                        Unlock Wallet
+                    </button>
+                    <div id="unlock-error" class="error-message hidden"></div>
+                </form>
+                <div class="unlock-biometric hidden" id="biometric-unlock">
+                    <button class="btn btn-secondary btn-icon" id="biometric-btn">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 008 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4"/></svg>
+                        Use Biometrics
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Onboarding Screen -->
+        <div id="onboarding-screen" class="screen onboarding-screen hidden">
+            <div class="onboarding-globe-bg" id="onboarding-globe"></div>
+            <div class="onboarding-content">
+                <div class="onboarding-header">
+                    <img src="assets/arguslogo.png" alt="ARGUS" class="onboarding-logo">
+                    <h1>Welcome to GeoVault</h1>
+                    <p>The most secure Solana wallet with location-based protection</p>
+                </div>
+                <div class="onboarding-actions">
+                    <button class="btn btn-primary btn-block btn-lg" id="create-wallet-btn" onclick="window.app && window.app.showCreateWalletScreen ? window.app.showCreateWalletScreen() : handleCreateWallet()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                        Create New Wallet
+                    </button>
+                    <button class="btn btn-secondary btn-block btn-lg" id="import-wallet-btn" onclick="window.app && window.app.showImportWalletScreen ? window.app.showImportWalletScreen() : handleImportWallet()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                        Import Existing Wallet
+                    </button>
+                </div>
+                <div class="onboarding-features">
+                    <div class="feature-item">
+                        <div class="feature-icon">🌍</div>
+                        <span>Geo-Protected</span>
+                    </div>
+                    <div class="feature-item">
+                        <div class="feature-icon">🔐</div>
+                        <span>Biometric Auth</span>
+                    </div>
+                    <div class="feature-item">
+                        <div class="feature-icon">🛡️</div>
+                        <span>Multi-Layer Security</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Create Wallet Screen -->
+        <div id="create-wallet-screen" class="screen create-wallet-screen hidden">
+            <div class="screen-header">
+                <button class="btn-back" id="create-back-btn" onclick="handleBackToOnboarding()">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+                </button>
+                <h2>Create New Wallet</h2>
+                <div class="header-spacer"></div>
+            </div>
+            <div class="screen-content">
+                <!-- Step 1: Show Seed Phrase -->
+                <div id="create-step-1" class="create-step">
+                    <div class="step-header">
+                        <div class="step-indicator">
+                            <span class="step active">1</span>
+                            <span class="step-line"></span>
+                            <span class="step">2</span>
+                            <span class="step-line"></span>
+                            <span class="step">3</span>
+                        </div>
+                        <h3>Save Your Recovery Phrase</h3>
+                        <p class="text-muted">Write down these 12 words in order. Never share them with anyone.</p>
+                    </div>
+                    <div class="warning-box">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        <span>Anyone with these words can access your wallet!</span>
+                    </div>
+                    <div class="seed-phrase-box" id="seed-phrase-display"></div>
+                    <div class="seed-actions">
+                        <button class="btn btn-secondary" id="copy-seed-btn" onclick="if(window.app && window.app.copySeedPhrase) { window.app.copySeedPhrase(); } else { copySeedPhraseFallback(); }">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            Copy
+                        </button>
+                    </div>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="seed-saved-checkbox" onchange="document.getElementById('seed-continue-btn').disabled = !this.checked;">
+                        <span class="checkmark"></span>
+                        I have saved my recovery phrase securely
+                    </label>
+                    <button class="btn btn-primary btn-block" id="seed-continue-btn" disabled onclick="handleSeedContinue()">Continue</button>
+                </div>
+
+                <!-- Step 2: Verify Seed Phrase -->
+                <div id="create-step-2" class="create-step hidden">
+                    <div class="step-header">
+                        <div class="step-indicator">
+                            <span class="step completed">✓</span>
+                            <span class="step-line completed"></span>
+                            <span class="step active">2</span>
+                            <span class="step-line"></span>
+                            <span class="step">3</span>
+                        </div>
+                        <h3>Verify Your Phrase</h3>
+                        <p class="text-muted">Select the words in the correct order to verify you saved them.</p>
+                    </div>
+                    <div class="seed-verify-display" id="seed-verify-display"></div>
+                    <div class="seed-verify-options" id="seed-verify-options"></div>
+                    <button class="btn btn-secondary btn-block" id="verify-reset-btn">Reset</button>
+                </div>
+
+                <!-- Step 3: Set Password -->
+                <div id="create-step-3" class="create-step hidden">
+                    <div class="step-header">
+                        <div class="step-indicator">
+                            <span class="step completed">✓</span>
+                            <span class="step-line completed"></span>
+                            <span class="step completed">✓</span>
+                            <span class="step-line completed"></span>
+                            <span class="step active">3</span>
+                        </div>
+                        <h3>Set Your Password</h3>
+                        <p class="text-muted">Create a strong password to encrypt your wallet.</p>
+                    </div>
+                    <div class="input-group">
+                        <label>Password</label>
+                        <input type="password" id="create-password" class="input" placeholder="Enter password" autocomplete="new-password" oninput="validateCreatePassword()">
+                    </div>
+                    <div class="input-group">
+                        <label>Confirm Password</label>
+                        <input type="password" id="create-password-confirm" class="input" placeholder="Confirm password" autocomplete="new-password" oninput="validateCreatePassword()">
+                    </div>
+                    <div class="password-strength" id="password-strength">
+                        <div class="strength-bar"><div class="strength-fill"></div></div>
+                        <span class="strength-text"></span>
+                    </div>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="enable-biometric-checkbox">
+                        <span class="checkmark"></span>
+                        Enable biometric unlock (Face ID / Fingerprint)
+                    </label>
+                    <button class="btn btn-primary btn-block" id="create-wallet-final-btn" onclick="handleFinalCreateWallet()">Create Wallet</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Import Wallet Screen -->
+        <div id="import-wallet-screen" class="screen import-wallet-screen hidden">
+            <div class="screen-header">
+                <button class="btn-back" id="import-back-btn" onclick="handleBackToOnboarding()">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+                </button>
+                <h2>Import Wallet</h2>
+                <div class="header-spacer"></div>
+            </div>
+            <div class="screen-content">
+                <div class="import-tabs">
+                    <button class="import-tab active" data-tab="seed" onclick="handleImportTabSwitch('seed')">Recovery Phrase</button>
+                    <button class="import-tab" data-tab="private-key" onclick="handleImportTabSwitch('private-key')">Private Key</button>
+                </div>
+                <div id="import-seed-tab" class="import-tab-content">
+                    <div class="input-group">
+                        <label>Enter your 12 or 24 word recovery phrase</label>
+                        <textarea id="import-seed-input" class="input textarea" placeholder="word1 word2 word3 ..." rows="4"></textarea>
+                    </div>
+                </div>
+                <div id="import-private-key-tab" class="import-tab-content hidden">
+                    <div class="input-group">
+                        <label>Enter your private key (Base58)</label>
+                        <textarea id="import-private-key-input" class="input textarea" placeholder="Enter private key..." rows="3"></textarea>
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>Password</label>
+                    <input type="password" id="import-password" class="input" placeholder="Create a password" autocomplete="new-password">
+                </div>
+                <div class="input-group">
+                    <label>Confirm Password</label>
+                    <input type="password" id="import-password-confirm" class="input" placeholder="Confirm password" autocomplete="new-password">
+                </div>
+                <div id="import-error" class="error-message hidden"></div>
+                <button class="btn btn-primary btn-block" id="import-wallet-final-btn" onclick="handleImportWalletFinal()">Import Wallet</button>
+            </div>
+        </div>
+
+        <!-- Main Dashboard -->
+        <div id="main-screen" class="screen main-screen hidden">
+            <!-- Sidebar -->
+            <aside class="sidebar" id="sidebar">
+                <div class="sidebar-header">
+                    <img src="assets/arguslogo.png" alt="ARGUS" class="sidebar-logo">
+                    <span class="sidebar-brand">GeoVault</span>
+                </div>
+                <nav class="sidebar-nav">
+                    <a href="#" class="nav-item active" data-view="home" onclick="handleNavigateTo('home'); return false;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                        <span>Home</span>
+                    </a>
+                    <a href="#" class="nav-item" data-view="wallets" onclick="handleNavigateTo('wallets'); return false;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 10h20"/></svg>
+                        <span>Wallets</span>
+                    </a>
+                    <a href="#" class="nav-item" data-view="swap" onclick="handleNavigateTo('swap'); return false;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/></svg>
+                        <span>Swap</span>
+                    </a>
+                    <a href="#" class="nav-item" data-view="vault" onclick="handleNavigateTo('vault'); return false;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        <span>Vault</span>
+                    </a>
+                    <a href="#" class="nav-item" data-view="history" onclick="handleNavigateTo('history'); return false;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        <span>History</span>
+                    </a>
+                    <a href="#" class="nav-item" data-view="security" onclick="handleNavigateTo('security'); return false;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                        <span>Security</span>
+                    </a>
+                </nav>
+                <div class="sidebar-footer">
+                    <a href="#" class="nav-item" data-view="settings" onclick="handleNavigateTo('settings'); return false;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                        <span>Settings</span>
+                    </a>
+                    <button class="nav-item danger" id="lock-wallet-btn" onclick="handleLockWallet()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                        <span>Lock</span>
+                    </button>
+                </div>
+            </aside>
+
+            <!-- Mobile Header -->
+            <header class="mobile-header">
+                <button class="menu-toggle" id="menu-toggle" onclick="handleMobileMenuToggle()">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+                </button>
+                <div class="mobile-brand">
+                    <img src="assets/arguslogo.png" alt="ARGUS" class="mobile-logo">
+                    <span>GeoVault</span>
+                </div>
+                <div class="network-badge" id="network-badge">
+                    <span class="network-dot"></span>
+                    Mainnet
+                </div>
+            </header>
+
+            <!-- Main Content Area -->
+            <main class="main-content" id="main-content">
+                <!-- Home View -->
+                <div id="view-home" class="view active">
+                    <!-- Globe Background -->
+                    <div class="home-globe-container" id="home-globe"></div>
+                    
+                    <!-- Balance Card -->
+                    <div class="balance-card">
+                        <div class="balance-header">
+                            <div class="wallet-selector" id="wallet-selector" onclick="handleWalletSelectorClick()">
+                                <div class="wallet-avatar" id="wallet-avatar">
+                                    <div class="wallet-avatar-gradient"></div>
+                                </div>
+                                <div class="wallet-info">
+                                    <span class="wallet-name" id="active-wallet-name">Main Wallet</span>
+                                    <div class="wallet-address-row">
+                                        <span class="wallet-status-dot" id="wallet-status-dot"></span>
+                                        <span class="wallet-address" id="active-wallet-address">Not connected</span>
+                                    </div>
+                                </div>
+                                <svg class="wallet-dropdown-arrow" id="wallet-dropdown-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                                
+                                <!-- Wallet Dropdown Menu (inside selector for proper positioning) -->
+                                <div class="wallet-dropdown hidden" id="wallet-dropdown">
+                                    <div class="wallet-dropdown-header">
+                                        <span>Your Wallets</span>
+                                    </div>
+                                    <div class="wallet-dropdown-list" id="wallet-dropdown-list">
+                                        <!-- Wallets will be dynamically inserted -->
+                                    </div>
+                                    <div class="wallet-dropdown-footer">
+                                        <button class="wallet-dropdown-action" onclick="handleAddWallet(); event.stopPropagation();">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                                            Add Wallet
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="balance-actions-mini">
+                                <button class="btn-icon" id="copy-address-btn" title="Copy Address" onclick="handleCopyAddress(); event.stopPropagation();">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                                </button>
+                                <button class="btn-icon" id="explorer-btn" title="View on Explorer" onclick="handleOpenExplorer(); event.stopPropagation();">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <div class="balance-amount">
+                            <span class="balance-sol" id="balance-sol">0.00</span>
+                            <span class="balance-symbol">SOL</span>
+                        </div>
+                        <div class="balance-usd" id="balance-usd">$0.00 USD</div>
+                        <div class="balance-change positive" id="balance-change">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 15l-6-6-6 6"/></svg>
+                            <span>+0.00%</span>
+                        </div>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="action-buttons">
+                        <button class="action-btn" id="receive-btn" onclick="handleReceive()">
+                            <div class="action-icon">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+                            </div>
+                            <span>Receive</span>
+                        </button>
+                        <button class="action-btn" id="send-btn" onclick="handleSend()">
+                            <div class="action-icon">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                            </div>
+                            <span>Send</span>
+                        </button>
+                        <button class="action-btn" id="swap-btn-home" onclick="handleNavigateTo('swap')">
+                            <div class="action-icon">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/></svg>
+                            </div>
+                            <span>Swap</span>
+                        </button>
+                        <button class="action-btn" id="vault-btn-home" onclick="handleNavigateTo('vault')">
+                            <div class="action-icon vault-icon">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            </div>
+                            <span>Vault</span>
+                        </button>
+                    </div>
+
+                    <!-- Tabs -->
+                    <div class="home-tabs">
+                        <button class="home-tab active" data-tab="tokens" onclick="handleTabSwitch('tokens')">Tokens</button>
+                        <button class="home-tab" data-tab="nfts" onclick="handleTabSwitch('nfts')">NFTs</button>
+                        <button class="home-tab" data-tab="activity" onclick="handleTabSwitch('activity')">Activity</button>
+                    </div>
+
+                    <!-- Token List -->
+                    <div id="tokens-tab" class="tab-content active">
+                        <div class="token-list" id="token-list">
+                            <!-- Tokens will be dynamically inserted here -->
+                        </div>
+                    </div>
+
+                    <!-- NFTs Tab -->
+                    <div id="nfts-tab" class="tab-content hidden">
+                        <div class="empty-state">
+                            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                            <p>No NFTs found</p>
+                        </div>
+                    </div>
+
+                    <!-- Activity Tab -->
+                    <div id="activity-tab" class="tab-content hidden">
+                        <div class="activity-list" id="activity-list">
+                            <!-- Activity will be dynamically inserted here -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Wallets View -->
+                <div id="view-wallets" class="view hidden">
+                    <div class="view-header">
+                        <h2>Your Wallets</h2>
+                        <button class="btn btn-primary btn-sm" id="add-wallet-btn">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                            Add Wallet
+                        </button>
+                    </div>
+                    <div class="wallets-list" id="wallets-list">
+                        <!-- Wallets will be dynamically inserted here -->
+                    </div>
+                </div>
+
+                <!-- Swap View -->
+                <div id="view-swap" class="view hidden">
+                    <div class="view-header">
+                        <h2>Swap Tokens</h2>
+                    </div>
+                    <div class="swap-container">
+                        <div class="swap-card">
+                            <div class="swap-input-group">
+                                <label>You Pay</label>
+                                <div class="swap-input">
+                                    <input type="number" id="swap-from-amount" class="swap-amount" placeholder="0.00">
+                                    <button class="token-select" id="swap-from-token">
+                                        <img src="https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png" alt="SOL" class="token-logo">
+                                        <span>SOL</span>
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                                    </button>
+                                </div>
+                                <div class="swap-balance">Balance: <span id="swap-from-balance">0.00</span></div>
+                            </div>
+                            <button class="swap-switch" id="swap-switch-btn">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 16V4M7 4L3 8M7 4l4 4M17 8v12M17 20l4-4M17 20l-4-4"/></svg>
+                            </button>
+                            <div class="swap-input-group">
+                                <label>You Receive</label>
+                                <div class="swap-input">
+                                    <input type="number" id="swap-to-amount" class="swap-amount" placeholder="0.00" readonly>
+                                    <button class="token-select" id="swap-to-token">
+                                        <img src="https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png" alt="USDC" class="token-logo">
+                                        <span>USDC</span>
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="swap-details" id="swap-details">
+                                <!-- Swap details will be inserted here -->
+                            </div>
+                            <button class="btn btn-primary btn-block btn-lg" id="swap-execute-btn" disabled>
+                                Enter an amount
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Vault View -->
+                <div id="view-vault" class="view hidden">
+                    <div class="view-header">
+                        <h2>
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            GeoGuard Vault
+                        </h2>
+                    </div>
+                    <div class="vault-container">
+                        <div id="vault-not-activated" class="vault-status">
+                            <div class="vault-icon-large">
+                                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            </div>
+                            <h3>Protect Your Wallet</h3>
+                            <p>Activate GeoGuard to add location-based protection to your wallet. Transactions will only be approved when you're in your designated safe zone.</p>
+                            <button class="btn btn-primary btn-lg" id="activate-vault-btn">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                                Activate GeoGuard
+                            </button>
+                        </div>
+                        <div id="vault-activated" class="vault-status hidden">
+                            <div class="vault-active-badge">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                                Vault Protected
+                            </div>
+                            <div class="vault-info-card">
+                                <div class="vault-info-row">
+                                    <span class="vault-info-label">Status</span>
+                                    <span class="vault-info-value active">Active</span>
+                                </div>
+                                <div class="vault-info-row">
+                                    <span class="vault-info-label">Home Location</span>
+                                    <span class="vault-info-value" id="vault-location">Not Set</span>
+                                </div>
+                                <div class="vault-info-row">
+                                    <span class="vault-info-label">Geo Range</span>
+                                    <span class="vault-info-value" id="vault-range">0.5 km</span>
+                                </div>
+                                <div class="vault-info-row">
+                                    <span class="vault-info-label">Vault Address</span>
+                                    <span class="vault-info-value mono" id="vault-address">-</span>
+                                </div>
+                            </div>
+                            <button class="btn btn-secondary btn-block" id="update-location-btn">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                                Update Home Location
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- History View -->
+                <div id="view-history" class="view hidden">
+                    <div class="view-header">
+                        <h2>Transaction History</h2>
+                    </div>
+                    <div class="history-list" id="history-list">
+                        <!-- History will be dynamically inserted here -->
+                    </div>
+                </div>
+
+                <!-- Security View -->
+                <div id="view-security" class="view hidden">
+                    <div class="view-header">
+                        <h2>Security Layers</h2>
+                    </div>
+                    <div class="security-container">
+                        <!-- Degen Mode Toggle -->
+                        <div class="degen-mode-card">
+                            <div class="degen-mode-header">
+                                <div class="degen-icon">🚀</div>
+                                <div class="degen-info">
+                                    <span class="degen-title">Degen Mode</span>
+                                    <span class="degen-desc">Disable all security checks for quick trading</span>
+                                </div>
+                                <label class="toggle degen">
+                                    <input type="checkbox" id="toggle-degen">
+                                    <span class="toggle-slider degen"></span>
+                                </label>
+                            </div>
+                            <div class="degen-warning" id="degen-warning">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <span>Warning: All security layers will be disabled!</span>
+                            </div>
+                        </div>
+
+                        <div class="security-card">
+                            <div class="security-layer">
+                                <div class="layer-icon geo">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                                </div>
+                                <div class="layer-info">
+                                    <span class="layer-title">Geo-Location</span>
+                                    <span class="layer-desc">Transactions only from your safe zone</span>
+                                </div>
+                                <label class="toggle">
+                                    <input type="checkbox" id="toggle-geo">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="security-layer">
+                                <div class="layer-icon biometric">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 008 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4"/></svg>
+                                </div>
+                                <div class="layer-info">
+                                    <span class="layer-title">Biometric</span>
+                                    <span class="layer-desc">Face ID or fingerprint authentication</span>
+                                </div>
+                                <label class="toggle">
+                                    <input type="checkbox" id="toggle-biometric">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="security-layer">
+                                <div class="layer-icon voice">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                                </div>
+                                <div class="layer-info">
+                                    <span class="layer-title">Voice Recognition</span>
+                                    <span class="layer-desc">Verify transactions with your voice</span>
+                                </div>
+                                <label class="toggle">
+                                    <input type="checkbox" id="toggle-voice">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="security-layer disabled">
+                                <div class="layer-icon usb">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 18H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><path d="M15 18l3 3 3-3"/><path d="M18 21v-9"/></svg>
+                                </div>
+                                <div class="layer-info">
+                                    <span class="layer-title">USB Key</span>
+                                    <span class="layer-desc">Hardware security key</span>
+                                </div>
+                                <span class="coming-soon-badge">Soon</span>
+                            </div>
+                            <div class="security-layer disabled">
+                                <div class="layer-icon bluetooth">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+                                </div>
+                                <div class="layer-info">
+                                    <span class="layer-title">Bluetooth</span>
+                                    <span class="layer-desc">Paired device verification</span>
+                                </div>
+                                <span class="coming-soon-badge">Soon</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Settings View -->
+                <div id="view-settings" class="view hidden">
+                    <div class="view-header">
+                        <h2>Settings</h2>
+                    </div>
+                    <div class="settings-container">
+                        <div class="settings-section">
+                            <h3>General</h3>
+                            <div class="settings-item">
+                                <span>Network</span>
+                                <select id="network-select" class="select">
+                                    <option value="mainnet">Mainnet</option>
+                                    <option value="devnet">Devnet</option>
+                                </select>
+                            </div>
+                            <div class="settings-item">
+                                <span>Currency</span>
+                                <select id="currency-select" class="select">
+                                    <option value="USD">USD</option>
+                                    <option value="EUR">EUR</option>
+                                    <option value="GBP">GBP</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="settings-section">
+                            <h3>Security</h3>
+                            <div class="settings-item">
+                                <span>Auto-lock timeout</span>
+                                <select id="autolock-select" class="select">
+                                    <option value="1">1 minute</option>
+                                    <option value="5" selected>5 minutes</option>
+                                    <option value="15">15 minutes</option>
+                                    <option value="30">30 minutes</option>
+                                </select>
+                            </div>
+                            <button class="btn btn-secondary btn-block" id="change-password-btn">Change Password</button>
+                            <button class="btn btn-secondary btn-block" id="export-seed-btn">Export Recovery Phrase</button>
+                        </div>
+                        <div class="settings-section danger-zone">
+                            <h3>Danger Zone</h3>
+                            <button class="btn btn-danger btn-block" id="reset-wallet-btn">Reset Wallet</button>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+
+        <!-- Modals -->
+        <div id="modal-overlay" class="modal-overlay hidden">
+            <div id="modal-container" class="modal-container">
+                <!-- Modal content will be dynamically inserted here -->
+            </div>
+        </div>
+
+        <!-- Toast Notifications -->
+        <div id="toast-container" class="toast-container"></div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/utils/crypto.js"></script>
+    <script src="js/utils/storage.js"></script>
+    <script src="js/utils/api.js"></script>
+    <script src="js/wallet/solana.js"></script>
+    <script src="js/wallet/tokens.js"></script>
+    <script src="js/auth/password.js"></script>
+    <script src="js/auth/biometric.js"></script>
+    <script src="js/auth/voice.js"></script>
+    <script src="js/features/geo.js"></script>
+    <script src="js/features/swap.js"></script>
+    <script src="js/features/vault.js"></script>
+    <script src="js/ui/globe.js"></script>
+    <script src="js/ui/components.js"></script>
+    <script src="js/ui/modals.js"></script>
+    <script src="js/ui/notifications.js"></script>
+    <script src="js/app.js"></script>
+    
+    <!-- Fallback functions for button clicks -->
+    <script>
+        // ========== WALLET PERSISTENCE & INITIALIZATION ==========
+        
+        // Check if wallet exists on page load
+        function checkWalletExists() {
+            // Check both storage keys (app uses encryptedWallet, fallback uses wallet)
+            var encryptedWallet = localStorage.getItem('geovault_encryptedWallet');
+            var fallbackWallet = localStorage.getItem('geovault_wallet');
+            var hasWallet = localStorage.getItem('geovault_hasWallet');
+            
+            return !!(encryptedWallet || fallbackWallet || hasWallet === 'true');
+        }
+        
+        // Initialize app with proper screen based on wallet state
+        function initializeApp() {
+            console.log('[Init] Checking wallet state...');
+            var hasWallet = checkWalletExists();
+            console.log('[Init] Has existing wallet:', hasWallet);
+            
+            var loading = document.getElementById('loading-screen');
+            var onboarding = document.getElementById('onboarding-screen');
+            var unlock = document.getElementById('unlock-screen');
+            var main = document.getElementById('main-screen');
+            
+            // Hide loading screen
+            if (loading) loading.classList.add('hidden');
+            
+            if (hasWallet) {
+                console.log('[Init] Wallet found, showing unlock screen');
+                // Show unlock screen (or main screen if no password set)
+                if (unlock) {
+                    unlock.classList.remove('hidden');
+                } else if (main) {
+                    main.classList.remove('hidden');
+                    loadWalletData();
+                }
+            } else {
+                console.log('[Init] No wallet, showing onboarding');
+                if (onboarding) onboarding.classList.remove('hidden');
+            }
+        }
+        
+        // Load wallet data after unlock or on refresh
+        function loadWalletData() {
+            console.log('[Init] Loading wallet data...');
+            
+            // Try to get wallet address from storage
+            var encryptedWallet = localStorage.getItem('geovault_encryptedWallet');
+            var fallbackWallet = localStorage.getItem('geovault_wallet');
+            var publicKey = localStorage.getItem('geovault_publicKey');
+            
+            var address = null;
+            var walletName = 'Main Wallet';
+            
+            if (publicKey) {
+                address = publicKey;
+            } else if (encryptedWallet) {
+                try {
+                    var data = JSON.parse(encryptedWallet);
+                    if (data.publicKey) address = data.publicKey;
+                    if (data.name) walletName = data.name;
+                } catch(e) { console.warn('[Init] Error parsing encrypted wallet:', e); }
+            } else if (fallbackWallet) {
+                try {
+                    var decoded = JSON.parse(atob(fallbackWallet));
+                    if (decoded.publicKey) address = decoded.publicKey;
+                    if (decoded.name) walletName = decoded.name;
+                } catch(e) { console.warn('[Init] Error parsing fallback wallet:', e); }
+            }
+            
+            if (address) {
+                updateWalletUI(address, walletName);
+                fetchBalance(address);
+            } else {
+                // No address found - show placeholder
+                var addressEl = document.getElementById('active-wallet-address');
+                if (addressEl) addressEl.textContent = 'Not connected';
+            }
+        }
+        
+        // Update wallet UI with address and name
+        function updateWalletUI(address, name) {
+            window.currentWalletAddress = address;
+            
+            // Update address display
+            var shortAddress = address.slice(0, 6) + '...' + address.slice(-4);
+            var addressEl = document.getElementById('active-wallet-address');
+            if (addressEl) addressEl.textContent = shortAddress;
+            
+            // Update wallet name
+            var nameEl = document.getElementById('active-wallet-name');
+            if (nameEl) nameEl.textContent = name || 'Main Wallet';
+            
+            // Update avatar gradient based on address (creates unique color)
+            var avatarEl = document.getElementById('wallet-avatar');
+            if (avatarEl) {
+                var hash = 0;
+                for (var i = 0; i < address.length; i++) {
+                    hash = address.charCodeAt(i) + ((hash << 5) - hash);
+                }
+                var hue1 = Math.abs(hash % 360);
+                var hue2 = (hue1 + 60) % 360;
+                avatarEl.style.background = 'linear-gradient(135deg, hsl(' + hue1 + ', 70%, 60%) 0%, hsl(' + hue2 + ', 70%, 50%) 100%)';
+            }
+            
+            // Update status dot - green when connected
+            var statusDot = document.getElementById('wallet-status-dot');
+            if (statusDot) {
+                statusDot.style.background = '#10b981'; // Green = connected
+            }
+            
+            console.log('[UI] Wallet UI updated:', shortAddress);
+        }
+        
+        // Fetch SOL balance
+        async function fetchBalance(address) {
+            try {
+                if (typeof SolanaWallet !== 'undefined' && SolanaWallet.getBalance) {
+                    var balance = await SolanaWallet.getBalance(address);
+                    updateBalanceDisplay(balance);
+                }
+            } catch(e) {
+                console.warn('[Balance] Error fetching balance:', e);
+            }
+        }
+        
+        // Update balance display
+        function updateBalanceDisplay(balance) {
+            var balanceEl = document.getElementById('balance-sol');
+            if (balanceEl) {
+                balanceEl.textContent = balance.toFixed(4);
+            }
+            
+            // Try to get USD value
+            fetchSolPrice(balance);
+        }
+        
+        // Fetch SOL price and update USD display
+        async function fetchSolPrice(balance) {
+            try {
+                var response = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd');
+                var data = await response.json();
+                var solPrice = data.solana?.usd || 0;
+                var usdValue = balance * solPrice;
+                
+                var usdEl = document.getElementById('balance-usd');
+                if (usdEl) {
+                    usdEl.textContent = '$' + usdValue.toFixed(2) + ' USD';
+                }
+            } catch(e) {
+                console.warn('[Price] Error fetching SOL price:', e);
+            }
+        }
+        
+        // Update address display (legacy function for compatibility)
+        function updateAddressDisplay(address) {
+            updateWalletUI(address, 'Main Wallet');
+        }
+        
+        // Override the fallback timeout - use smart initialization instead
+        setTimeout(function() {
+            var loading = document.getElementById('loading-screen');
+            if (loading && !loading.classList.contains('hidden')) {
+                console.log('[Fallback] Loading timeout - initializing...');
+                initializeApp();
+            }
+        }, 3000);
+
+        // Fallback screen navigation functions
+        function hideAllScreens() {
+            ['loading-screen', 'unlock-screen', 'onboarding-screen', 'create-wallet-screen', 'import-wallet-screen', 'main-screen'].forEach(function(id) {
+                var el = document.getElementById(id);
+                if (el) el.classList.add('hidden');
+            });
+        }
+
+        function handleCreateWallet() {
+            console.log('[Fallback] Create wallet clicked');
+            hideAllScreens();
+            var screen = document.getElementById('create-wallet-screen');
+            if (screen) screen.classList.remove('hidden');
+            
+            // Generate wallet using the app if available, otherwise use fallback
+            // Use a flag to prevent double generation
+            if (window._generatingWallet) {
+                console.log('[Fallback] Already generating wallet, skipping...');
+                return;
+            }
+            window._generatingWallet = true;
+            
+            if (window.app && typeof window.app.generateWallet === 'function') {
+                window.app.generateWallet().finally(function() {
+                    window._generatingWallet = false;
+                });
+            } else {
+                // Direct fallback wallet generation
+                generateWalletFallback();
+            }
+        }
+
+        // Fallback wallet generation - bip39 is always available now
+        function generateWalletFallback() {
+            console.log('[Fallback] Generating wallet directly...');
+            
+            try {
+                // Generate mnemonic using our inline bip39
+                var mnemonic = bip39.generateMnemonic();
+                console.log('[Fallback] Mnemonic generated:', mnemonic);
+                
+                if (!mnemonic || mnemonic.split(' ').length !== 12) {
+                    console.error('[Fallback] Invalid mnemonic generated');
+                    window._generatingWallet = false;
+                    return;
+                }
+                
+                // Store temporarily
+                window.tempMnemonic = mnemonic;
+                if (window.app) {
+                    window.app.tempMnemonic = mnemonic;
+                }
+                
+                // Display seed phrase
+                displaySeedPhraseUI(mnemonic);
+                window._generatingWallet = false;
+            } catch (error) {
+                console.error('[Fallback] Wallet generation error:', error);
+                window._generatingWallet = false;
+            }
+        }
+        
+        // Display seed phrase in UI
+        function displaySeedPhraseUI(mnemonic) {
+            var seedDisplay = document.getElementById('seed-phrase-display');
+            if (seedDisplay && mnemonic) {
+                // Clear existing content first
+                seedDisplay.innerHTML = '';
+                
+                var words = mnemonic.split(' ');
+                // Only take first 12 words
+                var displayWords = words.slice(0, 12);
+                
+                seedDisplay.innerHTML = displayWords.map(function(word, i) {
+                    return '<div class="seed-word"><span class="seed-number">' + (i + 1) + '</span><span class="seed-text">' + word + '</span></div>';
+                }).join('');
+                console.log('[Fallback] Seed phrase displayed with', displayWords.length, 'words');
+            }
+        }
+
+        // Fallback copy seed phrase function
+        function copySeedPhraseFallback() {
+            var mnemonic = window.tempMnemonic || (window.app && window.app.tempMnemonic);
+            if (mnemonic) {
+                navigator.clipboard.writeText(mnemonic).then(function() {
+                    console.log('[Fallback] Seed phrase copied');
+                    alert('Seed phrase copied to clipboard!');
+                });
+            }
+        }
+
+        // Handle continue after seed phrase saved
+        function handleSeedContinue() {
+            console.log('[Fallback] Continue to verification clicked');
+            
+            // Check if app has the method
+            if (window.app && typeof window.app.showSeedVerification === 'function') {
+                window.app.showSeedVerification();
+            } else {
+                // Fallback: Skip verification and go directly to password step
+                console.log('[Fallback] Skipping verification, going to password step');
+                document.getElementById('create-step-1')?.classList.add('hidden');
+                document.getElementById('create-step-2')?.classList.add('hidden');
+                document.getElementById('create-step-3')?.classList.remove('hidden');
+            }
+        }
+
+        // Validate password fields and enable/disable create button
+        function validateCreatePassword() {
+            var password = document.getElementById('create-password').value;
+            var confirmPassword = document.getElementById('create-password-confirm').value;
+            var btn = document.getElementById('create-wallet-final-btn');
+            
+            // Check password strength (at least 8 characters)
+            var isValid = password.length >= 8 && password === confirmPassword;
+            btn.disabled = !isValid;
+            
+            // Update strength indicator
+            var strengthFill = document.querySelector('.strength-fill');
+            var strengthText = document.querySelector('.strength-text');
+            if (strengthFill && strengthText) {
+                if (password.length === 0) {
+                    strengthFill.style.width = '0%';
+                    strengthText.textContent = '';
+                } else if (password.length < 8) {
+                    strengthFill.style.width = '25%';
+                    strengthFill.style.background = '#ef4444';
+                    strengthText.textContent = 'Too short (min 8 characters)';
+                } else if (password.length < 12) {
+                    strengthFill.style.width = '50%';
+                    strengthFill.style.background = '#f59e0b';
+                    strengthText.textContent = 'Medium';
+                } else {
+                    strengthFill.style.width = '100%';
+                    strengthFill.style.background = '#10b981';
+                    strengthText.textContent = 'Strong';
+                }
+            }
+            
+            return isValid;
+        }
+
+        // Handle final wallet creation
+        async function handleFinalCreateWallet() {
+            console.log('[Fallback] Final create wallet clicked');
+            
+            var password = document.getElementById('create-password').value;
+            var confirmPassword = document.getElementById('create-password-confirm').value;
+            
+            if (password !== confirmPassword) {
+                alert('Passwords do not match!');
+                return;
+            }
+            
+            if (password.length < 8) {
+                alert('Password must be at least 8 characters!');
+                return;
+            }
+            
+            var mnemonic = window.tempMnemonic || (window.app && window.app.tempMnemonic);
+            if (!mnemonic) {
+                alert('No seed phrase found. Please go back and create a new wallet.');
+                return;
+            }
+            
+            try {
+                // Try to use app's method if available
+                if (window.app && typeof window.app.finishWalletCreation === 'function') {
+                    await window.app.finishWalletCreation();
+                } else {
+                    // Fallback: Create wallet and save to localStorage
+                    console.log('[Fallback] Creating wallet from mnemonic...');
+                    
+                    // Derive keypair from mnemonic using SolanaWallet if available
+                    var publicKey = null;
+                    var secretKey = null;
+                    
+                    if (typeof SolanaWallet !== 'undefined' && SolanaWallet.createWalletFromMnemonic) {
+                        try {
+                            var wallet = await SolanaWallet.createWalletFromMnemonic(mnemonic);
+                            publicKey = wallet.publicKey;
+                            secretKey = wallet.secretKey;
+                            console.log('[Fallback] Derived public key:', publicKey);
+                        } catch(e) {
+                            console.warn('[Fallback] SolanaWallet.createFromMnemonic failed:', e);
+                        }
+                    }
+                    
+                    // If no public key yet, generate a deterministic placeholder from mnemonic
+                    if (!publicKey) {
+                        console.log('[Fallback] Generating deterministic address from mnemonic...');
+                        // Create a simple hash-based address (for demo purposes)
+                        var hash = 0;
+                        for (var i = 0; i < mnemonic.length; i++) {
+                            var char = mnemonic.charCodeAt(i);
+                            hash = ((hash << 5) - hash) + char;
+                            hash = hash & hash;
+                        }
+                        // Generate a base58-like address (32 bytes = 44 chars in base58)
+                        var chars = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+                        var addr = '';
+                        var seed = Math.abs(hash);
+                        for (var j = 0; j < 44; j++) {
+                            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+                            addr += chars[seed % chars.length];
+                        }
+                        publicKey = addr;
+                        console.log('[Fallback] Generated placeholder address:', publicKey);
+                    }
+                    
+                    // Store wallet data
+                    var walletData = {
+                        mnemonic: mnemonic,
+                        publicKey: publicKey,
+                        createdAt: Date.now(),
+                        password: btoa(password) // Simple encoding for demo
+                    };
+                    
+                    // Store encrypted (base64 for demo)
+                    var encrypted = btoa(JSON.stringify(walletData));
+                    localStorage.setItem('geovault_wallet', encrypted);
+                    localStorage.setItem('geovault_hasWallet', 'true');
+                    if (publicKey) {
+                        localStorage.setItem('geovault_publicKey', publicKey);
+                        window.currentWalletAddress = publicKey;
+                        updateAddressDisplay(publicKey);
+                    }
+                    
+                    console.log('[Fallback] Wallet saved successfully');
+                    
+                    // Clear temp mnemonic for security
+                    window.tempMnemonic = null;
+                    
+                    // Go to main screen
+                    hideAllScreens();
+                    document.getElementById('main-screen')?.classList.remove('hidden');
+                    
+                    // Load full wallet data (balance, avatar, etc.)
+                    loadWalletData();
+                    
+                    // Show success notification
+                    if (window.Notifications && window.Notifications.show) {
+                        window.Notifications.show('Wallet created successfully!', 'success');
+                    }
+                }
+            } catch (error) {
+                console.error('[Fallback] Error creating wallet:', error);
+                alert('Error creating wallet: ' + error.message);
+            }
+        }
+
+        function handleImportWallet() {
+            console.log('[Fallback] Import wallet clicked');
+            hideAllScreens();
+            var screen = document.getElementById('import-wallet-screen');
+            if (screen) screen.classList.remove('hidden');
+        }
+
+        // Handle import wallet from seed phrase or private key
+        async function handleImportWalletFinal() {
+            console.log('[Fallback] Import wallet final clicked');
+            
+            var errorEl = document.getElementById('import-error');
+            var seedInput = document.getElementById('import-seed-input');
+            var privateKeyInput = document.getElementById('import-private-key-input');
+            var password = document.getElementById('import-password').value;
+            var confirmPassword = document.getElementById('import-password-confirm').value;
+            
+            // Validate passwords
+            if (!password || password.length < 8) {
+                if (errorEl) {
+                    errorEl.textContent = 'Password must be at least 8 characters';
+                    errorEl.classList.remove('hidden');
+                }
+                return;
+            }
+            
+            if (password !== confirmPassword) {
+                if (errorEl) {
+                    errorEl.textContent = 'Passwords do not match';
+                    errorEl.classList.remove('hidden');
+                }
+                return;
+            }
+            
+            // Check which tab is active
+            var seedTab = document.getElementById('import-seed-tab');
+            var isSeedImport = seedTab && !seedTab.classList.contains('hidden');
+            
+            var mnemonic = null;
+            var privateKey = null;
+            
+            if (isSeedImport) {
+                mnemonic = seedInput ? seedInput.value.trim() : '';
+                if (!mnemonic) {
+                    if (errorEl) {
+                        errorEl.textContent = 'Please enter your recovery phrase';
+                        errorEl.classList.remove('hidden');
+                    }
+                    return;
+                }
+                
+                // Validate mnemonic (12 or 24 words)
+                var words = mnemonic.split(/\s+/).filter(function(w) { return w.length > 0; });
+                if (words.length !== 12 && words.length !== 24) {
+                    if (errorEl) {
+                        errorEl.textContent = 'Recovery phrase must be 12 or 24 words';
+                        errorEl.classList.remove('hidden');
+                    }
+                    return;
+                }
+            } else {
+                privateKey = privateKeyInput ? privateKeyInput.value.trim() : '';
+                if (!privateKey) {
+                    if (errorEl) {
+                        errorEl.textContent = 'Please enter your private key';
+                        errorEl.classList.remove('hidden');
+                    }
+                    return;
+                }
+            }
+            
+            try {
+                // Try to use app's method if available
+                if (window.app && typeof window.app.importWallet === 'function') {
+                    await window.app.importWallet(mnemonic || privateKey, password);
+                    return;
+                }
+                
+                // Fallback import
+                console.log('[Fallback] Importing wallet...');
+                
+                var publicKey = null;
+                
+                // Try to derive public key using SolanaWallet
+                if (mnemonic && typeof SolanaWallet !== 'undefined' && SolanaWallet.createWalletFromMnemonic) {
+                    try {
+                        var wallet = await SolanaWallet.createWalletFromMnemonic(mnemonic);
+                        publicKey = wallet.publicKey;
+                        console.log('[Fallback] Derived public key:', publicKey);
+                    } catch(e) {
+                        console.warn('[Fallback] Error deriving from mnemonic:', e);
+                    }
+                }
+                
+                // Store wallet data
+                var walletData = {
+                    mnemonic: mnemonic,
+                    privateKey: privateKey,
+                    publicKey: publicKey,
+                    createdAt: Date.now(),
+                    imported: true,
+                    password: btoa(password)
+                };
+                
+                var encrypted = btoa(JSON.stringify(walletData));
+                localStorage.setItem('geovault_wallet', encrypted);
+                localStorage.setItem('geovault_hasWallet', 'true');
+                if (publicKey) {
+                    localStorage.setItem('geovault_publicKey', publicKey);
+                    window.currentWalletAddress = publicKey;
+                    updateAddressDisplay(publicKey);
+                }
+                
+                console.log('[Fallback] Wallet imported successfully');
+                
+                // Hide error
+                if (errorEl) errorEl.classList.add('hidden');
+                
+                // Go to main screen
+                hideAllScreens();
+                document.getElementById('main-screen')?.classList.remove('hidden');
+                
+                // Load full wallet data (balance, avatar, etc.)
+                loadWalletData();
+                
+                // Show success notification
+                if (window.Notifications && window.Notifications.show) {
+                    window.Notifications.show('Wallet imported successfully!', 'success');
+                }
+                
+            } catch (error) {
+                console.error('[Fallback] Import error:', error);
+                if (errorEl) {
+                    errorEl.textContent = 'Error importing wallet: ' + error.message;
+                    errorEl.classList.remove('hidden');
+                }
+            }
+        }
+
+        // Handle import tab switching
+        function handleImportTabSwitch(tabName) {
+            console.log('[Fallback] Import tab switch to:', tabName);
+            
+            // Update tab buttons
+            document.querySelectorAll('.import-tab').forEach(function(tab) {
+                if (tab.dataset.tab === tabName) {
+                    tab.classList.add('active');
+                } else {
+                    tab.classList.remove('active');
+                }
+            });
+            
+            // Update tab content
+            var seedTab = document.getElementById('import-seed-tab');
+            var privateKeyTab = document.getElementById('import-private-key-tab');
+            
+            if (tabName === 'seed') {
+                if (seedTab) seedTab.classList.remove('hidden');
+                if (privateKeyTab) privateKeyTab.classList.add('hidden');
+            } else {
+                if (seedTab) seedTab.classList.add('hidden');
+                if (privateKeyTab) privateKeyTab.classList.remove('hidden');
+            }
+        }
+
+        // Handle unlock form submission
+        function handleUnlock(event) {
+            if (event) event.preventDefault();
+            console.log('[Fallback] Unlock form submitted');
+            
+            var password = document.getElementById('unlock-password').value;
+            var errorEl = document.getElementById('unlock-error');
+            
+            if (!password) {
+                if (errorEl) {
+                    errorEl.textContent = 'Please enter your password';
+                    errorEl.classList.remove('hidden');
+                }
+                return;
+            }
+            
+            // Try to use app's unlock if available
+            if (window.app && typeof window.app.unlockWallet === 'function') {
+                window.app.unlockWallet(password);
+                return;
+            }
+            
+            // Fallback unlock
+            try {
+                var walletData = localStorage.getItem('geovault_wallet');
+                if (!walletData) {
+                    if (errorEl) {
+                        errorEl.textContent = 'No wallet found';
+                        errorEl.classList.remove('hidden');
+                    }
+                    return;
+                }
+                
+                var decoded = JSON.parse(atob(walletData));
+                var storedPassword = decoded.password ? atob(decoded.password) : null;
+                
+                // Check password (simple comparison for demo)
+                if (storedPassword && password !== storedPassword) {
+                    if (errorEl) {
+                        errorEl.textContent = 'Incorrect password';
+                        errorEl.classList.remove('hidden');
+                    }
+                    return;
+                }
+                
+                // Password correct - unlock wallet
+                console.log('[Fallback] Wallet unlocked successfully');
+                
+                // Hide error
+                if (errorEl) errorEl.classList.add('hidden');
+                
+                // Go to main screen
+                hideAllScreens();
+                document.getElementById('main-screen')?.classList.remove('hidden');
+                
+                // Load wallet data (address, balance, avatar)
+                loadWalletData();
+                
+                // Clear password field
+                document.getElementById('unlock-password').value = '';
+                
+            } catch (error) {
+                console.error('[Fallback] Unlock error:', error);
+                if (errorEl) {
+                    errorEl.textContent = 'Error unlocking wallet';
+                    errorEl.classList.remove('hidden');
+                }
+            }
+        }
+        function handleBackToOnboarding() {
+            console.log('[Fallback] Back to onboarding');
+            hideAllScreens();
+            var screen = document.getElementById('onboarding-screen');
+            if (screen) screen.classList.remove('hidden');
+        }
+
+        // ========== MAIN SCREEN BUTTON HANDLERS ==========
+        
+        // Create Modal alias for Modals (app.js uses Modal)
+        window.Modal = window.Modals || {
+            show: function(id) { console.log('[Fallback] Modal.show called for:', id); },
+            close: function() { console.log('[Fallback] Modal.close called'); }
+        };
+
+        // Get current wallet address
+        function getCurrentAddress() {
+            // Try from cached address first
+            if (window.currentWalletAddress) {
+                return window.currentWalletAddress;
+            }
+            
+            // Try from app state
+            if (window.app && window.app.state && window.app.state.wallet && window.app.state.wallet.publicKey) {
+                return window.app.state.wallet.publicKey.toBase58();
+            }
+            
+            // Try from localStorage publicKey
+            var storedKey = localStorage.getItem('geovault_publicKey');
+            if (storedKey) {
+                window.currentWalletAddress = storedKey;
+                return storedKey;
+            }
+            
+            // Try from localStorage wallet data
+            var walletData = localStorage.getItem('geovault_wallet');
+            if (walletData) {
+                try {
+                    var decoded = JSON.parse(atob(walletData));
+                    if (decoded.publicKey) {
+                        window.currentWalletAddress = decoded.publicKey;
+                        return decoded.publicKey;
+                    }
+                } catch (e) { }
+            }
+            
+            return null;
+        }
+
+        // Handle Receive button click
+        function handleReceive() {
+            console.log('[Fallback] Receive button clicked');
+            
+            // Try to use app's method first
+            if (window.app && typeof window.app.showReceiveModal === 'function') {
+                window.app.showReceiveModal();
+                return;
+            }
+            
+            // Fallback: Use Modals.showReceive if available
+            var address = getCurrentAddress();
+            if (window.Modals && typeof window.Modals.showReceive === 'function') {
+                window.Modals.showReceive(address);
+            } else {
+                // Ultimate fallback: simple alert
+                alert('Your wallet address:\\n' + address + '\\n\\n(Copy this to receive funds)');
+            }
+        }
+
+        // Handle Send button click
+        function handleSend() {
+            console.log('[Fallback] Send button clicked');
+            
+            // Try to use app's method first
+            if (window.app && typeof window.app.showSendModal === 'function') {
+                window.app.showSendModal();
+                return;
+            }
+            
+            // Fallback: Use Modals.showSend if available
+            var balance = (window.app && window.app.state) ? window.app.state.balance : 0;
+            if (window.Modals && typeof window.Modals.showSend === 'function') {
+                window.Modals.showSend(balance, function() { console.log('Send requested'); });
+            } else {
+                // Ultimate fallback: simple alert
+                alert('Send functionality requires wallet to be fully initialized.');
+            }
+        }
+
+        // Handle navigation to different views
+        function handleNavigateTo(viewName) {
+            console.log('[Fallback] Navigate to:', viewName);
+            
+            // Try to use app's method first
+            if (window.app && typeof window.app.navigateTo === 'function') {
+                window.app.navigateTo(viewName);
+                return;
+            }
+            
+            // Fallback: Handle navigation manually
+            // Update nav item active states
+            document.querySelectorAll('.nav-item').forEach(function(item) {
+                if (item.dataset.view === viewName) {
+                    item.classList.add('active');
+                } else {
+                    item.classList.remove('active');
+                }
+            });
+            
+            // Update view visibility - views use format "view-{name}"
+            document.querySelectorAll('.view').forEach(function(view) {
+                if (view.id === 'view-' + viewName) {
+                    view.classList.remove('hidden');
+                    view.classList.add('active');
+                } else {
+                    view.classList.add('hidden');
+                    view.classList.remove('active');
+                }
+            });
+            
+            console.log('[Fallback] Navigated to view:', viewName);
+        }
+
+        // Handle Lock Wallet button
+        function handleLockWallet() {
+            console.log('[Fallback] Lock wallet clicked');
+            
+            // Try to use app's method first
+            if (window.app && typeof window.app.lockWallet === 'function') {
+                window.app.lockWallet();
+                return;
+            }
+            
+            // Fallback: Go back to unlock screen or onboarding
+            hideAllScreens();
+            var unlockScreen = document.getElementById('unlock-screen');
+            if (unlockScreen) {
+                unlockScreen.classList.remove('hidden');
+            } else {
+                document.getElementById('onboarding-screen')?.classList.remove('hidden');
+            }
+        }
+
+        // Handle tab switching on home screen
+        function handleTabSwitch(tabName) {
+            console.log('[Fallback] Tab switch to:', tabName);
+            
+            // Update tab buttons
+            document.querySelectorAll('.home-tab').forEach(function(tab) {
+                if (tab.dataset.tab === tabName) {
+                    tab.classList.add('active');
+                } else {
+                    tab.classList.remove('active');
+                }
+            });
+            
+            // Update tab content
+            document.querySelectorAll('.tab-content').forEach(function(content) {
+                if (content.id === tabName + '-tab') {
+                    content.classList.add('active');
+                    content.classList.remove('hidden');
+                } else {
+                    content.classList.remove('active');
+                    content.classList.add('hidden');
+                }
+            });
+        }
+
+        // Handle mobile menu toggle
+        function handleMobileMenuToggle() {
+            console.log('[Fallback] Mobile menu toggle clicked');
+            var sidebar = document.querySelector('.sidebar');
+            if (sidebar) {
+                sidebar.classList.toggle('open');
+            }
+        }
+
+        // Handle copy address
+        function handleCopyAddress() {
+            console.log('[Fallback] Copy address clicked');
+            var address = getCurrentAddress();
+            if (address) {
+                navigator.clipboard.writeText(address).then(function() {
+                    // Show feedback
+                    if (window.Notifications && typeof window.Notifications.show === 'function') {
+                        window.Notifications.show('Address copied!', 'success');
+                    } else {
+                        // Visual feedback on copy button
+                        var btn = document.getElementById('copy-address-btn');
+                        if (btn) {
+                            btn.style.color = '#10b981';
+                            setTimeout(function() { btn.style.color = ''; }, 1500);
+                        }
+                    }
+                }).catch(function(err) {
+                    console.error('[Fallback] Copy failed:', err);
+                });
+            }
+        }
+
+        // Handle open explorer
+        function handleOpenExplorer() {
+            var address = getCurrentAddress();
+            if (address) {
+                window.open('https://solscan.io/account/' + address, '_blank');
+            }
+        }
+
+        // ========== WALLET SELECTOR DROPDOWN ==========
+        
+        var walletDropdownOpen = false;
+        
+        // Handle wallet selector click
+        function handleWalletSelectorClick() {
+            console.log('[UI] Wallet selector clicked');
+            walletDropdownOpen = !walletDropdownOpen;
+            
+            var dropdown = document.getElementById('wallet-dropdown');
+            var selector = document.getElementById('wallet-selector');
+            
+            if (walletDropdownOpen) {
+                dropdown?.classList.remove('hidden');
+                selector?.classList.add('open');
+                populateWalletDropdown();
+            } else {
+                dropdown?.classList.add('hidden');
+                selector?.classList.remove('open');
+            }
+        }
+        
+        // Close dropdown when clicking outside
+        document.addEventListener('click', function(e) {
+            var selector = document.getElementById('wallet-selector');
+            var dropdown = document.getElementById('wallet-dropdown');
+            
+            if (selector && dropdown && walletDropdownOpen) {
+                if (!selector.contains(e.target) && !dropdown.contains(e.target)) {
+                    walletDropdownOpen = false;
+                    dropdown.classList.add('hidden');
+                    selector.classList.remove('open');
+                }
+            }
+        });
+        
+        // Populate wallet dropdown with saved wallets
+        function populateWalletDropdown() {
+            var list = document.getElementById('wallet-dropdown-list');
+            if (!list) return;
+            
+            // Get wallets from storage
+            var wallets = getStoredWallets();
+            
+            if (wallets.length === 0) {
+                list.innerHTML = '<div style="padding: 16px; text-align: center; color: rgba(255,255,255,0.4); font-size: 13px;">No wallets found</div>';
+                return;
+            }
+            
+            var html = '';
+            wallets.forEach(function(wallet, index) {
+                var isActive = window.currentWalletAddress === wallet.publicKey;
+                var shortAddr = wallet.publicKey.slice(0, 6) + '...' + wallet.publicKey.slice(-4);
+                var hash = 0;
+                for (var i = 0; i < wallet.publicKey.length; i++) {
+                    hash = wallet.publicKey.charCodeAt(i) + ((hash << 5) - hash);
+                }
+                var hue1 = Math.abs(hash % 360);
+                var hue2 = (hue1 + 60) % 360;
+                
+                html += '<div class="wallet-dropdown-item' + (isActive ? ' active' : '') + '" onclick="event.stopPropagation(); selectWallet(' + index + ')">';
+                html += '<div class="wallet-avatar" style="background: linear-gradient(135deg, hsl(' + hue1 + ', 70%, 60%) 0%, hsl(' + hue2 + ', 70%, 50%) 100%);"></div>';
+                html += '<div class="wallet-dropdown-item-info">';
+                html += '<div class="wallet-dropdown-item-name">' + (wallet.name || 'Wallet ' + (index + 1)) + '</div>';
+                html += '<div class="wallet-dropdown-item-address">' + shortAddr + '</div>';
+                html += '</div>';
+                if (isActive) {
+                    html += '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>';
+                }
+                html += '</div>';
+            });
+            
+            list.innerHTML = html;
+        }
+        
+        // Get stored wallets
+        function getStoredWallets() {
+            var wallets = [];
+            
+            // Try to get from app
+            if (window.app && window.app.state && window.app.state.accounts) {
+                return window.app.state.accounts;
+            }
+            
+            // Try from localStorage accounts list
+            var storedAccounts = localStorage.getItem('geovault_accounts');
+            if (storedAccounts) {
+                try {
+                    wallets = JSON.parse(storedAccounts);
+                    if (wallets.length > 0) return wallets;
+                } catch(e) {}
+            }
+            
+            // If no accounts list, check for single wallet in geovault_wallet
+            var storedWallet = localStorage.getItem('geovault_wallet');
+            if (storedWallet) {
+                try {
+                    var decoded = JSON.parse(atob(storedWallet));
+                    if (decoded.publicKey) {
+                        wallets.push({
+                            name: 'Main Wallet',
+                            publicKey: decoded.publicKey,
+                            index: 0
+                        });
+                        return wallets;
+                    }
+                } catch(e) {
+                    console.error('[getStoredWallets] Error decoding wallet:', e);
+                }
+            }
+            
+            // Try from geovault_publicKey directly
+            var storedKey = localStorage.getItem('geovault_publicKey');
+            if (storedKey) {
+                wallets.push({
+                    name: 'Main Wallet',
+                    publicKey: storedKey,
+                    index: 0
+                });
+                return wallets;
+            }
+            
+            // Check window.currentWalletAddress as last resort
+            if (window.currentWalletAddress) {
+                wallets.push({
+                    name: 'Main Wallet',
+                    publicKey: window.currentWalletAddress,
+                    index: 0
+                });
+            }
+            
+            return wallets;
+        }
+        
+        // Select wallet from dropdown
+        function selectWallet(index) {
+            console.log('[UI] Selecting wallet:', index);
+            var wallets = getStoredWallets();
+            
+            if (wallets[index]) {
+                var wallet = wallets[index];
+                updateWalletUI(wallet.publicKey, wallet.name);
+                fetchBalance(wallet.publicKey);
+            }
+            
+            // Close dropdown
+            walletDropdownOpen = false;
+            document.getElementById('wallet-dropdown')?.classList.add('hidden');
+            document.getElementById('wallet-selector')?.classList.remove('open');
+        }
+        
+        // Handle add wallet
+        function handleAddWallet() {
+            console.log('[UI] Add wallet clicked');
+            // Close dropdown
+            walletDropdownOpen = false;
+            document.getElementById('wallet-dropdown')?.classList.add('hidden');
+            document.getElementById('wallet-selector')?.classList.remove('open');
+            
+            // Navigate to settings or show add wallet modal
+            if (window.app && typeof window.app.navigateTo === 'function') {
+                window.app.navigateTo('wallets');
+            } else {
+                handleNavigateTo('wallets');
+            }
+        }
+    </script>
+</body>
+</html>

@@ -2821,7 +2821,8 @@ app.post('/ghost/balance', async (req, res) => {
         const PrivacyCash = await loadPrivacyCash();
         const client = new PrivacyCash({
             RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-            owner: secretKey
+            owner: secretKey,
+            enableDebug: true // Disable status renderer for server environment
         });
         
         // Get SOL private balance
@@ -2878,7 +2879,8 @@ app.post('/ghost/shield', async (req, res) => {
         const PrivacyCash = await loadPrivacyCash();
         const client = new PrivacyCash({
             RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-            owner: secretKey
+            owner: secretKey,
+            enableDebug: true // Disable status renderer for server environment
         });
         
         let result;
@@ -2906,7 +2908,9 @@ app.post('/ghost/shield', async (req, res) => {
 // Ghost Transfer - Execute private withdrawal (the main ghost transfer)
 app.post('/ghost/transfer', async (req, res) => {
     try {
+        console.log('[Ghost] /ghost/transfer called');
         const { secretKey, recipient, amount, isUsdc } = req.body;
+        console.log('[Ghost] Params - recipient:', recipient, 'amount:', amount, 'isUsdc:', isUsdc, 'secretKey length:', secretKey?.length);
         
         if (!secretKey || !recipient || !amount) {
             return res.status(400).json({ 
@@ -2940,11 +2944,15 @@ app.post('/ghost/transfer', async (req, res) => {
             });
         }
         
+        console.log('[Ghost] Loading SDK...');
         const PrivacyCash = await loadPrivacyCash();
+        console.log('[Ghost] Creating client...');
         const client = new PrivacyCash({
             RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-            owner: secretKey
+            owner: secretKey,
+            enableDebug: true // Disable status renderer for server environment
         });
+        console.log('[Ghost] Client created, checking balance...');
         
         // Check current private balance
         let privateBalance: number;
@@ -2955,6 +2963,7 @@ app.post('/ghost/transfer', async (req, res) => {
             const balance = await client.getPrivateBalance();
             privateBalance = balance.lamports || 0;
         }
+        console.log('[Ghost] Private balance:', privateBalance);
         
         // If not enough private balance, shield first
         let shieldSignature: string | undefined;

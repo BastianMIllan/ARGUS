@@ -467,7 +467,9 @@ h1 {
     font-family: monospace;
     font-size: 13px;
     border: 1px solid rgba(255, 255, 255, 0.05);
+    color: #ffffff;
 }
+.seed-word .number { color: rgba(255, 255, 255, 0.3); margin-right: 6px; font-size: 11px; }
 .seed-word span { color: rgba(255, 255, 255, 0.3); margin-right: 6px; font-size: 11px; }
 
 .warning-box {
