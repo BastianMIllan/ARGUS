@@ -2944,63 +2944,115 @@ app.post('/ghost/transfer', async (req, res) => {
             });
         }
         
-        console.log('[Ghost] Loading SDK...');
-        const PrivacyCash = await loadPrivacyCash();
-        console.log('[Ghost] Creating client...');
-        const client = new PrivacyCash({
-            RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-            owner: secretKey,
-            enableDebug: true // Disable status renderer for server environment
-        });
-        console.log('[Ghost] Client created, checking balance...');
+        console.log('[Ghost] Step 1: Loading SDK...');
+        let PrivacyCash;
+        try {
+            PrivacyCash = await loadPrivacyCash();
+            console.log('[Ghost] Step 1 complete: SDK loaded');
+        } catch (sdkLoadError: any) {
+            console.error('[Ghost] SDK load failed:', sdkLoadError);
+            return res.status(500).json({ 
+                success: false, 
+                error: 'SDK load failed: ' + sdkLoadError.message,
+                step: 'sdk_load'
+            });
+        }
         
+        console.log('[Ghost] Step 2: Creating client...');
+        let client;
+        try {
+            client = new PrivacyCash({
+                RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
+                owner: secretKey,
+                enableDebug: true // Disable status renderer for server environment
+            });
+            console.log('[Ghost] Step 2 complete: Client created');
+        } catch (clientError: any) {
+            console.error('[Ghost] Client creation failed:', clientError);
+            return res.status(500).json({ 
+                success: false, 
+                error: 'Client creation failed: ' + clientError.message,
+                step: 'client_create'
+            });
+        }
+        
+        console.log('[Ghost] Step 3: Checking private balance...');
         // Check current private balance
         let privateBalance: number;
-        if (isUsdc) {
-            const balance = await client.getPrivateBalanceUSDC();
-            privateBalance = balance.base_units || 0;
-        } else {
-            const balance = await client.getPrivateBalance();
-            privateBalance = balance.lamports || 0;
+        try {
+            if (isUsdc) {
+                const balance = await client.getPrivateBalanceUSDC();
+                privateBalance = balance.base_units || 0;
+            } else {
+                const balance = await client.getPrivateBalance();
+                privateBalance = balance.lamports || 0;
+            }
+            console.log('[Ghost] Step 3 complete: Private balance:', privateBalance);
+        } catch (balanceError: any) {
+            console.error('[Ghost] Balance check failed:', balanceError);
+            return res.status(500).json({ 
+                success: false, 
+                error: 'Balance check failed: ' + balanceError.message,
+                step: 'balance_check'
+            });
         }
-        console.log('[Ghost] Private balance:', privateBalance);
         
         // If not enough private balance, shield first
         let shieldSignature: string | undefined;
         if (privateBalance < amount) {
-            console.log('[Ghost] Shielding funds first...');
+            console.log('[Ghost] Step 4: Shielding funds (private balance insufficient)...');
             try {
                 let depositResult;
                 if (isUsdc) {
+                    console.log('[Ghost] Calling depositUSDC with base_units:', amount);
                     depositResult = await client.depositUSDC({ base_units: amount });
                 } else {
+                    console.log('[Ghost] Calling deposit with lamports:', amount);
                     depositResult = await client.deposit({ lamports: amount });
                 }
                 shieldSignature = depositResult?.tx;
+                console.log('[Ghost] Step 4 complete: Shield signature:', shieldSignature);
                 
                 // Wait for indexer to catch up
+                console.log('[Ghost] Waiting 3s for indexer...');
                 await new Promise(r => setTimeout(r, 3000));
             } catch (shieldError: any) {
+                console.error('[Ghost] Shield failed:', shieldError);
                 return res.status(500).json({
                     success: false,
                     error: 'Failed to shield funds: ' + shieldError.message,
                     step: 'shield'
                 });
             }
+        } else {
+            console.log('[Ghost] Step 4: Skipped shielding (sufficient private balance)');
         }
         
         // Execute private withdrawal
-        console.log('[Ghost] Executing private withdrawal to:', recipient);
+        console.log('[Ghost] Step 5: Executing private withdrawal to:', recipient);
         let withdrawResult;
-        if (isUsdc) {
-            withdrawResult = await client.withdrawUSDC({
-                base_units: amount,
-                recipientAddress: recipient
-            });
-        } else {
-            withdrawResult = await client.withdraw({
-                lamports: amount,
-                recipientAddress: recipient
+        try {
+            if (isUsdc) {
+                console.log('[Ghost] Calling withdrawUSDC with base_units:', amount);
+                withdrawResult = await client.withdrawUSDC({
+                    base_units: amount,
+                    recipientAddress: recipient
+                });
+            } else {
+                console.log('[Ghost] Calling withdraw with lamports:', amount);
+                withdrawResult = await client.withdraw({
+                    lamports: amount,
+                    recipientAddress: recipient
+                });
+            }
+            console.log('[Ghost] Step 5 complete: Withdraw result:', withdrawResult);
+        } catch (withdrawError: any) {
+            console.error('[Ghost] Withdraw failed:', withdrawError);
+            return res.status(500).json({
+                success: false,
+                error: 'Withdraw failed: ' + withdrawError.message,
+                step: 'withdraw',
+                shieldSignature: shieldSignature || null
             });
         }
         
