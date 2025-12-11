@@ -2,6 +2,7 @@
  * Ghost Transfer for ARGUS Wallet
  * 
  * Ghost Lite - Intermediary-based private transfers
+ * Version: 2.0.0 - December 2024
  * 
  * HOW IT WORKS:
  * 1. User sends funds to ARGUS intermediary wallet
