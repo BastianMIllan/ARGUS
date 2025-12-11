@@ -2806,6 +2806,76 @@ const loadPrivacyCash = async () => {
     return PrivacyCashClass;
 };
 
+// Ghost Transfer - Debug/Test endpoint to check each step
+app.post('/ghost/test', async (req, res) => {
+    const steps: { step: string; status: string; details?: any; error?: string }[] = [];
+    
+    try {
+        const { secretKey, testBalance } = req.body;
+        
+        if (!secretKey) {
+            return res.status(400).json({ 
+                error: 'Missing secretKey',
+                message: 'Provide a wallet secret key to test'
+            });
+        }
+        
+        // Step 1: Load SDK
+        steps.push({ step: 'sdk_load', status: 'starting' });
+        let PrivacyCash;
+        try {
+            PrivacyCash = await loadPrivacyCash();
+            steps[steps.length - 1].status = 'success';
+        } catch (e: any) {
+            steps[steps.length - 1] = { step: 'sdk_load', status: 'failed', error: e.message };
+            return res.json({ success: false, steps });
+        }
+        
+        // Step 2: Create client
+        steps.push({ step: 'client_create', status: 'starting' });
+        let client;
+        try {
+            client = new PrivacyCash({
+                RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
+                owner: secretKey,
+                enableDebug: true
+            });
+            steps[steps.length - 1].status = 'success';
+        } catch (e: any) {
+            steps[steps.length - 1] = { step: 'client_create', status: 'failed', error: e.message };
+            return res.json({ success: false, steps });
+        }
+        
+        // Step 3: Get SOL balance (if requested)
+        if (testBalance) {
+            steps.push({ step: 'get_balance_sol', status: 'starting' });
+            try {
+                const balance = await client.getPrivateBalance();
+                steps[steps.length - 1] = { 
+                    step: 'get_balance_sol', 
+                    status: 'success',
+                    details: { lamports: balance.lamports || 0 }
+                };
+            } catch (e: any) {
+                steps[steps.length - 1] = { step: 'get_balance_sol', status: 'failed', error: e.message };
+                return res.json({ success: false, steps });
+            }
+        }
+        
+        res.json({ 
+            success: true, 
+            message: 'All tested steps passed',
+            steps 
+        });
+    } catch (error: any) {
+        res.json({ 
+            success: false, 
+            error: error.message,
+            steps 
+        });
+    }
+});
+
 // Ghost Transfer - Get private balance for a wallet
 app.post('/ghost/balance', async (req, res) => {
     try {
