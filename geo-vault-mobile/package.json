@@ -1,11 +1,11 @@
 {
   "name": "geo-vault-mobile",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "rm -rf dist && vite build",
+    "build": "rm -rf node_modules/.vite && vite build --force",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },
