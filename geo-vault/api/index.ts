@@ -224,6 +224,25 @@ fetchExchangeRates();
 
 // --- Endpoints ---
 
+// Health check endpoint (required for Render to know the service is alive)
+app.get('/health', (req, res) => {
+    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Root endpoint
+app.get('/', (req, res) => {
+    res.json({ 
+        name: 'ARGUS Vault API',
+        version: '1.0.0',
+        status: 'operational',
+        endpoints: {
+            health: '/health',
+            config: '/config',
+            ghostLite: '/ghost/lite/*'
+        }
+    });
+});
+
 // GET /config
 // Returns the Server's Public Key so the Extension can add it as a member.
 app.get('/config', (req, res) => {
@@ -3021,375 +3040,59 @@ app.get('/ghost/lite/status', async (req, res) => {
     }
 });
 
-// Ghost Transfer - Debug/Test endpoint to check each step
+// =============================================================================
+// OLD SDK-BASED GHOST ENDPOINTS - DISABLED
+// =============================================================================
+// These endpoints used the Privacy Cash SDK which crashes in Render's environment.
+// All functionality has been moved to Ghost Lite endpoints above.
+
+// Ghost Transfer - Debug/Test endpoint (DISABLED)
 app.post('/ghost/test', async (req, res) => {
-    const steps: { step: string; status: string; details?: any; error?: string }[] = [];
-    
-    try {
-        const { secretKey, testBalance } = req.body;
-        
-        if (!secretKey) {
-            return res.status(400).json({ 
-                error: 'Missing secretKey',
-                message: 'Provide a wallet secret key to test'
-            });
-        }
-        
-        // Step 1: Load SDK
-        steps.push({ step: 'sdk_load', status: 'starting' });
-        let PrivacyCash;
-        try {
-            PrivacyCash = await loadPrivacyCash();
-            steps[steps.length - 1].status = 'success';
-        } catch (e: any) {
-            steps[steps.length - 1] = { step: 'sdk_load', status: 'failed', error: e.message };
-            return res.json({ success: false, steps });
-        }
-        
-        // Step 2: Create client
-        steps.push({ step: 'client_create', status: 'starting' });
-        let client;
-        try {
-            client = new PrivacyCash({
-                RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-                owner: secretKey,
-                enableDebug: true
-            });
-            steps[steps.length - 1].status = 'success';
-        } catch (e: any) {
-            steps[steps.length - 1] = { step: 'client_create', status: 'failed', error: e.message };
-            return res.json({ success: false, steps });
-        }
-        
-        // Step 3: Get SOL balance (if requested)
-        if (testBalance) {
-            steps.push({ step: 'get_balance_sol', status: 'starting' });
-            try {
-                const balance = await client.getPrivateBalance();
-                steps[steps.length - 1] = { 
-                    step: 'get_balance_sol', 
-                    status: 'success',
-                    details: { lamports: balance.lamports || 0 }
-                };
-            } catch (e: any) {
-                steps[steps.length - 1] = { step: 'get_balance_sol', status: 'failed', error: e.message };
-                return res.json({ success: false, steps });
-            }
-        }
-        
-        // Step 4: Test deposit (if requested) - this is where it might crash
-        const { testDeposit, depositAmount } = req.body;
-        if (testDeposit && depositAmount) {
-            steps.push({ step: 'deposit_sol', status: 'starting', details: { lamports: depositAmount } });
-            try {
-                console.log('[Ghost Test] Attempting deposit of', depositAmount, 'lamports');
-                const depositResult = await client.deposit({ lamports: depositAmount });
-                console.log('[Ghost Test] Deposit result:', depositResult);
-                steps[steps.length - 1] = { 
-                    step: 'deposit_sol', 
-                    status: 'success',
-                    details: { 
-                        tx: depositResult?.tx,
-                        lamports: depositAmount
-                    }
-                };
-            } catch (e: any) {
-                console.error('[Ghost Test] Deposit failed:', e);
-                steps[steps.length - 1] = { step: 'deposit_sol', status: 'failed', error: e.message };
-                return res.json({ success: false, steps });
-            }
-        }
-        
-        res.json({ 
-            success: true, 
-            message: 'All tested steps passed',
-            steps 
-        });
-    } catch (error: any) {
-        res.json({ 
-            success: false, 
-            error: error.message,
-            steps 
-        });
-    }
+    res.status(503).json({
+        success: false,
+        error: 'SDK-based ghost testing is disabled',
+        alternative: 'Use Ghost Lite for privacy transfers',
+        endpoint: '/ghost/lite/transfer',
+        statusEndpoint: '/ghost/lite/status'
+    });
 });
 
-// Ghost Transfer - Get private balance for a wallet
+// Ghost Transfer - Get private balance (DISABLED)
 app.post('/ghost/balance', async (req, res) => {
-    try {
-        const { secretKey } = req.body;
-        
-        if (!secretKey) {
-            return res.status(400).json({ 
-                error: 'Missing secretKey',
-                message: 'Provide the wallet secret key (base58 encoded)'
-            });
-        }
-        
-        const PrivacyCash = await loadPrivacyCash();
-        const client = new PrivacyCash({
-            RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-            owner: secretKey,
-            enableDebug: true // Disable status renderer for server environment
-        });
-        
-        // Get SOL private balance
-        let solBalance = { lamports: 0 };
-        try {
-            solBalance = await client.getPrivateBalance();
-        } catch (e) {
-            console.log('[Ghost] No SOL private balance');
-        }
-        
-        // Get USDC private balance  
-        let usdcBalance = { base_units: 0 };
-        try {
-            usdcBalance = await client.getPrivateBalanceUSDC();
-        } catch (e) {
-            console.log('[Ghost] No USDC private balance');
-        }
-        
-        res.json({
-            success: true,
-            balance: {
-                sol: {
-                    lamports: solBalance.lamports || 0,
-                    formatted: ((solBalance.lamports || 0) / 1e9).toFixed(4)
-                },
-                usdc: {
-                    baseUnits: usdcBalance.base_units || 0,
-                    formatted: ((usdcBalance.base_units || 0) / 1e6).toFixed(2)
-                }
-            }
-        });
-    } catch (error: any) {
-        console.error('[Ghost] Balance error:', error);
-        res.status(500).json({ 
-            success: false,
-            error: error.message || 'Failed to get ghost balance'
-        });
-    }
+    res.status(503).json({
+        success: false,
+        error: 'SDK-based private balance is disabled',
+        alternative: 'Ghost Lite uses on-chain SOL - check your wallet balance directly',
+        note: 'ZK private pools are not supported in the current environment'
+    });
 });
 
-// Ghost Transfer - Shield funds (deposit into privacy pool)
+// Ghost Transfer - Shield funds (DISABLED)
 app.post('/ghost/shield', async (req, res) => {
-    try {
-        const { secretKey, amount, isUsdc } = req.body;
-        
-        if (!secretKey || !amount) {
-            return res.status(400).json({ 
-                error: 'Missing required fields',
-                required: ['secretKey', 'amount'],
-                optional: ['isUsdc (boolean, default: false)']
-            });
-        }
-        
-        const PrivacyCash = await loadPrivacyCash();
-        const client = new PrivacyCash({
-            RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-            owner: secretKey,
-            enableDebug: true // Disable status renderer for server environment
-        });
-        
-        let result;
-        if (isUsdc) {
-            result = await client.depositUSDC({ base_units: amount });
-        } else {
-            result = await client.deposit({ lamports: amount });
-        }
-        
-        res.json({
-            success: true,
-            message: 'Funds shielded successfully',
-            signature: result?.tx,
-            amount: isUsdc ? `${(amount / 1e6).toFixed(2)} USDC` : `${(amount / 1e9).toFixed(4)} SOL`
-        });
-    } catch (error: any) {
-        console.error('[Ghost] Shield error:', error);
-        res.status(500).json({ 
-            success: false,
-            error: error.message || 'Failed to shield funds'
-        });
-    }
+    res.status(503).json({
+        success: false,
+        error: 'SDK-based shielding is disabled',
+        alternative: 'Use Ghost Lite for privacy transfers',
+        endpoint: '/ghost/lite/transfer'
+    });
 });
 
-// Ghost Transfer - Execute private withdrawal (the main ghost transfer)
+// Ghost Transfer - Execute private withdrawal (DISABLED)
 app.post('/ghost/transfer', async (req, res) => {
-    try {
-        console.log('[Ghost] /ghost/transfer called');
-        const { secretKey, recipient, amount, isUsdc } = req.body;
-        console.log('[Ghost] Params - recipient:', recipient, 'amount:', amount, 'isUsdc:', isUsdc, 'secretKey length:', secretKey?.length);
-        
-        if (!secretKey || !recipient || !amount) {
-            return res.status(400).json({ 
-                error: 'Missing required fields',
-                required: ['secretKey', 'recipient', 'amount'],
-                optional: ['isUsdc (boolean, default: false)']
-            });
-        }
-        
-        // Validate recipient address
-        try {
-            new PublicKey(recipient);
-        } catch {
-            return res.status(400).json({ error: 'Invalid recipient address' });
-        }
-        
-        // Minimum amounts
-        const minSol = 0.01 * 1e9; // 0.01 SOL in lamports
-        const minUsdc = 1 * 1e6; // 1 USDC in base units
-        
-        if (!isUsdc && amount < minSol) {
-            return res.status(400).json({ 
-                error: 'Amount too low',
-                minimum: '0.01 SOL'
-            });
-        }
-        if (isUsdc && amount < minUsdc) {
-            return res.status(400).json({ 
-                error: 'Amount too low',
-                minimum: '1 USDC'
-            });
-        }
-        
-        console.log('[Ghost] Step 1: Loading SDK...');
-        let PrivacyCash;
-        try {
-            PrivacyCash = await loadPrivacyCash();
-            console.log('[Ghost] Step 1 complete: SDK loaded');
-        } catch (sdkLoadError: any) {
-            console.error('[Ghost] SDK load failed:', sdkLoadError);
-            return res.status(500).json({ 
-                success: false, 
-                error: 'SDK load failed: ' + sdkLoadError.message,
-                step: 'sdk_load'
-            });
-        }
-        
-        console.log('[Ghost] Step 2: Creating client...');
-        let client;
-        try {
-            client = new PrivacyCash({
-                RPC_url: process.env.RPC_URL || connection.rpcEndpoint,
-                owner: secretKey,
-                enableDebug: true // Disable status renderer for server environment
-            });
-            console.log('[Ghost] Step 2 complete: Client created');
-        } catch (clientError: any) {
-            console.error('[Ghost] Client creation failed:', clientError);
-            return res.status(500).json({ 
-                success: false, 
-                error: 'Client creation failed: ' + clientError.message,
-                step: 'client_create'
-            });
-        }
-        
-        console.log('[Ghost] Step 3: Checking private balance...');
-        // Check current private balance
-        let privateBalance: number;
-        try {
-            if (isUsdc) {
-                const balance = await client.getPrivateBalanceUSDC();
-                privateBalance = balance.base_units || 0;
-            } else {
-                const balance = await client.getPrivateBalance();
-                privateBalance = balance.lamports || 0;
+    res.status(503).json({
+        success: false,
+        error: 'SDK-based ghost transfers are disabled due to WASM compatibility issues',
+        alternative: 'Use Ghost Lite for privacy transfers',
+        endpoint: '/ghost/lite/transfer',
+        usage: {
+            method: 'POST',
+            body: {
+                secretKey: 'your wallet secret key (base58)',
+                recipient: 'destination address',
+                amount: 'amount in lamports'
             }
-            console.log('[Ghost] Step 3 complete: Private balance:', privateBalance);
-        } catch (balanceError: any) {
-            console.error('[Ghost] Balance check failed:', balanceError);
-            return res.status(500).json({ 
-                success: false, 
-                error: 'Balance check failed: ' + balanceError.message,
-                step: 'balance_check'
-            });
         }
-        
-        // If not enough private balance, shield first
-        let shieldSignature: string | undefined;
-        if (privateBalance < amount) {
-            console.log('[Ghost] Step 4: Shielding funds (private balance insufficient)...');
-            try {
-                let depositResult;
-                if (isUsdc) {
-                    console.log('[Ghost] Calling depositUSDC with base_units:', amount);
-                    depositResult = await client.depositUSDC({ base_units: amount });
-                } else {
-                    console.log('[Ghost] Calling deposit with lamports:', amount);
-                    depositResult = await client.deposit({ lamports: amount });
-                }
-                shieldSignature = depositResult?.tx;
-                console.log('[Ghost] Step 4 complete: Shield signature:', shieldSignature);
-                
-                // Wait for indexer to catch up
-                console.log('[Ghost] Waiting 3s for indexer...');
-                await new Promise(r => setTimeout(r, 3000));
-            } catch (shieldError: any) {
-                console.error('[Ghost] Shield failed:', shieldError);
-                return res.status(500).json({
-                    success: false,
-                    error: 'Failed to shield funds: ' + shieldError.message,
-                    step: 'shield'
-                });
-            }
-        } else {
-            console.log('[Ghost] Step 4: Skipped shielding (sufficient private balance)');
-        }
-        
-        // Execute private withdrawal
-        console.log('[Ghost] Step 5: Executing private withdrawal to:', recipient);
-        let withdrawResult;
-        try {
-            if (isUsdc) {
-                console.log('[Ghost] Calling withdrawUSDC with base_units:', amount);
-                withdrawResult = await client.withdrawUSDC({
-                    base_units: amount,
-                    recipientAddress: recipient
-                });
-            } else {
-                console.log('[Ghost] Calling withdraw with lamports:', amount);
-                withdrawResult = await client.withdraw({
-                    lamports: amount,
-                    recipientAddress: recipient
-                });
-            }
-            console.log('[Ghost] Step 5 complete: Withdraw result:', withdrawResult);
-        } catch (withdrawError: any) {
-            console.error('[Ghost] Withdraw failed:', withdrawError);
-            return res.status(500).json({
-                success: false,
-                error: 'Withdraw failed: ' + withdrawError.message,
-                step: 'withdraw',
-                shieldSignature: shieldSignature || null
-            });
-        }
-        
-        const fee = isUsdc 
-            ? withdrawResult.fee_base_units || 0
-            : withdrawResult.fee_in_lamports || 0;
-        
-        res.json({
-            success: true,
-            message: 'Ghost transfer complete',
-            recipient,
-            amount: isUsdc 
-                ? `${(amount / 1e6).toFixed(2)} USDC`
-                : `${(amount / 1e9).toFixed(4)} SOL`,
-            fee: isUsdc
-                ? `${(fee / 1e6).toFixed(4)} USDC`
-                : `${(fee / 1e9).toFixed(6)} SOL`,
-            signatures: {
-                shield: shieldSignature || null,
-                withdraw: withdrawResult.tx
-            }
-        });
-    } catch (error: any) {
-        console.error('[Ghost] Transfer error:', error);
-        res.status(500).json({ 
-            success: false,
-            error: error.message || 'Ghost transfer failed'
-        });
-    }
+    });
 });
 
 // Ghost Transfer - Get fee estimate
@@ -3450,21 +3153,18 @@ app.get('/ghost/status', async (req, res) => {
             relayerOnline = false;
         }
         
-        // Check if SDK can load (requires Node.js 24+)
-        let sdkAvailable = false;
-        let sdkError: string | null = null;
-        try {
-            await loadPrivacyCash();
-            sdkAvailable = true;
-        } catch (e: any) {
-            sdkError = e.message;
-        }
+        // SDK is known to crash in Render environment - skip loading attempt
+        // Ghost Lite is available instead
+        const sdkAvailable = false;
+        const sdkError = 'Privacy Cash SDK disabled - use Ghost Lite (/ghost/lite/*) instead';
         
-        const available = !!programInfo && relayerOnline && sdkAvailable;
+        const available = false; // Full ZK ghost is unavailable, but Ghost Lite works
         
         res.json({
             success: true,
             available,
+            ghostLiteAvailable: true,
+            ghostLiteEndpoint: '/ghost/lite/transfer',
             program: {
                 id: PRIVACY_CASH_PROGRAM.toBase58(),
                 deployed: !!programInfo
@@ -3478,7 +3178,7 @@ app.get('/ghost/status', async (req, res) => {
                 error: sdkError
             },
             supportedTokens: ['SOL', 'USDC'],
-            note: available ? 'Ghost transfers ready' : 'Ghost transfers temporarily unavailable'
+            note: 'Full ZK ghost transfers unavailable. Use Ghost Lite (/ghost/lite/*) for privacy transfers.'
         });
     } catch (error: any) {
         res.status(500).json({
