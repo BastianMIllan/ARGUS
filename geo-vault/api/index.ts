@@ -2782,14 +2782,26 @@ app.post('/api/v1/geo/request-approval', apiKeyAuth, async (req: AuthenticatedRe
 // GHOST TRANSFER API (Privacy Cash Integration)
 // =============================================================================
 // These endpoints provide anonymous/private transfers using Privacy Cash protocol
-// The backend handles the Privacy Cash SDK which requires Node.js runtime
+// The backend handles the Privacy Cash SDK which requires Node.js 24+ runtime
 
 // Privacy Cash SDK - lazy loaded to avoid startup issues
 let PrivacyCashClass: any = null;
+let privacyCashLoadError: string | null = null;
+
 const loadPrivacyCash = async () => {
+    if (privacyCashLoadError) {
+        throw new Error(privacyCashLoadError);
+    }
     if (!PrivacyCashClass) {
-        const module = await import('privacycash');
-        PrivacyCashClass = module.PrivacyCash;
+        try {
+            const module = await import('privacycash');
+            PrivacyCashClass = module.PrivacyCash;
+            console.log('[Ghost] Privacy Cash SDK loaded successfully');
+        } catch (error: any) {
+            privacyCashLoadError = `Failed to load Privacy Cash SDK: ${error.message}. Requires Node.js 24+`;
+            console.error('[Ghost]', privacyCashLoadError);
+            throw new Error(privacyCashLoadError);
+        }
     }
     return PrivacyCashClass;
 };
@@ -3069,9 +3081,21 @@ app.get('/ghost/status', async (req, res) => {
             relayerOnline = false;
         }
         
+        // Check if SDK can load (requires Node.js 24+)
+        let sdkAvailable = false;
+        let sdkError: string | null = null;
+        try {
+            await loadPrivacyCash();
+            sdkAvailable = true;
+        } catch (e: any) {
+            sdkError = e.message;
+        }
+        
+        const available = !!programInfo && relayerOnline && sdkAvailable;
+        
         res.json({
             success: true,
-            available: !!programInfo && relayerOnline,
+            available,
             program: {
                 id: PRIVACY_CASH_PROGRAM.toBase58(),
                 deployed: !!programInfo
@@ -3080,8 +3104,12 @@ app.get('/ghost/status', async (req, res) => {
                 url: 'https://api3.privacycash.org',
                 online: relayerOnline
             },
+            sdk: {
+                loaded: sdkAvailable,
+                error: sdkError
+            },
             supportedTokens: ['SOL', 'USDC'],
-            note: 'Ghost transfers use Privacy Cash for anonymous transactions'
+            note: available ? 'Ghost transfers ready' : 'Ghost transfers temporarily unavailable'
         });
     } catch (error: any) {
         res.status(500).json({
