@@ -3058,10 +3058,10 @@ app.get('/ghost/status', async (req, res) => {
         const PRIVACY_CASH_PROGRAM = new PublicKey('9fhQBbumKEFuXtMBDw8AaQyAjCorLGJQiS3skWZdQyQD');
         const programInfo = await connection.getAccountInfo(PRIVACY_CASH_PROGRAM);
         
-        // Check relayer status
+        // Check relayer status (api3.privacycash.org is the actual relayer used by SDK)
         let relayerOnline = false;
         try {
-            const response = await fetch('https://api.privacy.cash/config', {
+            const response = await fetch('https://api3.privacycash.org/config', {
                 signal: AbortSignal.timeout(5000)
             });
             relayerOnline = response.ok;
@@ -3077,7 +3077,7 @@ app.get('/ghost/status', async (req, res) => {
                 deployed: !!programInfo
             },
             relayer: {
-                url: 'https://api.privacy.cash',
+                url: 'https://api3.privacycash.org',
                 online: relayerOnline
             },
             supportedTokens: ['SOL', 'USDC'],
