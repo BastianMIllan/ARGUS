@@ -77,13 +77,21 @@ export const isGhostTransferAvailable = async (): Promise<{
   privacyType?: "intermediary" | "zk"
 }> => {
   try {
-    // Check Ghost Lite status
+    console.log("[GhostTransfer] Checking availability...")
+    
+    // Check Ghost Lite status with longer timeout for mobile
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 15000)
+    
     const response = await fetch(`${GHOST_API_URL}/ghost/lite/status?_t=${Date.now()}`, {
-      signal: AbortSignal.timeout(10000),
+      signal: controller.signal,
       headers: { 'Cache-Control': 'no-cache' }
     })
     
+    clearTimeout(timeoutId)
+    
     if (!response.ok) {
+      console.log("[GhostTransfer] Status response not ok:", response.status)
       return { 
         available: false, 
         reason: "Ghost transfer service unavailable" 
@@ -91,6 +99,7 @@ export const isGhostTransferAvailable = async (): Promise<{
     }
     
     const data = await response.json()
+    console.log("[GhostTransfer] Status:", data)
     
     return { 
       available: data.available,
@@ -103,6 +112,13 @@ export const isGhostTransferAvailable = async (): Promise<{
     }
   } catch (error: any) {
     console.error("[GhostTransfer] Availability check failed:", error)
+    // On mobile, if the check fails but we know the API exists, still allow trying
+    if (error.name === 'AbortError') {
+      return { 
+        available: true, // Optimistically allow - the transfer will fail with better error if not available
+        reason: "Availability check timed out, attempting anyway"
+      }
+    }
     return { 
       available: false, 
       reason: error.message || "Unable to verify Ghost transfer availability" 
@@ -218,20 +234,61 @@ export const executeGhostTransfer = async (
     // Step 3: Execute ghost transfer via Ghost Lite endpoint
     onProgress?.("sending", "Sending to intermediary...")
     
-    const response = await fetch(`${GHOST_API_URL}/ghost/lite/transfer?_t=${Date.now()}`, {
-      method: 'POST',
-      headers: { 
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-cache'
-      },
-      body: JSON.stringify({
-        secretKey: bs58.encode(fromWallet.secretKey),
-        recipient: toAddress,
-        amount
-      })
-    })
+    console.log("[GhostTransfer] Calling API:", `${GHOST_API_URL}/ghost/lite/transfer`)
+    console.log("[GhostTransfer] Payload:", { recipient: toAddress, amount, secretKeyLength: fromWallet.secretKey.length })
     
-    const data = await response.json()
+    let response: Response
+    try {
+      // Add timeout for mobile networks (30 seconds - ghost transfer can take time due to random delay)
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 30000)
+      
+      response = await fetch(`${GHOST_API_URL}/ghost/lite/transfer?_t=${Date.now()}`, {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-cache'
+        },
+        body: JSON.stringify({
+          secretKey: bs58.encode(fromWallet.secretKey),
+          recipient: toAddress,
+          amount
+        }),
+        signal: controller.signal
+      })
+      
+      clearTimeout(timeoutId)
+    } catch (fetchError: any) {
+      console.error("[GhostTransfer] Fetch error:", fetchError)
+      if (fetchError.name === 'AbortError') {
+        return {
+          success: false,
+          error: "Request timed out. Please try again.",
+          errorCode: "NETWORK_ERROR"
+        }
+      }
+      return {
+        success: false,
+        error: `Network error: ${fetchError.message}`,
+        errorCode: "NETWORK_ERROR"
+      }
+    }
+    
+    console.log("[GhostTransfer] Response status:", response.status)
+    
+    let data: any
+    try {
+      const text = await response.text()
+      console.log("[GhostTransfer] Response text:", text.substring(0, 200))
+      data = JSON.parse(text)
+    } catch (parseError) {
+      console.error("[GhostTransfer] Parse error:", parseError)
+      return {
+        success: false,
+        error: "Invalid response from server",
+        errorCode: "NETWORK_ERROR"
+      }
+    }
     
     if (!data.success) {
       return {

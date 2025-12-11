@@ -3803,11 +3803,26 @@ function IndexPopup() {
             setStatus("Preparing ghost transfer...")
             setGhostTransferProgress({ step: 'checking', message: 'Initializing...' })
             
+            // Double-check wallet exists
+            if (!wallet) {
+              setStatus("Wallet not available")
+              setIsLoading(false)
+              setGhostTransferProgress(null)
+              return
+            }
+            
             const txStartTime = Date.now()
             const isUsdc = selectedToken?.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
             const amountInBaseUnits = isUsdc 
               ? Math.round(parseFloat(amount) * 1_000_000) // USDC: 6 decimals
               : Math.round(parseFloat(amount) * 1e9) // SOL: 9 decimals (lamports)
+            
+            console.log('[GhostTransfer] Executing with:', {
+              walletPubkey: wallet.publicKey.toBase58(),
+              recipient,
+              amountInBaseUnits,
+              isUsdc
+            })
             
             try {
               const result = await executeGhostTransfer({
