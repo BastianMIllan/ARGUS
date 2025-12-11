@@ -2862,6 +2862,29 @@ app.post('/ghost/test', async (req, res) => {
             }
         }
         
+        // Step 4: Test deposit (if requested) - this is where it might crash
+        const { testDeposit, depositAmount } = req.body;
+        if (testDeposit && depositAmount) {
+            steps.push({ step: 'deposit_sol', status: 'starting', details: { lamports: depositAmount } });
+            try {
+                console.log('[Ghost Test] Attempting deposit of', depositAmount, 'lamports');
+                const depositResult = await client.deposit({ lamports: depositAmount });
+                console.log('[Ghost Test] Deposit result:', depositResult);
+                steps[steps.length - 1] = { 
+                    step: 'deposit_sol', 
+                    status: 'success',
+                    details: { 
+                        tx: depositResult?.tx,
+                        lamports: depositAmount
+                    }
+                };
+            } catch (e: any) {
+                console.error('[Ghost Test] Deposit failed:', e);
+                steps[steps.length - 1] = { step: 'deposit_sol', status: 'failed', error: e.message };
+                return res.json({ success: false, steps });
+            }
+        }
+        
         res.json({ 
             success: true, 
             message: 'All tested steps passed',
