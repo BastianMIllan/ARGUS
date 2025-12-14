@@ -52,6 +52,14 @@ import {
   type PriceImpactLevel,
   type UltraSwapOrder,
 } from "./utils/swap"
+import { 
+  executeGhostTransfer, 
+  getGhostTransferInfo, 
+  getGhostTransferExplanation,
+  isGhostTransferAvailable,
+  estimateGhostFee,
+  type GhostTransferResult
+} from "./utils/ghost-transfer"
 
 // WebUSB type declarations
 interface USBDevice {
@@ -596,6 +604,12 @@ function IndexPopup() {
   const [lastTxTime, setLastTxTime] = useState<number | null>(null)
   const [receiveSelectedToken, setReceiveSelectedToken] = useState<TokenData | null>(null)
   const [tokenSearchQuery, setTokenSearchQuery] = useState("")
+  // Ghost Transfer (Confidential Transfer) state
+  const [ghostModeEnabled, setGhostModeEnabled] = useState(false)
+  const [ghostModeInfo, setGhostModeInfo] = useState<{ supported: boolean; available: boolean; reason: string } | null>(null)
+  const [showGhostInfoModal, setShowGhostInfoModal] = useState(false)
+  const [ghostTransferProgress, setGhostTransferProgress] = useState<{ step: string; message: string } | null>(null)
+  const [ghostFeeEstimate, setGhostFeeEstimate] = useState<{ fee: number; feeFormatted: string } | null>(null)
   // Swap state
   const [swapFromToken, setSwapFromToken] = useState<TokenData | null>(null)
   const [swapToToken, setSwapToToken] = useState<{ mint: string; symbol: string; name: string; logoURI?: string; decimals?: number; bannerURI?: string; price?: number; marketCap?: number; liquidity?: number; volume24h?: number; priceChange24h?: number; dexId?: string; socials?: { twitter?: string; telegram?: string; discord?: string; website?: string } } | null>(null)
@@ -3562,6 +3576,72 @@ function IndexPopup() {
     try {
       console.log('[handleTransfer] Starting transfer, activeWallet:', activeWallet)
       if (activeWallet === "master") {
+          // Check if Ghost Mode is enabled
+          if (ghostModeEnabled) {
+            // Ghost Transfer - Private/Anonymous transfer via intermediary
+            setIsLoading(true)
+            setStatus("Preparing ghost transfer...")
+            setGhostTransferProgress({ step: 'checking', message: 'Initializing...' })
+            
+            const txStartTime = Date.now()
+            const isUsdc = selectedToken?.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+            const amountInLamports = Math.round(parseFloat(amount) * 1e9) // SOL to lamports
+            
+            console.log('[GhostTransfer] Executing with:', {
+              walletPubkey: wallet.publicKey.toBase58(),
+              recipient,
+              amountInLamports,
+              isUsdc
+            })
+            
+            try {
+              const result = await executeGhostTransfer({
+                fromWallet: wallet,
+                toAddress: recipient,
+                amount: amountInLamports,
+                isUsdc,
+                onProgress: (step, message) => {
+                  console.log('[GhostTransfer] Progress:', step, message)
+                  setGhostTransferProgress({ step, message })
+                  setStatus(message)
+                }
+              })
+              
+              if (result.success) {
+                const txEndTime = Date.now()
+                setLastTxTime((txEndTime - txStartTime) / 1000)
+                
+                // Add recipient to recent addresses
+                const savedRecipient = addressBook.find(a => a.address === recipient)
+                const existingIndex = recentAddresses.findIndex(a => a.address === recipient)
+                const newRecentAddress: SavedAddress = {
+                  address: recipient,
+                  label: savedRecipient?.label || '',
+                  lastUsed: Date.now()
+                }
+                if (existingIndex >= 0) {
+                  setRecentAddresses(prev => prev.map((a, i) => i === existingIndex ? newRecentAddress : a))
+                } else {
+                  setRecentAddresses(prev => [newRecentAddress, ...prev].slice(0, 10))
+                }
+                
+                setLastTxSignature(result.signature || null)
+                setSendStep("success")
+                setStatus("")
+                setGhostModeEnabled(false) // Reset for next transfer
+              } else {
+                throw new Error(result.error || "Ghost transfer failed")
+              }
+            } catch (ghostError: any) {
+              console.error('[GhostTransfer] Error:', ghostError)
+              setStatus("Ghost transfer failed: " + ghostError.message)
+            } finally {
+              setIsLoading(false)
+              setGhostTransferProgress(null)
+            }
+            return
+          }
+          
           // Master wallet - simple send (no security layers)
           setIsLoading(true)
           setStatus("Sending...")
@@ -11468,6 +11548,25 @@ function IndexPopup() {
 
           {/* Footer Buttons */}
           <div style={{ padding: '16px 20px' }}>
+            {/* Ghost Mode Badge - Show when enabled */}
+            {ghostModeEnabled && activeWallet === "master" && (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                marginBottom: 12,
+                padding: '8px 14px',
+                background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.15) 0%, rgba(88, 28, 135, 0.15) 100%)',
+                border: '1px solid rgba(139, 92, 246, 0.25)',
+                borderRadius: 20
+              }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2 3 3-3 3 3 2-3 3 3V10a8 8 0 0 0-8-8z"/>
+                </svg>
+                <span style={{ fontSize: 12, color: '#c4b5fd', fontWeight: 600 }}>Ghost Mode Active</span>
+              </div>
+            )}
             {/* Security Badge for Vault - Minimal inline version */}
             {activeWallet === "vault" && (
               <div style={{
@@ -11686,6 +11785,144 @@ function IndexPopup() {
     if (sendStep === "details") {
     return (
       <div style={containerStyle}>
+        {/* Ghost Mode Info Modal */}
+        {showGhostInfoModal && (
+          <>
+            <style>
+              {`
+                @keyframes ghostInfoFadeIn {
+                  from { opacity: 0; }
+                  to { opacity: 1; }
+                }
+                @keyframes ghostInfoScaleIn {
+                  from { opacity: 0; transform: scale(0.95); }
+                  to { opacity: 1; transform: scale(1); }
+                }
+              `}
+            </style>
+            <div style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(0, 0, 0, 0.9)',
+              backdropFilter: 'blur(12px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 9999,
+              animation: 'ghostInfoFadeIn 0.2s ease-out forwards'
+            }}>
+              <div style={{
+                background: 'linear-gradient(180deg, #0f0a1a 0%, #0a0a0f 100%)',
+                borderRadius: 20,
+                padding: '24px',
+                width: '90%',
+                maxWidth: 320,
+                border: '1px solid rgba(139, 92, 246, 0.2)',
+                animation: 'ghostInfoScaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                maxHeight: '80vh',
+                overflow: 'auto'
+              }}>
+                {/* Header */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+                  <div style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 12,
+                    background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2 3 3-3 3 3 2-3 3 3V10a8 8 0 0 0-8-8z"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <h3 style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: 0 }}>Ghost Mode</h3>
+                    <p style={{ fontSize: 12, color: '#a78bfa', margin: 0 }}>Private Transfers</p>
+                  </div>
+                </div>
+
+                {/* Description */}
+                <p style={{ fontSize: 13, color: 'rgba(255, 255, 255, 0.7)', lineHeight: 1.6, marginBottom: 20 }}>
+                  Ghost transfers route your funds through an intermediary wallet with timing obfuscation, breaking the direct on-chain link between you and the recipient.
+                </p>
+
+                {/* How it works */}
+                <div style={{ marginBottom: 16 }}>
+                  <h4 style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>How it works</h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ width: 20, height: 20, borderRadius: '50%', background: 'rgba(139, 92, 246, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#a78bfa', fontWeight: 600 }}>1</div>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>You send to ARGUS intermediary</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ width: 20, height: 20, borderRadius: '50%', background: 'rgba(139, 92, 246, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#a78bfa', fontWeight: 600 }}>2</div>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>Random 1-5 second delay added</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ width: 20, height: 20, borderRadius: '50%', background: 'rgba(139, 92, 246, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#a78bfa', fontWeight: 600 }}>3</div>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>Intermediary sends to recipient</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* What's hidden */}
+                <div style={{ marginBottom: 16 }}>
+                  <h4 style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.4)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>What's hidden</h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>Direct sender-recipient connection</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>Timing correlation</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+                      <span style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>Your transaction pattern</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Fees & Limits */}
+                <div style={{ 
+                  background: 'rgba(139, 92, 246, 0.1)', 
+                  border: '1px solid rgba(139, 92, 246, 0.2)', 
+                  borderRadius: 12, 
+                  padding: '12px 14px',
+                  marginBottom: 20
+                }}>
+                  <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.5)', marginBottom: 6 }}>Fee: 0.5% • Min: 0.01 SOL • Max: 10 SOL</div>
+                  <div style={{ fontSize: 11, color: '#a78bfa' }}>Full ZK privacy coming soon!</div>
+                </div>
+
+                {/* Close button */}
+                <button
+                  onClick={() => setShowGhostInfoModal(false)}
+                  style={{
+                    width: '100%',
+                    padding: '14px',
+                    background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)',
+                    border: 'none',
+                    borderRadius: 12,
+                    color: '#fff',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
         {/* USB Device Not Connected Modal */}
         {usbErrorModal.show && (
           <>
@@ -12113,6 +12350,123 @@ function IndexPopup() {
               </span>
             </div>
           </div>
+
+          {/* Ghost Mode Toggle - Only for MasterKey and SOL */}
+          {activeWallet === "master" && (selectedToken?.symbol === "SOL" || selectedToken?.mint === "So11111111111111111111111111111111111111112") && (
+            <div style={{
+              background: ghostModeEnabled 
+                ? 'linear-gradient(135deg, rgba(139, 92, 246, 0.15) 0%, rgba(88, 28, 135, 0.15) 100%)'
+                : 'rgba(255, 255, 255, 0.03)',
+              border: ghostModeEnabled 
+                ? '1px solid rgba(139, 92, 246, 0.3)'
+                : '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: 16,
+              padding: '14px 16px',
+              marginBottom: 12,
+              transition: 'all 0.3s ease'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {/* Ghost icon */}
+                  <div style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    background: ghostModeEnabled 
+                      ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)'
+                      : 'rgba(255, 255, 255, 0.08)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 0.3s ease'
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={ghostModeEnabled ? '#fff' : 'rgba(255,255,255,0.5)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2 3 3-3 3 3 2-3 3 3V10a8 8 0 0 0-8-8z"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <div style={{ 
+                      fontSize: 14, 
+                      fontWeight: 600, 
+                      color: ghostModeEnabled ? '#c4b5fd' : 'rgba(255, 255, 255, 0.8)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}>
+                      Ghost Mode
+                      <button 
+                        onClick={() => setShowGhostInfoModal(true)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center'
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(139, 92, 246, 0.6)" strokeWidth="2">
+                          <circle cx="12" cy="12" r="10"/>
+                          <path d="M12 16v-4M12 8h.01"/>
+                        </svg>
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)', marginTop: 2 }}>
+                      {ghostModeEnabled ? 'Untraceable transfer enabled' : 'Hide sender from recipient'}
+                    </div>
+                  </div>
+                </div>
+                {/* Toggle Switch */}
+                <button
+                  onClick={() => setGhostModeEnabled(!ghostModeEnabled)}
+                  style={{
+                    width: 48,
+                    height: 28,
+                    borderRadius: 14,
+                    background: ghostModeEnabled 
+                      ? 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)'
+                      : 'rgba(255, 255, 255, 0.1)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    position: 'relative',
+                    transition: 'all 0.3s ease',
+                    padding: 0
+                  }}
+                >
+                  <div style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: '50%',
+                    background: '#fff',
+                    position: 'absolute',
+                    top: 3,
+                    left: ghostModeEnabled ? 23 : 3,
+                    transition: 'left 0.3s ease',
+                    boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                  }} />
+                </button>
+              </div>
+              
+              {/* Fee estimate when enabled */}
+              {ghostModeEnabled && (
+                <div style={{
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTop: '1px solid rgba(139, 92, 246, 0.2)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center'
+                }}>
+                  <span style={{ fontSize: 11, color: 'rgba(255, 255, 255, 0.4)' }}>
+                    Privacy fee (~0.5%)
+                  </span>
+                  <span style={{ fontSize: 11, color: '#a78bfa', fontWeight: 500 }}>
+                    {ghostFeeEstimate?.feeFormatted || '~0.5%'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Vault gas fee notice */}
           {activeWallet === "vault" && (
@@ -15914,12 +16268,14 @@ function IndexPopup() {
           console.log(`[Degen] Buy attempt ${attempt}/${maxRetries} (slippage: ${slippageBps/100}%)`);
           
           // Get FRESH quote each attempt - use direct routes
+          // NOTE: platformFeeBps: 0 to skip fee account requirement for max speed
           const quote = await getSwapQuote({
             inputMint: 'So11111111111111111111111111111111111111112',
             outputMint: detectedToken.address,
             amount: amountLamports,
             slippageBps,
             onlyDirectRoutes: true, // Direct route = less slippage risk
+            platformFeeBps: 0, // No platform fee for degen mode - faster execution
           });
           
           if (!quote) throw new Error('Failed to get quote');
@@ -15934,12 +16290,18 @@ function IndexPopup() {
           });
           
           // Build transaction IMMEDIATELY after quote
+          // NOTE: Removed feeAccount to fix "InvalidDestination" error (6025)
+          // Fee account WSOL ATA was causing issues - swap now proceeds without platform fee
           const swapTx = await buildSwapTransaction({
             quote,
             userPublicKey: wallet.publicKey.toBase58(),
             priorityLevel: 'TURBO', // Always TURBO for degen
-            feeAccount: getSwapFeeAccount('So11111111111111111111111111111111111111112', detectedToken.address),
+            dynamicComputeUnitLimit: true,
+            dynamicSlippage: true,
+            maxAutoSlippageBps: 5000, // Allow up to 50% dynamic slippage for volatile tokens
           });
+          
+          console.log('[Degen] Transaction built, executing...');
           
           // Execute IMMEDIATELY
           const result = degenMevProtection 
@@ -16034,12 +16396,14 @@ function IndexPopup() {
           
           // Get FRESH quote each attempt - this is crucial!
           // Use direct routes only to avoid multi-hop slippage compound
+          // NOTE: platformFeeBps: 0 to skip fee account requirement for max speed
           const quote = await getSwapQuote({
             inputMint: detectedToken.address,
             outputMint: 'So11111111111111111111111111111111111111112',
             amount: amountSmallest,
             slippageBps,
             onlyDirectRoutes: true, // Direct route = less slippage risk
+            platformFeeBps: 0, // No platform fee for degen mode - faster execution
           });
           
           if (!quote) throw new Error('Failed to get quote');
@@ -16052,12 +16416,17 @@ function IndexPopup() {
           });
           
           // Build transaction IMMEDIATELY after quote
+          // NOTE: Removed feeAccount to fix "InvalidDestination" error (6025)
           const swapTx = await buildSwapTransaction({
             quote,
             userPublicKey: wallet.publicKey.toBase58(),
             priorityLevel: 'TURBO', // Always use TURBO for degen
-            feeAccount: getSwapFeeAccount(detectedToken.address, 'So11111111111111111111111111111111111111112'),
+            dynamicComputeUnitLimit: true,
+            dynamicSlippage: true,
+            maxAutoSlippageBps: 5000, // Allow up to 50% dynamic slippage for volatile tokens
           });
+          
+          console.log('[Degen] Transaction built, executing...');
           
           // Execute IMMEDIATELY - no delays!
           const result = degenMevProtection 
