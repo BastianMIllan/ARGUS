@@ -2827,10 +2827,13 @@ const initPrivacyCash = async () => {
         console.log('[PrivacyCash] Loading SDK...');
         const { PrivacyCash } = await import('privacycash');
         
-        // Create client using ARGUS server wallet
+        // Create client using ARGUS server wallet's private key (base58 encoded)
+        // The SDK expects owner as a base58 private key string, not a Keypair object
+        const serverPrivateKeyBase58 = bs58.encode(SERVER_KEYPAIR.secretKey);
+        
         PrivacyCashClient = new PrivacyCash({
             RPC_url: process.env.RPC_URL || 'https://api.mainnet-beta.solana.com',
-            owner: SERVER_KEYPAIR, // ARGUS wallet handles the pool
+            owner: serverPrivateKeyBase58, // ARGUS wallet handles the pool
             enableDebug: true
         });
         
