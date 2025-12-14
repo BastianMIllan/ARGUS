@@ -2980,9 +2980,8 @@ async function executeGhostTransferZK(req: GhostTransferRequest): Promise<{
         
         // Try ZK privacy if enabled
         // NOTE: ZK proof generation is CPU-intensive and may timeout on limited hardware
-        // For now, we skip ZK and use intermediary fallback for reliability
-        // TODO: Re-enable ZK when running on beefier hardware or use a job queue
-        const zkEnabled = false; // Temporarily disabled - ZK proof generation times out on Render starter
+        // Multi-step endpoints handle timeouts better
+        const zkEnabled = true; // ZK Privacy Cash enabled
         
         if (useZK && zkEnabled) {
             try {
@@ -3351,9 +3350,8 @@ app.post('/ghost/lite/step2/shield', async (req, res) => {
         
         console.log(`[GhostStep2] Shielding ${transfer.amountAfterFee / 1e9} SOL for transfer ${transferId}`);
         
-        // Try ZK privacy - this is the slow part that was timing out
-        // For now, ZK is disabled - skip directly to step 3
-        const zkEnabled = false; // TODO: Enable when running on better hardware
+        // Try ZK privacy via Privacy Cash
+        const zkEnabled = true; // ZK Privacy Cash enabled
         
         if (zkEnabled) {
             try {
