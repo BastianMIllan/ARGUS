@@ -3408,7 +3408,7 @@ app.post('/ghost/lite/step2/shield', async (req, res) => {
     }
 });
 
-// Step 3: Unshield/Withdraw - ARGUS sends funds to recipient
+// Step 3: Unshield/Withdraw - ARGUS unshields from ZK pool to recipient (ASYNC)
 app.post('/ghost/lite/step3/unshield', async (req, res) => {
     try {
         const { transferId } = req.body;
@@ -3422,6 +3422,31 @@ app.post('/ghost/lite/step3/unshield', async (req, res) => {
             return res.status(404).json({ error: 'Transfer not found or expired' });
         }
         
+        // If already completed, return success
+        if (transfer.status === 'completed') {
+            return res.json({
+                success: true,
+                step: 3,
+                message: 'Already completed!',
+                transferId,
+                withdrawSignature: transfer.unshieldSignature,
+                privacyType: transfer.shieldSignature === 'intermediary' ? 'intermediary' : 'zk'
+            });
+        }
+        
+        // If already unshielding, return polling info
+        if (transfer.status === 'unshielding') {
+            return res.json({
+                success: true,
+                step: 3,
+                message: 'ZK unshield in progress - please poll for completion',
+                transferId,
+                status: 'unshielding',
+                pollEndpoint: `/ghost/lite/transfer/${transferId}`,
+                pollIntervalMs: 3000
+            });
+        }
+        
         if (transfer.status !== 'shielded') {
             return res.status(400).json({ 
                 error: `Invalid state: ${transfer.status}`,
@@ -3431,10 +3456,85 @@ app.post('/ghost/lite/step3/unshield', async (req, res) => {
         
         console.log(`[GhostStep3] Unshielding ${transfer.amountAfterFee / 1e9} SOL to ${transfer.recipientAddress}`);
         
-        const recipientPubkey = new PublicKey(transfer.recipientAddress);
+        const recipientAddress = transfer.recipientAddress;
+        
+        // If shielded with ZK, unshield with ZK (async)
+        if (transfer.shieldSignature !== 'intermediary') {
+            // Mark as unshielding
+            transfer.status = 'unshielding' as any;
+            pendingGhostTransfers.set(transferId, transfer);
+            
+            // Start ZK unshield in background
+            (async () => {
+                try {
+                    console.log(`[GhostStep3-Async] Starting ZK unshield for ${transferId}...`);
+                    const client = await initPrivacyCash();
+                    
+                    const unshieldResult = await client.withdraw({
+                        lamports: transfer.amountAfterFee,
+                        recipientAddress: recipientAddress
+                    });
+                    
+                    transfer.unshieldSignature = unshieldResult?.tx || 'zk-unshielded';
+                    transfer.status = 'completed';
+                    pendingGhostTransfers.set(transferId, transfer);
+                    console.log(`[GhostStep3-Async] ZK unshield complete for ${transferId}: ${transfer.unshieldSignature}`);
+                    
+                } catch (zkError: any) {
+                    console.error(`[GhostStep3-Async] ZK unshield failed for ${transferId}:`, zkError.message);
+                    
+                    // Fallback to regular transfer
+                    try {
+                        const recipientPubkey = new PublicKey(recipientAddress);
+                        const { Transaction, SystemProgram } = await import('@solana/web3.js');
+                        
+                        const withdrawTx = new Transaction().add(
+                            SystemProgram.transfer({
+                                fromPubkey: SERVER_KEYPAIR.publicKey,
+                                toPubkey: recipientPubkey,
+                                lamports: transfer.amountAfterFee
+                            })
+                        );
+                        
+                        const { blockhash } = await connection.getLatestBlockhash('confirmed');
+                        withdrawTx.recentBlockhash = blockhash;
+                        withdrawTx.feePayer = SERVER_KEYPAIR.publicKey;
+                        
+                        withdrawTx.sign(SERVER_KEYPAIR);
+                        const withdrawSig = await connection.sendRawTransaction(withdrawTx.serialize());
+                        await connection.confirmTransaction(withdrawSig, 'confirmed');
+                        
+                        transfer.unshieldSignature = withdrawSig;
+                        transfer.shieldSignature = 'intermediary'; // Mark as fell back to intermediary
+                        transfer.status = 'completed';
+                        pendingGhostTransfers.set(transferId, transfer);
+                        console.log(`[GhostStep3-Async] Fallback transfer complete for ${transferId}: ${withdrawSig}`);
+                        
+                    } catch (fallbackError: any) {
+                        console.error(`[GhostStep3-Async] Fallback also failed for ${transferId}:`, fallbackError.message);
+                        transfer.status = 'failed';
+                        transfer.error = fallbackError.message;
+                        pendingGhostTransfers.set(transferId, transfer);
+                    }
+                }
+            })();
+            
+            // Respond immediately
+            return res.json({
+                success: true,
+                step: 3,
+                message: 'ZK unshield started - please poll for completion',
+                transferId,
+                status: 'unshielding',
+                pollEndpoint: `/ghost/lite/transfer/${transferId}`,
+                pollIntervalMs: 3000
+            });
+        }
+        
+        // Intermediary mode - regular transfer (synchronous, fast)
+        const recipientPubkey = new PublicKey(recipientAddress);
         const { Transaction, SystemProgram } = await import('@solana/web3.js');
         
-        // Transfer from ARGUS to recipient
         const withdrawTx = new Transaction().add(
             SystemProgram.transfer({
                 fromPubkey: SERVER_KEYPAIR.publicKey,
@@ -3455,7 +3555,7 @@ app.post('/ghost/lite/step3/unshield', async (req, res) => {
         transfer.status = 'completed';
         pendingGhostTransfers.set(transferId, transfer);
         
-        console.log(`[GhostStep3] Complete: ${withdrawSig}`);
+        console.log(`[GhostStep3] Intermediary complete: ${withdrawSig}`);
         
         res.json({
             success: true,
@@ -3467,11 +3567,8 @@ app.post('/ghost/lite/step3/unshield', async (req, res) => {
             recipient: transfer.recipientAddress,
             amount: { lamports: transfer.amountAfterFee, formatted: `${(transfer.amountAfterFee / 1e9).toFixed(6)} SOL` },
             fee: { lamports: transfer.fee, formatted: `${(transfer.fee / 1e9).toFixed(6)} SOL` },
-            privacyType: transfer.shieldSignature === 'intermediary' ? 'intermediary' : 'zk'
+            privacyType: 'intermediary'
         });
-        
-        // Cleanup after success (optional - keep for debugging)
-        // pendingGhostTransfers.delete(transferId);
         
     } catch (error: any) {
         console.error('[GhostStep3] Error:', error);
