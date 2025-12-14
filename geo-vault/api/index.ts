@@ -3233,25 +3233,11 @@ app.get('/ghost/lite/status', async (req, res) => {
 // =============================================================================
 // These endpoints break the ghost transfer into separate API calls to avoid timeouts
 // during ZK proof generation. Each step has its own timeout window.
-
-// In-memory store for pending ghost transfers (use Redis in production)
-const pendingGhostTransfers = new Map<string, {
-    senderPubkey: string;
-    recipientPubkey: string;
-    amountLamports: number;
-    fee: number;
-    amountAfterFee: number;
-    depositSignature: string;
-    shieldSignature?: string;
-    withdrawSignature?: string;
-    status: 'deposited' | 'shielded' | 'complete' | 'failed';
-    createdAt: Date;
-    error?: string;
-}>();
+// Note: Uses the existing pendingGhostTransfers Map defined above
 
 // Cleanup old pending transfers (run every 10 minutes)
 setInterval(() => {
-    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const tenMinutesAgo = Date.now() - 10 * 60 * 1000;
     for (const [id, transfer] of pendingGhostTransfers.entries()) {
         if (transfer.createdAt < tenMinutesAgo) {
             pendingGhostTransfers.delete(id);
@@ -3313,14 +3299,15 @@ app.post('/ghost/lite/step1/deposit', async (req, res) => {
         // Generate transfer ID and store state
         const transferId = crypto.randomBytes(16).toString('hex');
         pendingGhostTransfers.set(transferId, {
+            id: transferId,
             senderPubkey: senderKeypair.publicKey.toBase58(),
-            recipientPubkey: recipient,
+            recipientAddress: recipient,
             amountLamports: amount,
             fee,
             amountAfterFee,
             depositSignature: depositSig,
             status: 'deposited',
-            createdAt: new Date()
+            createdAt: Date.now()
         });
         
         console.log(`[GhostStep1] Complete: ${depositSig} (ID: ${transferId})`);
@@ -3440,9 +3427,9 @@ app.post('/ghost/lite/step3/unshield', async (req, res) => {
             });
         }
         
-        console.log(`[GhostStep3] Unshielding ${transfer.amountAfterFee / 1e9} SOL to ${transfer.recipientPubkey}`);
+        console.log(`[GhostStep3] Unshielding ${transfer.amountAfterFee / 1e9} SOL to ${transfer.recipientAddress}`);
         
-        const recipientPubkey = new PublicKey(transfer.recipientPubkey);
+        const recipientPubkey = new PublicKey(transfer.recipientAddress);
         const { Transaction, SystemProgram } = await import('@solana/web3.js');
         
         // Transfer from ARGUS to recipient
@@ -3462,8 +3449,8 @@ app.post('/ghost/lite/step3/unshield', async (req, res) => {
         const withdrawSig = await connection.sendRawTransaction(withdrawTx.serialize());
         await connection.confirmTransaction(withdrawSig, 'confirmed');
         
-        transfer.withdrawSignature = withdrawSig;
-        transfer.status = 'complete';
+        transfer.unshieldSignature = withdrawSig;
+        transfer.status = 'completed';
         pendingGhostTransfers.set(transferId, transfer);
         
         console.log(`[GhostStep3] Complete: ${withdrawSig}`);
@@ -3475,7 +3462,7 @@ app.post('/ghost/lite/step3/unshield', async (req, res) => {
             transferId,
             depositSignature: transfer.depositSignature,
             withdrawSignature: withdrawSig,
-            recipient: transfer.recipientPubkey,
+            recipient: transfer.recipientAddress,
             amount: { lamports: transfer.amountAfterFee, formatted: `${(transfer.amountAfterFee / 1e9).toFixed(6)} SOL` },
             fee: { lamports: transfer.fee, formatted: `${(transfer.fee / 1e9).toFixed(6)} SOL` },
             privacyType: transfer.shieldSignature === 'intermediary' ? 'intermediary' : 'zk'
@@ -3505,11 +3492,11 @@ app.get('/ghost/lite/transfer/:transferId', async (req, res) => {
         status: transfer.status,
         depositSignature: transfer.depositSignature,
         shieldSignature: transfer.shieldSignature,
-        withdrawSignature: transfer.withdrawSignature,
-        recipient: transfer.recipientPubkey,
+        withdrawSignature: transfer.unshieldSignature,
+        recipient: transfer.recipientAddress,
         amount: { lamports: transfer.amountAfterFee, formatted: `${(transfer.amountAfterFee / 1e9).toFixed(6)} SOL` },
         fee: { lamports: transfer.fee, formatted: `${(transfer.fee / 1e9).toFixed(6)} SOL` },
-        createdAt: transfer.createdAt.toISOString()
+        createdAt: new Date(transfer.createdAt).toISOString()
     });
 });
 
@@ -3524,8 +3511,8 @@ app.post('/ghost/lite/recover', async (req, res) => {
                 transferId: id,
                 status: t.status,
                 amount: `${(t.amountAfterFee / 1e9).toFixed(4)} SOL`,
-                recipient: t.recipientPubkey.substring(0, 8) + '...',
-                createdAt: t.createdAt.toISOString()
+                recipient: t.recipientAddress.substring(0, 8) + '...',
+                createdAt: new Date(t.createdAt).toISOString()
             }));
             
             return res.json({
@@ -3541,11 +3528,11 @@ app.post('/ghost/lite/recover', async (req, res) => {
             return res.status(404).json({ error: 'Transfer not found' });
         }
         
-        if (transfer.status === 'complete') {
+        if (transfer.status === 'completed') {
             return res.json({
                 success: true,
                 message: 'Transfer already complete',
-                withdrawSignature: transfer.withdrawSignature
+                withdrawSignature: transfer.unshieldSignature
             });
         }
         
@@ -3554,7 +3541,7 @@ app.post('/ghost/lite/recover', async (req, res) => {
         
         if (transfer.status === 'deposited' || transfer.status === 'shielded') {
             // Complete the transfer
-            const recipientPubkey = new PublicKey(transfer.recipientPubkey);
+            const recipientPubkey = new PublicKey(transfer.recipientAddress);
             const { Transaction, SystemProgram } = await import('@solana/web3.js');
             
             const withdrawTx = new Transaction().add(
@@ -3573,8 +3560,8 @@ app.post('/ghost/lite/recover', async (req, res) => {
             const withdrawSig = await connection.sendRawTransaction(withdrawTx.serialize());
             await connection.confirmTransaction(withdrawSig, 'confirmed');
             
-            transfer.withdrawSignature = withdrawSig;
-            transfer.status = 'complete';
+            transfer.unshieldSignature = withdrawSig;
+            transfer.status = 'completed';
             pendingGhostTransfers.set(transferId, transfer);
             
             console.log(`[GhostRecover] Complete: ${withdrawSig}`);
@@ -3583,7 +3570,7 @@ app.post('/ghost/lite/recover', async (req, res) => {
                 success: true,
                 message: 'Transfer recovered and completed!',
                 withdrawSignature: withdrawSig,
-                recipient: transfer.recipientPubkey,
+                recipient: transfer.recipientAddress,
                 amount: { lamports: transfer.amountAfterFee, formatted: `${(transfer.amountAfterFee / 1e9).toFixed(6)} SOL` }
             });
         }

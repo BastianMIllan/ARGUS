@@ -69,6 +69,29 @@ export interface GhostTransferConfig {
   onProgress?: (step: "checking" | "sending" | "processing" | "confirming", message: string) => void
 }
 
+// Multi-step progress tracking
+export type GhostTransferStep = "depositing" | "shielding" | "unshielding" | "complete" | "error"
+
+export interface GhostTransferProgress {
+  step: GhostTransferStep
+  stepNumber: number
+  totalSteps: number
+  message: string
+  transferId?: string
+  signatures?: {
+    deposit?: string
+    shield?: string
+    withdraw?: string
+  }
+}
+
+export interface GhostMultiStepConfig {
+  fromWallet: Keypair
+  toAddress: string
+  amount: number // In lamports
+  onProgress: (progress: GhostTransferProgress) => void
+}
+
 /**
  * Check if Ghost transfers are available
  * Checks for ZK privacy (Privacy Cash) and fallback status
@@ -344,6 +367,256 @@ export const executeGhostTransfer = async (
       error: error.message || "Ghost transfer failed",
       errorCode: "NETWORK_ERROR"
     }
+  }
+}
+
+/**
+ * Execute Ghost Transfer with Multi-Step API (Timeout-Resistant)
+ * 
+ * Breaks the transfer into 3 separate API calls to avoid timeouts:
+ * Step 1: Deposit - User sends to ARGUS (10s timeout)
+ * Step 2: Shield - ARGUS shields in ZK pool (20s timeout) 
+ * Step 3: Unshield - ARGUS sends to recipient (10s timeout)
+ * 
+ * Each step has its own timeout, and progress is reported to the UI.
+ */
+export const executeGhostTransferMultiStep = async (
+  config: GhostMultiStepConfig
+): Promise<GhostTransferResult> => {
+  const { fromWallet, toAddress, amount, onProgress } = config
+  
+  let transferId: string | undefined
+  const signatures: { deposit?: string; shield?: string; withdraw?: string } = {}
+  
+  try {
+    console.log("[GhostMultiStep] Starting multi-step ghost transfer...")
+    
+    // Validate inputs first
+    try {
+      new PublicKey(toAddress)
+    } catch {
+      onProgress({ step: "error", stepNumber: 0, totalSteps: 3, message: "Invalid recipient address" })
+      return { success: false, error: "Invalid recipient address", errorCode: "TRANSFER_FAILED" }
+    }
+    
+    const minAmount = MIN_GHOST_AMOUNT_SOL * LAMPORTS_PER_SOL
+    if (amount < minAmount) {
+      onProgress({ step: "error", stepNumber: 0, totalSteps: 3, message: `Minimum is ${MIN_GHOST_AMOUNT_SOL} SOL` })
+      return { success: false, error: `Minimum ghost transfer is ${MIN_GHOST_AMOUNT_SOL} SOL`, errorCode: "BELOW_MINIMUM" }
+    }
+    
+    const maxAmount = MAX_GHOST_AMOUNT_SOL * LAMPORTS_PER_SOL
+    if (amount > maxAmount) {
+      onProgress({ step: "error", stepNumber: 0, totalSteps: 3, message: `Maximum is ${MAX_GHOST_AMOUNT_SOL} SOL` })
+      return { success: false, error: `Maximum ghost transfer is ${MAX_GHOST_AMOUNT_SOL} SOL`, errorCode: "ABOVE_MAXIMUM" }
+    }
+    
+    // ========== STEP 1: DEPOSIT ==========
+    onProgress({ 
+      step: "depositing", 
+      stepNumber: 1, 
+      totalSteps: 3, 
+      message: "Depositing funds to ARGUS..." 
+    })
+    
+    const step1Controller = new AbortController()
+    const step1Timeout = setTimeout(() => step1Controller.abort(), 15000)
+    
+    let step1Response: Response
+    try {
+      step1Response = await fetch(`${GHOST_API_URL}/ghost/lite/step1/deposit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secretKey: bs58.encode(fromWallet.secretKey),
+          recipient: toAddress,
+          amount
+        }),
+        signal: step1Controller.signal
+      })
+      clearTimeout(step1Timeout)
+    } catch (err: any) {
+      clearTimeout(step1Timeout)
+      if (err.name === 'AbortError') {
+        onProgress({ step: "error", stepNumber: 1, totalSteps: 3, message: "Deposit timed out" })
+        return { success: false, error: "Deposit step timed out", errorCode: "NETWORK_ERROR" }
+      }
+      throw err
+    }
+    
+    const step1Data = await step1Response.json()
+    if (!step1Data.success) {
+      onProgress({ step: "error", stepNumber: 1, totalSteps: 3, message: step1Data.error })
+      return { success: false, error: step1Data.error, errorCode: "TRANSFER_FAILED" }
+    }
+    
+    transferId = step1Data.transferId
+    signatures.deposit = step1Data.depositSignature
+    console.log("[GhostMultiStep] Step 1 complete, transferId:", transferId)
+    
+    // ========== STEP 2: SHIELD ==========
+    onProgress({ 
+      step: "shielding", 
+      stepNumber: 2, 
+      totalSteps: 3, 
+      message: "Shielding funds in privacy pool...",
+      transferId,
+      signatures 
+    })
+    
+    const step2Controller = new AbortController()
+    const step2Timeout = setTimeout(() => step2Controller.abort(), 25000) // Longer timeout for ZK
+    
+    let step2Response: Response
+    try {
+      step2Response = await fetch(`${GHOST_API_URL}/ghost/lite/step2/shield`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transferId }),
+        signal: step2Controller.signal
+      })
+      clearTimeout(step2Timeout)
+    } catch (err: any) {
+      clearTimeout(step2Timeout)
+      if (err.name === 'AbortError') {
+        onProgress({ 
+          step: "error", 
+          stepNumber: 2, 
+          totalSteps: 3, 
+          message: "Shield timed out - use recovery",
+          transferId,
+          signatures
+        })
+        return { 
+          success: false, 
+          error: `Shield step timed out. Your funds are safe. Use transferId: ${transferId} to recover.`, 
+          errorCode: "NETWORK_ERROR" 
+        }
+      }
+      throw err
+    }
+    
+    const step2Data = await step2Response.json()
+    if (!step2Data.success) {
+      onProgress({ step: "error", stepNumber: 2, totalSteps: 3, message: step2Data.error, transferId, signatures })
+      return { success: false, error: step2Data.error, errorCode: "TRANSFER_FAILED" }
+    }
+    
+    signatures.shield = step2Data.shieldSignature
+    const privacyType = step2Data.privacyType || 'intermediary'
+    console.log("[GhostMultiStep] Step 2 complete, privacyType:", privacyType)
+    
+    // ========== STEP 3: UNSHIELD ==========
+    onProgress({ 
+      step: "unshielding", 
+      stepNumber: 3, 
+      totalSteps: 3, 
+      message: "Sending to recipient...",
+      transferId,
+      signatures 
+    })
+    
+    const step3Controller = new AbortController()
+    const step3Timeout = setTimeout(() => step3Controller.abort(), 15000)
+    
+    let step3Response: Response
+    try {
+      step3Response = await fetch(`${GHOST_API_URL}/ghost/lite/step3/unshield`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transferId }),
+        signal: step3Controller.signal
+      })
+      clearTimeout(step3Timeout)
+    } catch (err: any) {
+      clearTimeout(step3Timeout)
+      if (err.name === 'AbortError') {
+        onProgress({ 
+          step: "error", 
+          stepNumber: 3, 
+          totalSteps: 3, 
+          message: "Unshield timed out - use recovery",
+          transferId,
+          signatures
+        })
+        return { 
+          success: false, 
+          error: `Unshield step timed out. Use transferId: ${transferId} to recover.`, 
+          errorCode: "NETWORK_ERROR" 
+        }
+      }
+      throw err
+    }
+    
+    const step3Data = await step3Response.json()
+    if (!step3Data.success) {
+      onProgress({ step: "error", stepNumber: 3, totalSteps: 3, message: step3Data.error, transferId, signatures })
+      return { success: false, error: step3Data.error, errorCode: "TRANSFER_FAILED" }
+    }
+    
+    signatures.withdraw = step3Data.withdrawSignature
+    console.log("[GhostMultiStep] Step 3 complete, withdrawSig:", signatures.withdraw)
+    
+    // ========== COMPLETE ==========
+    onProgress({ 
+      step: "complete", 
+      stepNumber: 3, 
+      totalSteps: 3, 
+      message: "Ghost transfer complete!",
+      transferId,
+      signatures 
+    })
+    
+    return {
+      success: true,
+      signature: signatures.withdraw,
+      depositSignature: signatures.deposit,
+      withdrawSignature: signatures.withdraw,
+      recipientAddress: toAddress,
+      amountFormatted: `${(amount / LAMPORTS_PER_SOL).toFixed(4)} SOL`,
+      fee: step3Data.fee?.lamports,
+      feeFormatted: step3Data.fee?.formatted,
+      privacyType: privacyType as "zk" | "intermediary"
+    }
+    
+  } catch (error: any) {
+    console.error("[GhostMultiStep] Error:", error)
+    onProgress({ 
+      step: "error", 
+      stepNumber: 0, 
+      totalSteps: 3, 
+      message: error.message,
+      transferId,
+      signatures
+    })
+    return {
+      success: false,
+      error: error.message || "Ghost transfer failed",
+      errorCode: "NETWORK_ERROR"
+    }
+  }
+}
+
+/**
+ * Recover a stuck ghost transfer by transferId
+ */
+export const recoverGhostTransfer = async (transferId?: string): Promise<{
+  success: boolean
+  message?: string
+  withdrawSignature?: string
+  pendingTransfers?: any[]
+  error?: string
+}> => {
+  try {
+    const response = await fetch(`${GHOST_API_URL}/ghost/lite/recover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transferId })
+    })
+    
+    return await response.json()
+  } catch (error: any) {
+    return { success: false, error: error.message }
   }
 }
 

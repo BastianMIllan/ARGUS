@@ -53,12 +53,15 @@ import {
   type UltraSwapOrder,
 } from "./utils/swap"
 import { 
-  executeGhostTransfer, 
+  executeGhostTransfer,
+  executeGhostTransferMultiStep,
+  recoverGhostTransfer,
   getGhostTransferInfo, 
   getGhostTransferExplanation,
   isGhostTransferAvailable,
   estimateGhostFee,
-  type GhostTransferResult
+  type GhostTransferResult,
+  type GhostTransferProgress
 } from "./utils/ghost-transfer"
 
 // WebUSB type declarations
@@ -608,7 +611,7 @@ function IndexPopup() {
   const [ghostModeEnabled, setGhostModeEnabled] = useState(false)
   const [ghostModeInfo, setGhostModeInfo] = useState<{ supported: boolean; available: boolean; reason: string } | null>(null)
   const [showGhostInfoModal, setShowGhostInfoModal] = useState(false)
-  const [ghostTransferProgress, setGhostTransferProgress] = useState<{ step: string; message: string } | null>(null)
+  const [ghostTransferProgress, setGhostTransferProgress] = useState<GhostTransferProgress | null>(null)
   const [ghostFeeEstimate, setGhostFeeEstimate] = useState<{ fee: number; feeFormatted: string } | null>(null)
   // Swap state
   const [swapFromToken, setSwapFromToken] = useState<TokenData | null>(null)
@@ -3578,32 +3581,29 @@ function IndexPopup() {
       if (activeWallet === "master") {
           // Check if Ghost Mode is enabled
           if (ghostModeEnabled) {
-            // Ghost Transfer - Private/Anonymous transfer via intermediary
+            // Ghost Transfer - Multi-step for timeout resistance
             setIsLoading(true)
             setStatus("Preparing ghost transfer...")
-            setGhostTransferProgress({ step: 'checking', message: 'Initializing...' })
+            setGhostTransferProgress({ step: 'depositing', stepNumber: 0, totalSteps: 3, message: 'Initializing...' })
             
             const txStartTime = Date.now()
-            const isUsdc = selectedToken?.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
             const amountInLamports = Math.round(parseFloat(amount) * 1e9) // SOL to lamports
             
-            console.log('[GhostTransfer] Executing with:', {
+            console.log('[GhostTransfer] Executing multi-step with:', {
               walletPubkey: wallet.publicKey.toBase58(),
               recipient,
-              amountInLamports,
-              isUsdc
+              amountInLamports
             })
             
             try {
-              const result = await executeGhostTransfer({
+              const result = await executeGhostTransferMultiStep({
                 fromWallet: wallet,
                 toAddress: recipient,
                 amount: amountInLamports,
-                isUsdc,
-                onProgress: (step, message) => {
-                  console.log('[GhostTransfer] Progress:', step, message)
-                  setGhostTransferProgress({ step, message })
-                  setStatus(message)
+                onProgress: (progress: GhostTransferProgress) => {
+                  console.log('[GhostTransfer] Progress:', progress)
+                  setGhostTransferProgress(progress)
+                  setStatus(`Step ${progress.stepNumber}/${progress.totalSteps}: ${progress.message}`)
                 }
               })
               
