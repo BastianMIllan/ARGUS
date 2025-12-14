@@ -2910,7 +2910,7 @@ interface PendingGhostTransfer {
     depositSignature: string;
     shieldSignature?: string;
     unshieldSignature?: string;
-    status: 'deposited' | 'shielded' | 'completed' | 'failed';
+    status: 'deposited' | 'processing' | 'shielded' | 'unshielding' | 'completed' | 'failed';
     createdAt: number;
     error?: string;
 }
