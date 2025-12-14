@@ -2816,9 +2816,12 @@ let privacyCashInitialized = false;
 
 // Initialize Privacy Cash client using ARGUS server wallet
 const initPrivacyCash = async () => {
-    if (privacyCashLoadError) {
+    // If we had an error, allow retry (error might be transient)
+    // Only cache permanent errors
+    if (privacyCashLoadError && privacyCashLoadError.includes('Node.js 24')) {
         throw new Error(privacyCashLoadError);
     }
+    
     if (privacyCashInitialized && PrivacyCashClient) {
         return PrivacyCashClient;
     }
@@ -2837,13 +2840,23 @@ const initPrivacyCash = async () => {
             enableDebug: true
         });
         
+        // Clear any previous transient errors
+        privacyCashLoadError = null;
         privacyCashInitialized = true;
         console.log('[PrivacyCash] SDK initialized successfully with ARGUS wallet');
+        console.log('[PrivacyCash] ARGUS wallet public key:', SERVER_KEYPAIR.publicKey.toBase58());
         return PrivacyCashClient;
     } catch (error: any) {
-        privacyCashLoadError = `Failed to load Privacy Cash SDK: ${error.message}. Requires Node.js 24+`;
-        console.error('[PrivacyCash]', privacyCashLoadError);
-        throw new Error(privacyCashLoadError);
+        // Check if this is a permanent error (Node.js version) or transient
+        if (error.message?.includes('Node.js 24') || error.message?.includes('WASM')) {
+            privacyCashLoadError = `Failed to load Privacy Cash SDK: ${error.message}. Requires Node.js 24+`;
+        } else {
+            // Transient error - don't cache, allow retry
+            privacyCashLoadError = null;
+            privacyCashInitialized = false;
+        }
+        console.error('[PrivacyCash]', error.message);
+        throw new Error(`Privacy Cash SDK error: ${error.message}`);
     }
 };
 
@@ -2932,19 +2945,34 @@ async function executeGhostTransferZK(req: GhostTransferRequest): Promise<{
                 const client = await initPrivacyCash();
                 
                 // Shield the funds (deposit into Privacy Cash pool)
+                // Privacy Cash has NO deposit fee, so we deposit the full amountAfterFee (after ARGUS fee)
                 console.log('[Ghost] Step 2a: Shielding funds into Privacy Cash pool...');
                 const shieldResult = await client.deposit({
                     lamports: amountAfterFee
                 });
                 console.log('[Ghost] Shield complete:', shieldResult);
                 
-                // Small delay to ensure pool state is updated
-                await new Promise(r => setTimeout(r, 2000));
+                // Wait for UTXO indexing - Privacy Cash relayer needs time to index the deposit
+                // This is CRITICAL - withdrawal will fail if UTXO isn't indexed yet
+                console.log('[Ghost] Waiting for UTXO indexing (5 seconds)...');
+                await new Promise(r => setTimeout(r, 5000));
+                
+                // Check our private balance to ensure deposit was indexed
+                const privateBalance = await client.getPrivateBalance();
+                console.log('[Ghost] Private balance after deposit:', privateBalance);
+                
+                if (!privateBalance || privateBalance.lamports < amountAfterFee * 0.9) {
+                    // If balance is too low, wait more
+                    console.log('[Ghost] Balance not ready, waiting additional 5 seconds...');
+                    await new Promise(r => setTimeout(r, 5000));
+                }
                 
                 // Unshield to recipient (withdraw with ZK proof)
+                // IMPORTANT: Privacy Cash deducts ~0.5% fee + rent INTERNALLY
+                // So we request the full amount and SDK handles the fee deduction
                 console.log('[Ghost] Step 2b: Unshielding to recipient with ZK proof...');
                 const unshieldResult = await client.withdraw({
-                    lamports: amountAfterFee - Math.floor(amountAfterFee * 0.005), // Privacy Cash takes ~0.5%
+                    lamports: amountAfterFee, // SDK will deduct its own fee internally
                     recipientAddress: toAddress
                 });
                 console.log('[Ghost] Unshield complete:', unshieldResult);
