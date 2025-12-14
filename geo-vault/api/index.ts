@@ -3174,10 +3174,7 @@ app.post('/ghost/transfer', async (req, res) => {
             useZK: true
         });
         
-        res.json({
-            success: result.success,
-            ...result
-        });
+        res.json(result);
     } catch (error: any) {
         res.status(500).json({
             success: false,
