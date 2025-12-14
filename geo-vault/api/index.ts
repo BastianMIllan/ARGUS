@@ -3342,6 +3342,18 @@ app.post('/ghost/lite/step2/shield', async (req, res) => {
         }
         
         if (transfer.status !== 'deposited') {
+            // If already shielding or shielded, return current status
+            if (transfer.status === 'shielded') {
+                return res.json({
+                    success: true,
+                    step: 2,
+                    message: 'Already shielded!',
+                    transferId,
+                    shieldSignature: transfer.shieldSignature,
+                    privacyType: transfer.shieldSignature === 'intermediary' ? 'intermediary' : 'zk',
+                    nextStep: '/ghost/lite/step3/unshield'
+                });
+            }
             return res.status(400).json({ 
                 error: `Invalid state: ${transfer.status}`,
                 currentStatus: transfer.status
@@ -3350,52 +3362,44 @@ app.post('/ghost/lite/step2/shield', async (req, res) => {
         
         console.log(`[GhostStep2] Shielding ${transfer.amountAfterFee / 1e9} SOL for transfer ${transferId}`);
         
-        // Try ZK privacy via Privacy Cash
-        const zkEnabled = true; // ZK Privacy Cash enabled
+        // ASYNC ZK APPROACH: Start ZK in background, respond immediately, client polls
+        // ZK proof generation takes 30-120 seconds which exceeds HTTP timeouts
         
-        if (zkEnabled) {
+        // Mark as processing immediately
+        transfer.shieldSignature = 'processing';
+        pendingGhostTransfers.set(transferId, transfer);
+        
+        // Start ZK shield in background (don't await)
+        (async () => {
             try {
+                console.log(`[GhostStep2-Async] Starting ZK shield for ${transferId}...`);
                 const client = await initPrivacyCash();
                 const shieldResult = await client.deposit({ lamports: transfer.amountAfterFee });
                 
-                transfer.shieldSignature = shieldResult?.tx || 'shielded';
+                transfer.shieldSignature = shieldResult?.tx || 'zk-shielded';
                 transfer.status = 'shielded';
                 pendingGhostTransfers.set(transferId, transfer);
-                
-                console.log(`[GhostStep2] ZK Shield complete: ${transfer.shieldSignature}`);
-                
-                res.json({
-                    success: true,
-                    step: 2,
-                    message: 'Funds shielded in ZK pool!',
-                    transferId,
-                    shieldSignature: transfer.shieldSignature,
-                    privacyType: 'zk',
-                    nextStep: '/ghost/lite/step3/unshield'
-                });
-                return;
+                console.log(`[GhostStep2-Async] ZK complete for ${transferId}: ${transfer.shieldSignature}`);
                 
             } catch (zkError: any) {
-                console.log(`[GhostStep2] ZK failed, using intermediary: ${zkError.message}`);
+                console.log(`[GhostStep2-Async] ZK failed for ${transferId}, using intermediary: ${zkError.message}`);
+                
+                // Fallback to intermediary
+                transfer.shieldSignature = 'intermediary';
+                transfer.status = 'shielded';
+                pendingGhostTransfers.set(transferId, transfer);
             }
-        }
+        })();
         
-        // ZK disabled or failed - mark as shielded (intermediary mode)
-        transfer.shieldSignature = 'intermediary';
-        transfer.status = 'shielded';
-        pendingGhostTransfers.set(transferId, transfer);
-        
-        // Add timing obfuscation delay
-        const delay = Math.floor(Math.random() * 3000) + 1000;
-        await new Promise(r => setTimeout(r, delay));
-        
+        // Respond immediately - client should poll for completion
         res.json({
             success: true,
             step: 2,
-            message: 'Funds processed (intermediary mode)',
+            message: 'ZK shielding started - please poll for completion',
             transferId,
-            privacyType: 'intermediary',
-            nextStep: '/ghost/lite/step3/unshield'
+            status: 'processing',
+            pollEndpoint: `/ghost/lite/transfer/${transferId}`,
+            pollIntervalMs: 3000
         });
         
     } catch (error: any) {
