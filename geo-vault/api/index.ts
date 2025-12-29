@@ -3988,7 +3988,7 @@ async function getReloadlyAccessToken(): Promise<string> {
     reloadlyTokenExpiry = Date.now() + (data.expires_in * 1000);
     
     console.log('[RELOADLY] Access token obtained, expires in', data.expires_in, 'seconds');
-    return reloadlyAccessToken;
+    return reloadlyAccessToken as string;
 }
 
 // Helper to make authenticated Reloadly requests
