@@ -3931,6 +3931,326 @@ app.get('/ghost/status', async (req, res) => {
     }
 });
 
+// =============================================================================
+// RELOADLY GIFT CARDS API INTEGRATION
+// =============================================================================
+// Proxy endpoints for Reloadly Gift Cards API
+// This keeps API keys secure on the server side
+// Documentation: https://developers.reloadly.com/gift-cards/introduction
+
+const RELOADLY_CLIENT_ID = process.env.RELOADLY_CLIENT_ID;
+const RELOADLY_CLIENT_SECRET = process.env.RELOADLY_CLIENT_SECRET;
+const RELOADLY_SANDBOX = process.env.RELOADLY_SANDBOX === 'true'; // Set to false for production
+
+const RELOADLY_AUTH_URL = 'https://auth.reloadly.com/oauth/token';
+const RELOADLY_BASE_URL = RELOADLY_SANDBOX 
+    ? 'https://giftcards-sandbox.reloadly.com'
+    : 'https://giftcards.reloadly.com';
+
+// Cache for Reloadly access token
+let reloadlyAccessToken: string | null = null;
+let reloadlyTokenExpiry: number = 0;
+
+// Get or refresh Reloadly access token
+async function getReloadlyAccessToken(): Promise<string> {
+    // Check if we have a valid cached token (with 5 min buffer)
+    if (reloadlyAccessToken && Date.now() < reloadlyTokenExpiry - 300000) {
+        return reloadlyAccessToken;
+    }
+    
+    if (!RELOADLY_CLIENT_ID || !RELOADLY_CLIENT_SECRET) {
+        throw new Error('Reloadly credentials not configured');
+    }
+    
+    const response = await fetch(RELOADLY_AUTH_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+            client_id: RELOADLY_CLIENT_ID,
+            client_secret: RELOADLY_CLIENT_SECRET,
+            grant_type: 'client_credentials',
+            audience: RELOADLY_BASE_URL
+        })
+    });
+    
+    if (!response.ok) {
+        const error = await response.json();
+        console.error('[RELOADLY] Auth failed:', error);
+        throw new Error('Failed to authenticate with Reloadly');
+    }
+    
+    const data = await response.json();
+    reloadlyAccessToken = data.access_token;
+    // Token expires in seconds, convert to ms and add to current time
+    reloadlyTokenExpiry = Date.now() + (data.expires_in * 1000);
+    
+    console.log('[RELOADLY] Access token obtained, expires in', data.expires_in, 'seconds');
+    return reloadlyAccessToken;
+}
+
+// Helper to make authenticated Reloadly requests
+async function reloadlyRequest(endpoint: string, options: RequestInit = {}): Promise<any> {
+    const token = await getReloadlyAccessToken();
+    
+    const response = await fetch(`${RELOADLY_BASE_URL}${endpoint}`, {
+        ...options,
+        headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/com.reloadly.giftcards-v1+json',
+            'Content-Type': 'application/json',
+            ...options.headers
+        }
+    });
+    
+    if (!response.ok) {
+        const error = await response.json().catch(() => ({ message: response.statusText }));
+        throw new Error(error.message || error.error || `Reloadly API error: ${response.status}`);
+    }
+    
+    return response.json();
+}
+
+// GET /giftcards/balance - Get Reloadly account balance
+app.get('/giftcards/balance', async (req, res) => {
+    try {
+        const balance = await reloadlyRequest('/accounts/balance');
+        res.json(balance);
+    } catch (error: any) {
+        console.error('[RELOADLY] Balance error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch balance' });
+    }
+});
+
+// GET /giftcards/countries - Get available countries
+app.get('/giftcards/countries', async (req, res) => {
+    try {
+        const countries = await reloadlyRequest('/countries');
+        res.json(countries);
+    } catch (error: any) {
+        console.error('[RELOADLY] Countries error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch countries' });
+    }
+});
+
+// GET /giftcards/countries/:code - Get country by ISO code
+app.get('/giftcards/countries/:code', async (req, res) => {
+    try {
+        const country = await reloadlyRequest(`/countries/${req.params.code}`);
+        res.json(country);
+    } catch (error: any) {
+        console.error('[RELOADLY] Country error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch country' });
+    }
+});
+
+// GET /giftcards/countries/:code/products - Get products for a country
+app.get('/giftcards/countries/:code/products', async (req, res) => {
+    try {
+        const products = await reloadlyRequest(`/countries/${req.params.code}/products`);
+        res.json(products);
+    } catch (error: any) {
+        console.error('[RELOADLY] Country products error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch products' });
+    }
+});
+
+// GET /giftcards/categories - Get all categories
+app.get('/giftcards/categories', async (req, res) => {
+    try {
+        const categories = await reloadlyRequest('/product-categories');
+        res.json(categories);
+    } catch (error: any) {
+        console.error('[RELOADLY] Categories error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch categories' });
+    }
+});
+
+// GET /giftcards/products - Get products with optional filters
+app.get('/giftcards/products', async (req, res) => {
+    try {
+        const queryParams = new URLSearchParams();
+        
+        if (req.query.productName) queryParams.append('productName', req.query.productName as string);
+        if (req.query.countryCode) queryParams.append('countryCode', req.query.countryCode as string);
+        if (req.query.productCategoryId) queryParams.append('productCategoryId', req.query.productCategoryId as string);
+        if (req.query.includeRange) queryParams.append('includeRange', req.query.includeRange as string);
+        if (req.query.includeFixed) queryParams.append('includeFixed', req.query.includeFixed as string);
+        if (req.query.page) queryParams.append('page', req.query.page as string);
+        if (req.query.size) queryParams.append('size', req.query.size as string);
+        
+        const endpoint = `/products${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
+        const products = await reloadlyRequest(endpoint);
+        res.json(products);
+    } catch (error: any) {
+        console.error('[RELOADLY] Products error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch products' });
+    }
+});
+
+// GET /giftcards/products/:id - Get product by ID
+app.get('/giftcards/products/:id', async (req, res) => {
+    try {
+        const product = await reloadlyRequest(`/products/${req.params.id}`);
+        res.json(product);
+    } catch (error: any) {
+        console.error('[RELOADLY] Product error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch product' });
+    }
+});
+
+// GET /giftcards/discounts - Get all discounts
+app.get('/giftcards/discounts', async (req, res) => {
+    try {
+        const queryParams = new URLSearchParams();
+        if (req.query.page) queryParams.append('page', req.query.page as string);
+        if (req.query.size) queryParams.append('size', req.query.size as string);
+        
+        const endpoint = `/discounts${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
+        const discounts = await reloadlyRequest(endpoint);
+        res.json(discounts);
+    } catch (error: any) {
+        console.error('[RELOADLY] Discounts error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch discounts' });
+    }
+});
+
+// GET /giftcards/fx-rate - Get FX rate
+app.get('/giftcards/fx-rate', async (req, res) => {
+    try {
+        const { currencyCode, amount } = req.query;
+        if (!currencyCode || !amount) {
+            return res.status(400).json({ error: 'currencyCode and amount are required' });
+        }
+        
+        const fxRate = await reloadlyRequest(`/fx-rate?currencyCode=${currencyCode}&amount=${amount}`);
+        res.json(fxRate);
+    } catch (error: any) {
+        console.error('[RELOADLY] FX rate error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch FX rate' });
+    }
+});
+
+// POST /giftcards/orders - Order a gift card
+app.post('/giftcards/orders', async (req, res) => {
+    try {
+        const { productId, quantity, unitPrice, customIdentifier, senderName, recipientEmail, recipientPhoneDetails, preOrder } = req.body;
+        
+        if (!productId || !quantity || !unitPrice || !senderName) {
+            return res.status(400).json({ error: 'productId, quantity, unitPrice, and senderName are required' });
+        }
+        
+        const orderPayload: any = {
+            productId,
+            quantity,
+            unitPrice,
+            customIdentifier: customIdentifier || `argus-${Date.now()}`,
+            senderName,
+            preOrder: preOrder || false
+        };
+        
+        if (recipientEmail) orderPayload.recipientEmail = recipientEmail;
+        if (recipientPhoneDetails) orderPayload.recipientPhoneDetails = recipientPhoneDetails;
+        
+        console.log('[RELOADLY] Ordering gift card:', orderPayload);
+        
+        const order = await reloadlyRequest('/orders', {
+            method: 'POST',
+            body: JSON.stringify(orderPayload)
+        });
+        
+        console.log('[RELOADLY] Order successful:', order.transactionId);
+        res.json(order);
+    } catch (error: any) {
+        console.error('[RELOADLY] Order error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to order gift card' });
+    }
+});
+
+// GET /giftcards/orders/:transactionId/redeem-code - Get redeem code for an order
+app.get('/giftcards/orders/:transactionId/redeem-code', async (req, res) => {
+    try {
+        // Use v2 API for redeem code
+        const token = await getReloadlyAccessToken();
+        
+        const response = await fetch(`${RELOADLY_BASE_URL}/orders/transactions/${req.params.transactionId}/cards`, {
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Accept': 'application/com.reloadly.giftcards-v2+json'
+            }
+        });
+        
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            throw new Error(error.message || 'Failed to get redeem code');
+        }
+        
+        const redeemCode = await response.json();
+        res.json(redeemCode);
+    } catch (error: any) {
+        console.error('[RELOADLY] Redeem code error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to get redeem code' });
+    }
+});
+
+// GET /giftcards/transactions - Get transaction history
+app.get('/giftcards/transactions', async (req, res) => {
+    try {
+        const queryParams = new URLSearchParams();
+        if (req.query.page) queryParams.append('page', req.query.page as string);
+        if (req.query.size) queryParams.append('size', req.query.size as string);
+        if (req.query.startDate) queryParams.append('startDate', req.query.startDate as string);
+        if (req.query.endDate) queryParams.append('endDate', req.query.endDate as string);
+        if (req.query.customIdentifier) queryParams.append('customIdentifier', req.query.customIdentifier as string);
+        
+        const endpoint = `/reports/transactions${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
+        const transactions = await reloadlyRequest(endpoint);
+        res.json(transactions);
+    } catch (error: any) {
+        console.error('[RELOADLY] Transactions error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch transactions' });
+    }
+});
+
+// GET /giftcards/transactions/:id - Get transaction by ID
+app.get('/giftcards/transactions/:id', async (req, res) => {
+    try {
+        const transaction = await reloadlyRequest(`/reports/transactions/${req.params.id}`);
+        res.json(transaction);
+    } catch (error: any) {
+        console.error('[RELOADLY] Transaction error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch transaction' });
+    }
+});
+
+// GET /giftcards/redeem-instructions - Get redeem instructions for all products
+app.get('/giftcards/redeem-instructions', async (req, res) => {
+    try {
+        const instructions = await reloadlyRequest('/redeem-instructions');
+        res.json(instructions);
+    } catch (error: any) {
+        console.error('[RELOADLY] Redeem instructions error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch redeem instructions' });
+    }
+});
+
+// GET /giftcards/products/:id/redeem-instructions - Get redeem instructions for a product
+app.get('/giftcards/products/:id/redeem-instructions', async (req, res) => {
+    try {
+        const instructions = await reloadlyRequest(`/products/${req.params.id}/redeem-instructions`);
+        res.json(instructions);
+    } catch (error: any) {
+        console.error('[RELOADLY] Product redeem instructions error:', error.message);
+        res.status(500).json({ error: error.message || 'Failed to fetch redeem instructions' });
+    }
+});
+
+// =============================================================================
+// END RELOADLY INTEGRATION
+// =============================================================================
+
 app.listen(PORT, () => {
     console.log(`ARGUS Vault API running on port ${PORT}`);
 });
